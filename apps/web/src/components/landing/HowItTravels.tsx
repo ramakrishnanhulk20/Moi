@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { VMark } from '@/components/gift/VMark.tsx'
 import { shareCount, usdPrice } from '@/lib/giftFigures.ts'
 import { AMOUNTS_USD, useGiftChoice } from './GiftChoice.tsx'
+import { useSeen } from './useSeen.ts'
 
 // The one hand-timed claim on record: gift 11 on BNB Chain, opened on a phone with Google on 9 October 2026.
 const TIMED_CLAIM = Object.freeze({
@@ -18,28 +19,6 @@ const SCRAMBLE_MS = 520
 const KEY_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
 // Ten is how many stocks a gift can hold today, so the waiting grid is the size of the list that replaces it.
 const WAITING_CHIPS = 10
-
-/** True once the element has come into view. It never goes back, so a card rises once. */
-function useSeen<Kind extends Element>() {
-  const element = useRef<Kind>(null)
-  const [seen, setSeen] = useState(false)
-  useEffect(() => {
-    const node = element.current
-    if (!node) return
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry?.isIntersecting) {
-          setSeen(true)
-          observer.disconnect()
-        }
-      },
-      { threshold: 0.2 },
-    )
-    observer.observe(node)
-    return () => observer.disconnect()
-  }, [])
-  return [element, seen] as const
-}
 
 function Card({ tone, place, children }: { tone: 'paper' | 'gold' | 'ink'; place: number; children: ReactNode }) {
   const [element, seen] = useSeen<HTMLElement>()

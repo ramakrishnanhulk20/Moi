@@ -1,0 +1,690 @@
+/* The landing page below the cards: the name, the safeguards, drops, questions, the closing band and the footer. */
+.section-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  color: var(--gold-deep);
+  font: 500 12px / 1 var(--font-mono);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+/* The name */
+.story {
+  display: grid;
+  grid-template-columns: 1fr 3fr;
+  gap: 48px;
+  align-items: start;
+  padding-top: 168px;
+}
+
+.story .section-label {
+  padding-top: 14px;
+}
+
+.story-text {
+  max-width: 21em;
+  margin: 0;
+  color: var(--ink-dark);
+  font-size: clamp(26px, 3.1vw, 46px);
+  font-weight: 500;
+  letter-spacing: -0.025em;
+  line-height: 1.22;
+}
+
+/* Each word waits its turn, 45ms after the one before it, so the sentence is read into view. */
+.story-word {
+  opacity: 0.16;
+  transition: opacity 500ms var(--ease-out);
+  transition-delay: calc(var(--turn, 0) * 45ms);
+}
+
+.reveal-words[data-seen='true'] .story-word {
+  opacity: 1;
+}
+
+/* The safeguards: a dark band, the same wine as the stage */
+.guards {
+  margin-top: 168px;
+  padding: clamp(48px, 7vw, 104px) clamp(24px, 5vw, 72px);
+  border-radius: var(--radius-stage);
+  background: radial-gradient(90% 80% at 88% 0%, #3d111b 0%, #200c12 46%, #16090c 100%);
+  color: var(--ink);
+}
+
+.guards-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 48px;
+  margin-bottom: 64px;
+}
+
+.guards-title,
+.drops-title,
+.questions-title,
+.closing-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: var(--display-weight);
+  letter-spacing: var(--display-tracking);
+}
+
+.guards-title {
+  max-width: 9em;
+  font-size: clamp(36px, 5.6vw, 88px);
+  line-height: 1.05;
+}
+
+.guards-note {
+  max-width: 20em;
+  margin: 0 0 12px;
+  color: var(--ink-muted);
+  font-size: 18px;
+  line-height: 1.55;
+}
+
+.guards-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 24px;
+}
+
+.guard {
+  display: flex;
+  flex-direction: column;
+  min-height: 500px;
+  padding: 32px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: rgba(246, 239, 230, 0.04);
+}
+
+.guard:hover {
+  border-color: rgba(242, 177, 61, 0.45);
+  transform: translateY(-4px);
+}
+
+.guard-ui {
+  flex: 1;
+  margin-bottom: 32px;
+}
+
+.guard-label {
+  display: block;
+  margin: 0 0 12px;
+  padding: 0;
+  color: var(--ink-muted);
+  font: 500 11px / 1.4 var(--font-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.guard-label-second {
+  margin-top: 22px;
+}
+
+.guard-waits {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.guard-chip {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 44px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-button);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 180ms ease,
+    border-color 180ms ease,
+    color 180ms ease;
+}
+
+.guard-chip:hover {
+  border-color: var(--ink-muted);
+}
+
+.guard-chip input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.guard-chip:has(input:checked) {
+  border-color: var(--gold);
+  background: var(--gold);
+  color: var(--ink-dark);
+}
+
+.guard-chip:has(input:focus-visible) {
+  outline: 2px solid var(--gold);
+  outline-offset: 3px;
+}
+
+.guard-answer {
+  margin: 26px 0 0;
+}
+
+.guard-date {
+  display: block;
+  min-height: 2.4em;
+  color: var(--ink);
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.guard-vaults {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.guard-vaults li {
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: rgba(246, 239, 230, 0.05);
+}
+
+.guard-vault-name {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.guard-vault-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--pending);
+  font: 500 11px / 1 var(--font-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.guard-vault-state::before {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  content: '';
+}
+
+.guard-vault-state[data-live='true'] {
+  color: var(--ok);
+}
+
+.guard-vault-where,
+.guard-vault-proof {
+  margin: 6px 0 0;
+  color: var(--ink-muted);
+  font: 400 13px / 1.4 var(--font-mono);
+}
+
+.guard a {
+  color: var(--ink);
+  text-decoration-color: var(--gold);
+  text-underline-offset: 3px;
+  transition: color 180ms ease;
+}
+
+.guard a:hover {
+  color: var(--gold);
+}
+
+.guard-note {
+  width: 100%;
+  height: 48px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-button);
+  background: rgba(246, 239, 230, 0.05);
+  color: var(--ink);
+  font: 400 16px / 1 var(--font-body);
+}
+
+.guard-note::placeholder {
+  color: rgba(185, 174, 164, 0.6);
+}
+
+.guard-note:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+
+/* Four lines tall whatever it holds, so the card never jumps as the note grows. */
+.guard-sealed {
+  height: 6.4em;
+  margin: 0;
+  overflow: hidden;
+  color: var(--gold);
+  font: 400 13px / 1.6 var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.guard-title {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+}
+
+.guard-text {
+  margin: 10px 0 0;
+  color: var(--ink-muted);
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+/* Drops */
+.drops {
+  display: grid;
+  grid-template-columns: 5fr 6fr;
+  gap: clamp(32px, 6vw, 96px);
+  align-items: center;
+  padding-top: 168px;
+}
+
+.drops-title {
+  margin-top: 24px;
+  color: var(--ink-dark);
+  font-size: clamp(36px, 5.6vw, 88px);
+  line-height: 1.05;
+}
+
+.drops-text {
+  max-width: 28em;
+  margin: 28px 0 0;
+  color: var(--ink-dark-muted);
+  font-size: 19px;
+  line-height: 1.55;
+}
+
+.drops-facts {
+  display: grid;
+  gap: 14px;
+  margin: 32px 0 0;
+  padding: 0;
+  font-size: 18px;
+  font-weight: 600;
+  list-style: none;
+}
+
+.drops-facts li {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.drops-facts li::before {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--gold);
+  content: '';
+}
+
+.drops-picture {
+  padding: clamp(20px, 3vw, 40px);
+  border-radius: var(--radius-card);
+  background: var(--ink-dark);
+}
+
+.drops-grid {
+  display: grid;
+  grid-template-columns: repeat(25, minmax(0, 1fr));
+  gap: clamp(2px, 0.35vw, 5px);
+}
+
+/* Every square waits its own moment (--wait), so the crowd fills in from all over rather than in rows. */
+.drops-grid span {
+  aspect-ratio: 1;
+  border-radius: 2px;
+  background: rgba(246, 239, 230, 0.1);
+  scale: 0.6;
+  transition:
+    background-color 400ms ease,
+    scale 400ms var(--ease-out);
+  transition-delay: var(--wait, 0ms);
+}
+
+.drops[data-seen='true'] .drops-grid span {
+  background: var(--gold);
+  scale: 1;
+}
+
+.drops-caption {
+  margin: 18px 0 0;
+  color: var(--ink-muted);
+  font: 500 11px / 1 var(--font-mono);
+  letter-spacing: 0.14em;
+  text-align: right;
+  text-transform: uppercase;
+}
+
+/* Questions */
+.questions {
+  display: grid;
+  grid-template-columns: 2fr 3fr;
+  gap: clamp(32px, 6vw, 96px);
+  align-items: start;
+  padding-top: 168px;
+}
+
+.questions-title {
+  position: sticky;
+  top: 48px;
+  color: var(--ink-dark);
+  font-size: clamp(32px, 4.2vw, 64px);
+  line-height: 1.08;
+}
+
+.questions-list {
+  border-top: 1px solid var(--paper-line);
+}
+
+/* Where the browser can animate to a height it works out itself, an answer opens smoothly. Elsewhere it simply opens. */
+.question {
+  border-bottom: 1px solid var(--paper-line);
+  interpolate-size: allow-keywords;
+}
+
+.question::details-content {
+  block-size: 0;
+  overflow: clip;
+  transition:
+    block-size 360ms var(--ease-out),
+    content-visibility 360ms allow-discrete;
+}
+
+.question[open]::details-content {
+  block-size: auto;
+}
+
+.question summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 26px 0;
+  font-size: 21px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  list-style: none;
+  cursor: pointer;
+  transition: color 180ms ease;
+}
+
+.question summary::-webkit-details-marker {
+  display: none;
+}
+
+.question summary:hover {
+  color: var(--gold-deep);
+}
+
+/* A plus that turns into a minus when the answer is open. */
+.question-mark {
+  position: relative;
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.question-mark::before,
+.question-mark::after {
+  position: absolute;
+  top: 7px;
+  left: 0;
+  width: 16px;
+  height: 2px;
+  background: currentColor;
+  content: '';
+  transition: rotate 300ms var(--ease-out);
+}
+
+.question-mark::after {
+  rotate: 90deg;
+}
+
+.question[open] .question-mark::after {
+  rotate: 0deg;
+}
+
+.question-answer {
+  padding: 0 48px 28px 0;
+  color: var(--ink-dark-muted);
+  font-size: 17px;
+  line-height: 1.6;
+}
+
+.question-answer p {
+  margin: 0;
+}
+
+.question-answer p + p {
+  margin-top: 10px;
+}
+
+/* The closing band */
+.closing {
+  margin-top: 168px;
+  padding: clamp(56px, 9vw, 136px) clamp(24px, 5vw, 72px);
+  border-radius: var(--radius-stage);
+  background: var(--gold);
+  color: var(--ink-dark);
+  text-align: center;
+}
+
+.closing-title {
+  max-width: 11em;
+  margin-inline: auto;
+  font-size: clamp(38px, 6.4vw, 104px);
+  line-height: 1.02;
+}
+
+.closing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 48px;
+}
+
+.btn-dark {
+  background: var(--ink-dark);
+  color: var(--paper);
+}
+
+.btn-dark:hover {
+  background: var(--maroon);
+  transform: translateY(-2px);
+}
+
+.btn-dark-line {
+  border-color: rgba(26, 16, 18, 0.35);
+  color: var(--ink-dark);
+}
+
+.btn-dark-line:hover {
+  border-color: var(--ink-dark);
+  background: rgba(26, 16, 18, 0.06);
+}
+
+/* The footer */
+.landing:has(.site-footer) {
+  padding-bottom: 24px;
+}
+
+.site-footer {
+  margin-top: 24px;
+  padding: clamp(28px, 4vw, 56px);
+  border-radius: var(--radius-stage);
+  background: var(--paper-raised);
+}
+
+.site-footer-top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 48px;
+}
+
+.site-footer-brand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.site-footer-brand p {
+  margin: 0;
+}
+
+.site-footer-links {
+  display: flex;
+  gap: clamp(32px, 6vw, 96px);
+}
+
+.site-footer-heading {
+  margin: 0 0 14px;
+  color: var(--ink-dark-muted);
+  font: 500 11px / 1 var(--font-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.site-footer-links ul {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.site-footer-links a {
+  color: var(--ink-dark);
+  font-weight: 500;
+  text-decoration: none;
+  transition: color 180ms ease;
+}
+
+.site-footer-links a:hover {
+  color: var(--gold-deep);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.site-footer-small {
+  margin: 48px 0 0;
+  padding-top: 24px;
+  border-top: 1px solid var(--paper-line);
+  color: var(--ink-dark-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+/* Tablet and phone: one column, and less air between sections. */
+@media (max-width: 1023px) {
+  .story,
+  .drops,
+  .questions {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 28px;
+    padding: 96px 12px 0;
+  }
+
+  .story .section-label {
+    padding-top: 0;
+  }
+
+  .guards,
+  .closing {
+    margin-top: 96px;
+  }
+
+  .guards-head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 20px;
+    margin-bottom: 36px;
+  }
+
+  .guards-note {
+    margin: 0;
+  }
+
+  .guards-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .guard {
+    min-height: 0;
+    padding: 24px;
+  }
+
+  .questions-title {
+    position: static;
+  }
+
+  .question summary {
+    padding: 22px 0;
+    font-size: 19px;
+  }
+
+  .question-answer {
+    padding-right: 0;
+  }
+
+  .closing-actions .btn {
+    flex: 1 1 100%;
+  }
+
+  .site-footer-top {
+    flex-direction: column;
+    gap: 32px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .story-word,
+  .drops-grid span,
+  .question::details-content,
+  .question-mark::before,
+  .question-mark::after {
+    transition: none;
+  }
+
+  .story-word {
+    opacity: 1;
+  }
+
+  .drops-grid span {
+    background: var(--gold);
+    scale: 1;
+  }
+}
