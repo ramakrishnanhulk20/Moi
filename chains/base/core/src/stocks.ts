@@ -31,7 +31,7 @@ export const LAUNCH_STOCKS: readonly Stock[] = Object.freeze([
     'GOOGL',
     '0xb2000000000000000000002D0BA3164cc74f58B7',
     '0x5bF49E0ffA937CE2FfF033c739aD7C634c4D34F2',
-    // The brief prints this pool with one letter in the wrong case; this is the checksummed form.
+    // One published list prints this pool with a letter in the wrong case; this is the checksummed form.
     '0x16c70F04C3080a127486Cdf5a4C33c066bBF47C3',
   ),
   stock(
