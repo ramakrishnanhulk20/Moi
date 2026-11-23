@@ -1,0 +1,848 @@
+/* The landing page: the bar, the stage, and the cards under it. */
+.landing {
+  max-width: 1680px;
+  margin: 0 auto;
+  padding: 0 48px 120px;
+}
+
+/* Buttons. 8px corners on every one: this is a money product, and pills read as a toy. */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 52px;
+  padding: 0 24px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-button);
+  font: 600 16px / 1 var(--font-body);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    transform 220ms var(--ease-out),
+    background-color 220ms ease,
+    border-color 220ms ease,
+    color 220ms ease;
+}
+
+.btn:active {
+  transform: translateY(1px);
+}
+
+.btn-gold {
+  background: var(--gold);
+  color: var(--ink-dark);
+}
+
+.btn-gold:hover {
+  background: #ffc45c;
+  transform: translateY(-2px);
+}
+
+.btn-arrow {
+  transition: translate 220ms var(--ease-out);
+}
+
+.btn:hover .btn-arrow {
+  translate: 4px 0;
+}
+
+.btn-line {
+  border-color: rgba(246, 239, 230, 0.28);
+  color: var(--ink);
+}
+
+.btn-line:hover {
+  border-color: var(--gold);
+  color: var(--gold);
+}
+
+.btn-ink {
+  height: 44px;
+  padding: 0 18px;
+  background: var(--ink-dark);
+  color: var(--paper);
+  font-size: 15px;
+}
+
+.btn-ink:hover {
+  background: var(--maroon);
+  transform: translateY(-1px);
+}
+
+.btn-small {
+  height: 40px;
+  padding: 0 16px;
+  font-size: 14px;
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+  transform: none;
+}
+
+/* The bar */
+.site-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  height: 96px;
+}
+
+.site-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--ink-dark);
+  font-family: var(--font-display);
+  font-size: 30px;
+  font-weight: 600;
+  font-variation-settings:
+    'SOFT' 100,
+    'WONK' 0;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  text-decoration: none;
+}
+
+.site-brand-mark {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  background: var(--ink-dark);
+  transition: rotate 320ms var(--ease-out);
+}
+
+.site-brand:hover .site-brand-mark {
+  rotate: -8deg;
+}
+
+.site-links {
+  display: flex;
+  gap: 40px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.site-links a {
+  position: relative;
+  padding: 8px 0;
+  color: var(--ink-dark);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.site-links a::after {
+  position: absolute;
+  right: 0;
+  bottom: 2px;
+  left: 0;
+  height: 1.5px;
+  background: var(--gold-deep);
+  content: '';
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 320ms var(--ease-out);
+}
+
+.site-links a:hover::after,
+.site-links a:focus-visible::after {
+  transform: scaleX(1);
+}
+
+/* The stage */
+.stage {
+  position: relative;
+  height: clamp(600px, calc(100svh - 160px), 860px);
+  /* clip, not hidden: a hidden box can still be scrolled by a focus or an anchor jump, which would slide the
+     words out of the stage. */
+  overflow: clip;
+  border-radius: var(--radius-stage);
+  background: #16090c;
+  color: var(--ink);
+  isolation: isolate;
+  container-type: size;
+}
+
+.stage-backdrop {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(95% 125% at 74% 46%, #4a1420 0%, #2c0f17 40%, #16090c 78%);
+}
+
+/* The rosette is centred on the gift and wider than the stage is tall, so its outer rings run off the edges. */
+.stage-engraving {
+  position: absolute;
+  top: 50%;
+  left: 73%;
+  width: 150cqh;
+  height: 150cqh;
+  fill: none;
+  stroke: var(--gold);
+  stroke-width: 1px;
+  translate: -50% -50%;
+  animation: stage-engraving-turn 360s linear infinite;
+}
+
+.stage-engraving-outer {
+  stroke-opacity: 0.13;
+}
+
+.stage-engraving-inner {
+  stroke-opacity: 0.2;
+}
+
+@keyframes stage-engraving-turn {
+  to {
+    rotate: 360deg;
+  }
+}
+
+/* Film grain, so the wine never bands into flat stripes on a wide screen. */
+.stage-grain {
+  position: absolute;
+  inset: 0;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.55 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  mix-blend-mode: overlay;
+  opacity: 0.22;
+}
+
+/* The words sit above the gift's box but let clicks through, so the certificate stays clickable where it comes near them. */
+.stage-copy {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  width: 54%;
+  height: 100%;
+  padding: 0 0 28px clamp(32px, 5vw, 72px);
+  pointer-events: none;
+}
+
+/* Each piece is only as wide as its own words, so the empty part of a line never covers the gift. */
+.stage-copy > * {
+  width: fit-content;
+  pointer-events: auto;
+}
+
+.stage-kicker {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  color: var(--gold);
+  font: 500 12px / 1 var(--font-mono);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+.hero-title {
+  margin: 28px 0 0;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: clamp(44px, 6vw, 96px);
+  font-weight: 400;
+  font-variation-settings:
+    'SOFT' 60,
+    'WONK' 0;
+  letter-spacing: -0.025em;
+  line-height: 1.08;
+}
+
+.hero-line {
+  display: block;
+  white-space: nowrap;
+}
+
+.hero-title em {
+  color: var(--gold);
+  font-style: italic;
+  font-variation-settings:
+    'SOFT' 100,
+    'WONK' 1;
+}
+
+.hero-sub {
+  max-width: 31em;
+  margin: 28px 0 0;
+  color: var(--ink-muted);
+  font-size: clamp(17px, 1.3vw, 19px);
+  line-height: 1.55;
+}
+
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 40px;
+}
+
+/* Each piece of the copy rises 24px and fades in, 80ms after the one before it. */
+.rise {
+  animation: rise-in 600ms var(--ease-out) both;
+  animation-delay: calc(var(--turn, 0) * 80ms + 120ms);
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    translate: 0 24px;
+  }
+}
+
+/* The cards */
+.how {
+  padding-top: 128px;
+}
+
+.how-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 48px;
+  margin-bottom: 56px;
+}
+
+.how-title {
+  margin: 0;
+  color: var(--ink-dark);
+  font-family: var(--font-display);
+  font-size: clamp(40px, 6.4vw, 96px);
+  font-weight: 400;
+  font-variation-settings:
+    'SOFT' 60,
+    'WONK' 0;
+  letter-spacing: -0.025em;
+  line-height: 1.1;
+}
+
+/* Moi's mark set inside the line, on an ink tile, the way the bar shows it. */
+.how-glyph {
+  display: inline-grid;
+  place-items: center;
+  width: 0.92em;
+  height: 0.72em;
+  border-radius: 0.14em;
+  background: var(--ink-dark);
+  vertical-align: 0.02em;
+}
+
+.how-glyph svg {
+  width: 46%;
+  height: auto;
+}
+
+.how-note {
+  max-width: 19em;
+  margin: 0 0 14px;
+  color: var(--ink-dark-muted);
+  font-size: 18px;
+  line-height: 1.55;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: 5fr 4fr 3.4fr;
+  gap: 24px;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  min-height: 564px;
+  padding: 40px;
+  border-radius: var(--radius-card);
+  transition:
+    transform 320ms var(--ease-out),
+    box-shadow 320ms var(--ease-out);
+}
+
+.card:hover {
+  box-shadow: 0 24px 48px rgba(26, 16, 18, 0.12);
+  transform: translateY(-4px);
+}
+
+.card-paper {
+  background: var(--paper-raised);
+  color: var(--ink-dark);
+}
+
+.card-gold {
+  background: var(--gold);
+  color: var(--ink-dark);
+}
+
+.card-ink {
+  background: var(--ink-dark);
+  color: var(--ink);
+}
+
+/* Cards rise in as the row scrolls into view, 100ms apart. */
+.reveal {
+  opacity: 0;
+  translate: 0 24px;
+  transition:
+    opacity 700ms var(--ease-out),
+    translate 700ms var(--ease-out),
+    transform 320ms var(--ease-out),
+    box-shadow 320ms var(--ease-out);
+  transition-delay: calc(var(--turn, 0) * 100ms), calc(var(--turn, 0) * 100ms), 0ms, 0ms;
+}
+
+.reveal[data-seen='true'] {
+  opacity: 1;
+  translate: 0 0;
+}
+
+.card-ui {
+  flex: 1;
+  margin-bottom: 36px;
+}
+
+.card-step {
+  margin: 0 0 24px;
+  font: 500 12px / 1 var(--font-mono);
+  letter-spacing: 0.18em;
+  opacity: 0.6;
+}
+
+.card-title {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+}
+
+.card-text {
+  max-width: 30em;
+  margin: 10px 0 0;
+  font-size: 16px;
+  line-height: 1.5;
+  opacity: 0.72;
+}
+
+.card-problem {
+  margin: 0 0 20px;
+  padding: 16px;
+  border: 1px solid var(--paper-line);
+  border-radius: 12px;
+  color: var(--ink-dark-muted);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+/* Card one: the stock and the amount */
+.pick-stocks,
+.pick-amounts {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.pick-stocks {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.pick-amounts {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin-top: 16px;
+}
+
+.pick-chip {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--paper-line);
+  border-radius: var(--radius-button);
+  font-size: 15px;
+  cursor: pointer;
+  transition:
+    background-color 180ms ease,
+    border-color 180ms ease,
+    color 180ms ease;
+}
+
+.pick-chip:hover {
+  border-color: var(--ink-dark);
+}
+
+.pick-chip input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.pick-chip:has(input:checked) {
+  border-color: var(--ink-dark);
+  background: var(--ink-dark);
+  color: var(--ink);
+}
+
+.pick-chip:has(input:checked) .pick-ticker {
+  color: var(--gold);
+}
+
+.pick-chip:has(input:focus-visible) {
+  outline: 2px solid var(--gold-deep);
+  outline-offset: 3px;
+}
+
+.pick-chip-amount {
+  justify-content: center;
+  font-weight: 600;
+}
+
+.pick-ticker {
+  font: 600 14px / 1 var(--font-mono);
+  letter-spacing: 0.04em;
+}
+
+.pick-price {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.72;
+}
+
+.pick-chip-waiting {
+  border-color: transparent;
+  background: rgba(26, 16, 18, 0.06);
+  cursor: default;
+  animation: pick-waiting 1.4s ease-in-out infinite;
+}
+
+@keyframes pick-waiting {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+.pick-result {
+  display: grid;
+  gap: 6px;
+  min-height: 108px;
+  margin: 28px 0 0;
+}
+
+.pick-figure {
+  font-family: var(--font-display);
+  font-size: 56px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+
+.pick-what {
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.pick-source {
+  color: var(--ink-dark-muted);
+  font: 500 12px / 1.4 var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* Card two: the link */
+.link-ticket {
+  padding: 20px;
+  border-radius: 14px;
+  background: var(--paper);
+}
+
+.link-label {
+  margin: 0;
+  color: var(--ink-dark-muted);
+  font: 500 11px / 1.4 var(--font-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.link-text {
+  min-height: 4.8em;
+  margin: 14px 0 18px;
+  font: 500 15px / 1.6 var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.link-text-waiting {
+  border-radius: 8px;
+  background: rgba(26, 16, 18, 0.06);
+  animation: pick-waiting 1.4s ease-in-out infinite;
+}
+
+.link-hash,
+.link-key {
+  color: var(--gold-deep);
+}
+
+.link-hash {
+  font-weight: 700;
+}
+
+.link-parts {
+  display: grid;
+  gap: 12px;
+  margin: 24px 0 0;
+}
+
+.link-parts dt {
+  font: 600 12px / 1.4 var(--font-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.link-parts dd {
+  margin: 2px 0 0;
+  font-size: 15px;
+  line-height: 1.45;
+  opacity: 0.78;
+}
+
+/* Card three: the claim */
+.open-time {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 0;
+}
+
+.open-seconds {
+  color: var(--gold);
+  font-family: var(--font-display);
+  font-size: clamp(96px, 9vw, 140px);
+  font-weight: 400;
+  font-variation-settings:
+    'SOFT' 60,
+    'WONK' 0;
+  letter-spacing: -0.04em;
+  line-height: 0.9;
+}
+
+.open-unit {
+  font: 500 13px / 1 var(--font-mono);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  opacity: 0.7;
+}
+
+.open-steps {
+  display: grid;
+  gap: 14px;
+  margin: 32px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.open-steps li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.open-ring {
+  stroke: var(--line);
+  stroke-width: 1.5px;
+}
+
+/* Each tick draws itself once the card is in view, one after the other. */
+.open-tick {
+  stroke: var(--ok);
+  stroke-width: 2px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  transition: stroke-dashoffset 500ms var(--ease-out);
+  transition-delay: calc(var(--turn, 0) * 260ms + 500ms);
+}
+
+.reveal[data-seen='true'] .open-tick {
+  stroke-dashoffset: 0;
+}
+
+.open-source {
+  margin: 28px 0 0;
+  color: var(--ink-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.open-source a {
+  color: var(--ink);
+  text-decoration-color: var(--gold);
+  text-underline-offset: 3px;
+  transition: color 180ms ease;
+}
+
+.open-source a:hover {
+  color: var(--gold);
+}
+
+/* Small laptops: the gift moves a little to the right, so the title has room. */
+@media (min-width: 1024px) and (max-width: 1239px) {
+  .stage .gift {
+    --rest-x: 0.76;
+    --final-x: 0.765;
+    --final-w: 0.43;
+  }
+
+  .stage-engraving {
+    left: 76%;
+  }
+
+  .cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .cards > :first-child {
+    grid-column: 1 / -1;
+  }
+
+  .card {
+    min-height: 0;
+  }
+}
+
+/* Tablet and phone: the words first, the gift in its own box under them, the cards in one column. */
+@media (max-width: 1023px) {
+  .landing {
+    padding: 0 12px 88px;
+  }
+
+  .site-nav {
+    height: 76px;
+    padding: 0 8px;
+  }
+
+  .stage {
+    height: auto;
+    container-type: inline-size;
+  }
+
+  .stage-backdrop {
+    background: radial-gradient(120% 60% at 50% 72%, #4a1420 0%, #2c0f17 45%, #16090c 85%);
+  }
+
+  .stage-engraving {
+    top: auto;
+    bottom: 0;
+    left: 50%;
+    width: 150cqw;
+    height: 150cqw;
+    translate: -50% 38%;
+  }
+
+  .stage-copy {
+    width: auto;
+    height: auto;
+    padding: 48px 24px 0;
+  }
+
+  .stage-copy > * {
+    width: auto;
+  }
+
+  .hero-title {
+    font-size: clamp(42px, 11.5vw, 72px);
+  }
+
+  .hero-sub {
+    margin-top: 22px;
+  }
+
+  .hero-actions {
+    margin-top: 32px;
+  }
+
+  .how {
+    padding-top: 88px;
+  }
+
+  .how-head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 20px;
+    margin-bottom: 36px;
+    padding: 0 12px;
+  }
+
+  .how-note {
+    margin: 0;
+  }
+
+  .cards {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .card {
+    min-height: 0;
+    padding: 28px 24px;
+  }
+}
+
+@media (max-width: 767px) {
+  .site-links {
+    display: none;
+  }
+
+  .hero-actions .btn {
+    flex: 1 1 100%;
+  }
+
+  .stage-kicker {
+    font-size: 11px;
+    letter-spacing: 0.12em;
+  }
+
+  .pick-figure {
+    font-size: 48px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rise,
+  .stage-engraving,
+  .pick-chip-waiting,
+  .link-text-waiting {
+    animation: none;
+  }
+
+  .reveal {
+    opacity: 1;
+    translate: none;
+    transition: none;
+  }
+
+  .open-tick {
+    stroke-dashoffset: 0;
+    transition: none;
+  }
+
+  .card,
+  .btn,
+  .btn-arrow,
+  .site-brand-mark {
+    transition: none;
+  }
+}

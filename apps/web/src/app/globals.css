@@ -1,1 +1,73 @@
 @import 'tailwindcss';
+
+:root {
+  /* The page is paper; the stage and the gift keep Moi's lacquer and gold. */
+  --paper: #f2f0eb;
+  --paper-raised: #ffffff;
+  --paper-line: rgba(26, 16, 18, 0.1);
+  --ink-dark: #1a1012;
+  --ink-dark-muted: #6b5f5c;
+
+  --bg: #0e0809;
+  --bg-raised: #1a1012;
+  --ink: #f6efe6;
+  --ink-muted: #b9aea4;
+  --gold: #f2b13d;
+  --gold-deep: #c8891e;
+  --maroon: #4a1420;
+  --line: rgba(246, 239, 230, 0.12);
+
+  /* Status colours are a colder family, so they never read as the accent. */
+  --ok: #3fb8a6;
+  --pending: #8fa3b8;
+  --error: #c46a86;
+
+  --radius-stage: 24px;
+  --radius-card: 24px;
+  --radius-button: 8px;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@theme inline {
+  --color-paper: var(--paper);
+  --color-paper-raised: var(--paper-raised);
+  --color-ink-dark: var(--ink-dark);
+  --color-ink-dark-muted: var(--ink-dark-muted);
+  --color-bg: var(--bg);
+  --color-bg-raised: var(--bg-raised);
+  --color-ink: var(--ink);
+  --color-ink-muted: var(--ink-muted);
+  --color-gold: var(--gold);
+  --color-gold-deep: var(--gold-deep);
+  --color-maroon: var(--maroon);
+  --color-line: var(--line);
+  --color-ok: var(--ok);
+  --color-pending: var(--pending);
+  --color-error: var(--error);
+}
+
+/*
+ * next/font sets --font-display, --font-body and --font-mono on <html> outside any cascade layer, so its values
+ * win over these layered fallbacks.
+ */
+@theme {
+  --font-display: Georgia, 'Times New Roman', serif;
+  --font-body: ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+html {
+  background: var(--paper);
+}
+
+body {
+  background: var(--paper);
+  color: var(--ink-dark);
+  font-family: var(--font-body);
+  -webkit-font-smoothing: antialiased;
+}
+
+:focus-visible {
+  outline: 2px solid var(--gold-deep);
+  outline-offset: 3px;
+}

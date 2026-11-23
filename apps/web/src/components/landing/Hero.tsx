@@ -1,0 +1,62 @@
+'use client'
+
+import Link from 'next/link'
+import type { CSSProperties } from 'react'
+import { GiftStage } from '@/components/gift/GiftStage.tsx'
+import { VMark } from '@/components/gift/VMark.tsx'
+import { giftCertificate } from '@/lib/giftFigures.ts'
+import { Engraving } from './Engraving.tsx'
+import { useGiftChoice } from './GiftChoice.tsx'
+
+// Each piece of the copy rises in turn. The number is its place in the queue, read by landing.css.
+const turn = (place: number) => ({ '--turn': place }) as CSSProperties
+
+/**
+ * The stage: the words on the left and the gift on the right. The gift holds whatever stock and amount the
+ * visitor has picked in the cards below, at the live price.
+ */
+export function Hero() {
+  const { feed, stock, amountUsd } = useGiftChoice()
+  const certificate = giftCertificate(stock, amountUsd, feed.state === 'loading')
+
+  return (
+    <section className="stage" aria-labelledby="hero-title">
+      <div className="stage-backdrop" aria-hidden="true">
+        <Engraving />
+        <div className="stage-grain" />
+      </div>
+
+      <div className="stage-copy">
+        <p className="stage-kicker rise" style={turn(0)}>
+          <VMark width={14} />
+          Tokenized stocks, sent as a link
+        </p>
+        <h1 className="hero-title" id="hero-title">
+          <span className="hero-line rise" style={turn(1)}>
+            Give someone
+          </span>
+          <span className="hero-line rise" style={turn(2)}>
+            their <em>first stock.</em>
+          </span>
+        </h1>
+        <p className="hero-sub rise" style={turn(3)}>
+          Pick a stock, set an amount, send the link. Your friend opens it with just an email and the shares are
+          theirs. No wallet to set up, and Moi pays the network fee.
+        </p>
+        <div className="hero-actions rise" style={turn(4)}>
+          <Link className="btn btn-gold" href="/send">
+            Send a stock
+            <svg className="btn-arrow" viewBox="0 0 16 12" width="16" height="12" fill="none" aria-hidden="true" focusable="false">
+              <path d="M1 6h13M9.5 1.5 14 6l-4.5 4.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </Link>
+          <Link className="btn btn-line" href="/open">
+            I have a link
+          </Link>
+        </div>
+      </div>
+
+      <GiftStage certificate={certificate} />
+    </section>
+  )
+}

@@ -1,0 +1,222 @@
+/* The landing page gift: the box the 3D scene fills, and everything laid over it. */
+.gift {
+  /* Where the envelope rests and where the certificate lands, as fractions of this box. GiftStage reads these
+     and hands them to the scene, so the drawings below sit exactly where the 3D gift does. */
+  --rest-x: 0.73;
+  --rest-y: 0.5;
+  --final-x: 0.72;
+  --final-y: 0.45;
+  --final-w: 0.42;
+  /* The settled certificate's width: its share of the box, held to 92% of the room around its centre. 285cqh is
+     2 x 0.92 x 880 / 568 of the box height, the same rule the scene applies in pixels. The container units are
+     worked out where this is used, inside the box, so they measure this box. */
+  --cert-w: min(calc(var(--final-w) * 100cqw), calc(min(var(--final-y), 1 - var(--final-y)) * 285cqh));
+  --hand: 0;
+  position: absolute;
+  inset: 0;
+  container-type: size;
+  pointer-events: none;
+}
+
+.gift-glow {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    70cqh 62cqh at calc(var(--rest-x) * 100%) calc(var(--rest-y) * 100%),
+    rgba(242, 177, 61, 0.2),
+    rgba(242, 177, 61, 0.05) 55%,
+    transparent 100%
+  );
+  transform-origin: calc(var(--rest-x) * 100%) calc(var(--rest-y) * 100%);
+  transition:
+    transform 1400ms var(--ease-out),
+    opacity 1400ms var(--ease-out);
+  opacity: 0.75;
+}
+
+.gift[data-open='true'] .gift-glow,
+.gift[data-still='true'] .gift-glow {
+  transform: scale(1.5);
+  opacity: 1;
+}
+
+.gift-canvas,
+.gift-fallback,
+.gift-still {
+  position: absolute;
+  inset: 0;
+}
+
+.gift-card-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: clip;
+  pointer-events: none;
+}
+
+.gift-fallback {
+  transition: opacity 400ms ease;
+}
+
+.gift-fallback[data-gone='true'] {
+  opacity: 0;
+}
+
+/* 2.4 world units of envelope is 63.4% of the box height at the camera's distance, so the drawing matches the canvas. */
+.gift-fallback .envelope-fallback {
+  position: absolute;
+  left: calc(var(--rest-x) * 100%);
+  top: calc(var(--rest-y) * 100%);
+  width: 63.4cqh;
+  height: auto;
+  overflow: visible;
+  transform: translate(-50%, -50%) perspective(900px) rotateX(-6.9deg) rotateY(-18.3deg);
+}
+
+/* The open gift, standing still: for reduced motion, and for a browser that cannot draw the 3D scene. */
+.gift[data-still='true'] {
+  --hand: 1;
+}
+
+/* The envelope has dropped 0.62 world units, 16.4% of the box height, as it does in the scene. */
+.gift-still-envelope {
+  position: absolute;
+  left: calc(var(--rest-x) * 100%);
+  top: calc(var(--rest-y) * 100% + 16.4cqh);
+  width: 63.4cqh;
+  transform: translate(-50%, -50%);
+  opacity: 0.5;
+}
+
+.gift-still-envelope .envelope-fallback {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.gift-still-cert {
+  position: absolute;
+  left: calc(var(--final-x) * 100%);
+  top: calc(var(--final-y) * 100%);
+  width: var(--cert-w);
+  transform: translate(-50%, -50%) perspective(1400px) rotateY(-11.5deg) rotateZ(-4deg);
+}
+
+/* The button sits over the envelope while the gift is closed, and over the certificate once it is open. */
+.gift-trigger {
+  position: absolute;
+  z-index: 3;
+  left: calc(var(--rest-x) * 100%);
+  top: calc(var(--rest-y) * 100%);
+  width: 66cqh;
+  height: 46cqh;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  transform: translate(-50%, -50%);
+  cursor: pointer;
+  pointer-events: auto;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.gift[data-open='true'] .gift-trigger {
+  left: calc(var(--final-x) * 100%);
+  top: calc(var(--final-y) * 100%);
+  width: var(--cert-w);
+  height: auto;
+  aspect-ratio: 880 / 568;
+}
+
+.gift-trigger:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 6px;
+}
+
+.gift-hint {
+  position: absolute;
+  z-index: 2;
+  left: calc(var(--rest-x) * 100%);
+  bottom: 30px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  color: var(--ink-muted);
+  font: 500 12px / 1 var(--font-mono);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.gift-hint svg {
+  animation: gift-hint-nudge 2.4s var(--ease-out) infinite;
+  transition: rotate 500ms var(--ease-out);
+}
+
+.gift[data-open='true'] .gift-hint svg {
+  rotate: 180deg;
+  animation: none;
+}
+
+@keyframes gift-hint-nudge {
+  0%,
+  60%,
+  100% {
+    translate: 0 0;
+  }
+  30% {
+    translate: 0 4px;
+  }
+}
+
+.gift-hint-coarse {
+  display: none;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .gift-hint-fine {
+    display: none;
+  }
+
+  .gift-hint-coarse {
+    display: inline;
+  }
+}
+
+/* Read by screen readers only: what came out of the gift. */
+.gift-said {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Tablet and phone: the gift is a box of its own under the words, and the envelope sits low so the certificate
+   has room to rise. */
+@media (max-width: 1023px) {
+  .gift {
+    --rest-x: 0.5;
+    --rest-y: 0.54;
+    --final-x: 0.5;
+    --final-y: 0.4;
+    --final-w: 0.92;
+    position: relative;
+    inset: auto;
+    height: clamp(420px, 60vw, 540px);
+  }
+
+  .gift-still-cert {
+    transform: translate(-50%, -50%) rotate(-2.9deg);
+  }
+
+  .gift-hint {
+    bottom: 14px;
+  }
+}
