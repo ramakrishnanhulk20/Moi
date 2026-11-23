@@ -1,4 +1,5 @@
-import { Closing, SiteFooter } from './Closing.tsx'
+import { PageShell } from '@/components/site/PageShell.tsx'
+import { Closing } from './Closing.tsx'
 import { Drops } from './Drops.tsx'
 import { GiftChoiceProvider } from './GiftChoice.tsx'
 import { Hero } from './Hero.tsx'
@@ -6,7 +7,6 @@ import { HowItTravels } from './HowItTravels.tsx'
 import { NameStory } from './NameStory.tsx'
 import { Questions } from './Questions.tsx'
 import { Safeguards } from './Safeguards.tsx'
-import { SiteNav } from './SiteNav.tsx'
 import { SmoothScroll } from './SmoothScroll.tsx'
 import './landing.css'
 import './sections.css'
@@ -19,19 +19,15 @@ export function Landing() {
   return (
     <GiftChoiceProvider>
       <SmoothScroll />
-      <div className="landing">
-        <SiteNav />
-        <main>
-          <Hero />
-          <HowItTravels />
-          <NameStory />
-          <Safeguards />
-          <Drops />
-          <Questions />
-          <Closing />
-        </main>
-        <SiteFooter />
-      </div>
+      <PageShell>
+        <Hero />
+        <HowItTravels />
+        <NameStory />
+        <Safeguards />
+        <Drops />
+        <Questions />
+        <Closing />
+      </PageShell>
     </GiftChoiceProvider>
   )
 }

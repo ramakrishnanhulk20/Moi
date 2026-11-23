@@ -23,6 +23,8 @@ export const CLAIM = Object.freeze({
   riseStart: 0.6,
   hold: 1.6,
   settle: 1.2,
+  handStart: 2.5,
+  end: 3.3,
 })
 
 /** How far `value` is through the stretch from `from` to `to`, held between 0 and 1. */
@@ -33,4 +35,9 @@ export function span(value: number, from: number, to: number): number {
 /** How much of the signature is drawn (0 to 1) at a moment of the landing page gift's opening. */
 export function touchHand(seconds: number): number {
   return span(seconds, TOUCH.handStart, TOUCH.end)
+}
+
+/** How much of the signature is drawn (0 to 1) at a moment of the claim page gift's opening. */
+export function claimHand(seconds: number): number {
+  return span(seconds, CLAIM.handStart, CLAIM.end)
 }

@@ -1,0 +1,94 @@
+import { giftVaultAbi } from '@moi/base/abi/giftVault'
+import type { GiftRoute } from '@moi/base/link'
+import { GiftState, type Gift } from '@moi/base/vault'
+import { createPublicClient, erc20Abi, http, type Address, type PublicClient } from 'viem'
+import { base, baseSepolia } from 'viem/chains'
+import { VAULTS } from './vaults.ts'
+
+// The gift pages read the chain straight from the browser, with the vault's own ABI. Nothing here goes through
+// Moi's server, so a gift's page tells the truth even if the server is down.
+
+const NETWORKS = { 8453: base, 84532: baseSepolia } as const
+
+/** A gift as its page needs it: the vault's record, the reads that go with it, and the chain's own clock. */
+export type GiftSnapshot = Readonly<{
+  vault: Address
+  gift: Gift
+  slotsLeft: number
+  /** One slot as the token itself counts shares, in the token's smallest unit; null if the token would not say. */
+  sharesPerSlot: bigint | null
+  /** False when the token has since blocked the sender, which stops a claim. */
+  senderAllowed: boolean
+  token: Readonly<{ name: string | null; symbol: string | null; decimals: number | null }>
+  chainNow: bigint
+}>
+
+export type GiftReadResult = Readonly<{ kind: 'gift'; snapshot: GiftSnapshot }> | Readonly<{ kind: 'no_vault' }> | Readonly<{ kind: 'unreachable' }>
+
+const clients = new Map<number, PublicClient>()
+
+function clientFor(chainId: keyof typeof NETWORKS): PublicClient {
+  let client = clients.get(chainId)
+  if (client === undefined) {
+    // One HTTP request carries every read of a page load.
+    client = createPublicClient({ chain: NETWORKS[chainId], transport: http(), batch: { multicall: true } }) as PublicClient
+    clients.set(chainId, client)
+  }
+  return client
+}
+
+/** The vault for a link's chain, or undefined while Moi has no vault there. */
+export function vaultFor(chainId: number): Address | undefined {
+  return VAULTS.find((vault) => vault.chainId === chainId)?.address
+}
+
+/**
+ * Reads everything a gift's page shows, as of one block. 'no_vault' means Moi is not on that chain yet, and
+ * 'unreachable' that the chain did not answer; neither is ever shown as "no such gift".
+ */
+export async function readGiftSnapshot(route: GiftRoute): Promise<GiftReadResult> {
+  const vault = vaultFor(route.chainId)
+  if (vault === undefined) return { kind: 'no_vault' }
+  const client = clientFor(route.chainId)
+  try {
+    const block = await client.getBlock({ blockTag: 'latest' })
+    const at = { blockNumber: block.number }
+    const about = { address: vault, abi: giftVaultAbi, args: [route.giftId] } as const
+    const gift: Gift = await client.readContract({ ...about, functionName: 'getGift', ...at })
+    const nothing = { name: null, symbol: null, decimals: null }
+    if (gift.state === GiftState.None) {
+      return { kind: 'gift', snapshot: { vault, gift, slotsLeft: 0, sharesPerSlot: null, senderAllowed: true, token: nothing, chainNow: block.timestamp } }
+    }
+    const token = { address: gift.token, abi: erc20Abi } as const
+    const [slotsLeft, shares, senderAllowed, name, symbol, decimals] = await client.multicall({
+      ...at,
+      allowFailure: true,
+      contracts: [
+        { ...about, functionName: 'slotsLeft' },
+        { ...about, functionName: 'giftSharesPerSlot' },
+        { ...about, functionName: 'senderAllowed' },
+        { ...token, functionName: 'name' },
+        { ...token, functionName: 'symbol' },
+        { ...token, functionName: 'decimals' },
+      ],
+    })
+    return {
+      kind: 'gift',
+      snapshot: {
+        vault,
+        gift,
+        slotsLeft: slotsLeft.status === 'success' ? slotsLeft.result : 0,
+        sharesPerSlot: shares.status === 'success' ? shares.result : null,
+        senderAllowed: senderAllowed.status === 'success' ? senderAllowed.result : true,
+        token: {
+          name: name.status === 'success' ? name.result : null,
+          symbol: symbol.status === 'success' ? symbol.result : null,
+          decimals: decimals.status === 'success' ? decimals.result : null,
+        },
+        chainNow: block.timestamp,
+      },
+    }
+  } catch {
+    return { kind: 'unreachable' }
+  }
+}

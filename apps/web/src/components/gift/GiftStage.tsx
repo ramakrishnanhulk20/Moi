@@ -2,11 +2,11 @@
 
 import gsap from 'gsap'
 import dynamic from 'next/dynamic'
-import { Component, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Component, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Certificate, type CertificateProps } from './Certificate.tsx'
 import { EnvelopeFallback } from './EnvelopeFallback.tsx'
-import type { GiftLayout } from './EnvelopeScene.tsx'
-import { TOUCH, touchHand } from './giftTiming.ts'
+import type { GiftLayout, SceneMode } from './EnvelopeScene.tsx'
+import { CLAIM, TOUCH, claimHand, touchHand } from './giftTiming.ts'
 import { useMediaQuery } from './useMediaQuery.ts'
 import { VMark } from './VMark.tsx'
 import './gift-stage.css'
@@ -17,8 +17,11 @@ const EnvelopeScene = dynamic(() => import('./EnvelopeScene.tsx').then((module) 
 // Closing plays the opening backwards, this many times faster.
 const CLOSE_SPEED = 1.8
 
-// The wide-screen spots, as gift-stage.css has them. They stand only until the first read of the real values.
-const WIDE_LAYOUT: GiftLayout = { restX: 0.73, restY: 0.5, finalX: 0.735, finalY: 0.45, finalW: 0.42 }
+// Each mode's spots, as gift-stage.css has them. They stand only until the first read of the real values.
+const FIRST_LAYOUT: Record<SceneMode, GiftLayout> = {
+  touch: { restX: 0.73, restY: 0.5, finalX: 0.735, finalY: 0.45, finalW: 0.42 },
+  claim: { restX: 0.5, restY: 0.56, finalX: 0.5, finalY: 0.5, finalW: 0.9 },
+}
 
 /** A browser with no WebGL makes the canvas throw. This keeps that from taking the page down, and says so. */
 class SceneBoundary extends Component<{ children: ReactNode; onFail: () => void }, { failed: boolean }> {
@@ -36,18 +39,18 @@ class SceneBoundary extends Component<{ children: ReactNode; onFail: () => void 
 
 // The spots live in gift-stage.css as custom properties, so the drawing that stands in for the scene and the
 // still composite sit exactly where the 3D gift does.
-function readLayout(element: HTMLElement): GiftLayout {
+function readLayout(element: HTMLElement, first: GiftLayout): GiftLayout {
   const style = getComputedStyle(element)
   const read = (name: string, fallback: number) => {
     const value = Number.parseFloat(style.getPropertyValue(name))
     return Number.isFinite(value) ? value : fallback
   }
   return {
-    restX: read('--rest-x', WIDE_LAYOUT.restX),
-    restY: read('--rest-y', WIDE_LAYOUT.restY),
-    finalX: read('--final-x', WIDE_LAYOUT.finalX),
-    finalY: read('--final-y', WIDE_LAYOUT.finalY),
-    finalW: read('--final-w', WIDE_LAYOUT.finalW),
+    restX: read('--rest-x', first.restX),
+    restY: read('--rest-y', first.restY),
+    finalX: read('--final-x', first.finalX),
+    finalY: read('--final-y', first.finalY),
+    finalW: read('--final-w', first.finalW),
   }
 }
 
@@ -62,39 +65,53 @@ function spoken(certificate: CertificateProps): string {
 }
 
 /**
- * The landing page gift: the 3D envelope, a button laid over it that opens and closes it, and the drawing that
- * stands in until the scene's first frame. One number, seconds since the click, drives the scene and the
- * signature alike. With reduced motion, or with no WebGL, the open gift is shown still instead.
+ * The box a gift lives in: the 3D scene, the drawing that stands in until its first frame, and whatever a page
+ * lays over it. With reduced motion, or with no WebGL, a still drawing is shown instead: the open gift when
+ * `stillOpen` is true, the sealed envelope otherwise.
  */
-export function GiftStage({ certificate }: { certificate: CertificateProps }) {
+function GiftFrame({
+  mode,
+  stage,
+  seconds,
+  hover,
+  tilt,
+  open,
+  stillOpen,
+  certificate,
+  children,
+}: {
+  mode: SceneMode
+  stage: RefObject<HTMLDivElement | null>
+  seconds: RefObject<number>
+  hover: RefObject<number>
+  tilt: boolean
+  open: boolean
+  stillOpen: boolean
+  certificate: CertificateProps
+  children?: ReactNode
+}) {
   const compact = useMediaQuery('(max-width: 1023px)')
   const reduced = useMediaQuery('(prefers-reduced-motion: reduce)')
-  const cursor = useMediaQuery('(hover: hover) and (pointer: fine)')
-  const stage = useRef<HTMLDivElement>(null)
   const cardLayer = useRef<HTMLDivElement>(null)
-  const seconds = useRef(0)
-  const hover = useRef(0)
-  const tween = useRef<gsap.core.Tween | null>(null)
-  const [layout, setLayout] = useState<GiftLayout>(WIDE_LAYOUT)
+  const [layout, setLayout] = useState<GiftLayout>(FIRST_LAYOUT[mode])
   const [sceneMounted, setSceneMounted] = useState(false)
   const [ready, setReady] = useState(false)
   const [failed, setFailed] = useState(false)
   const [inView, setInView] = useState(true)
-  const [open, setOpen] = useState(false)
   const still = reduced || failed
 
   useEffect(() => {
     const element = stage.current
     if (!element) return
     const apply = () => {
-      const next = readLayout(element)
+      const next = readLayout(element, FIRST_LAYOUT[mode])
       setLayout((shown) => (sameLayout(shown, next) ? shown : next))
     }
     apply()
     const observer = new ResizeObserver(apply)
     observer.observe(element)
     return () => observer.disconnect()
-  }, [])
+  }, [stage, mode])
 
   useEffect(() => {
     if (reduced) return
@@ -114,7 +131,71 @@ export function GiftStage({ certificate }: { certificate: CertificateProps }) {
     const observer = new IntersectionObserver(([entry]) => setInView(entry?.isIntersecting ?? true))
     observer.observe(element)
     return () => observer.disconnect()
-  }, [])
+  }, [stage])
+
+  if (still) {
+    return (
+      <div className={`gift gift-${mode}`} ref={stage} data-still="true" data-open={stillOpen ? 'true' : 'false'}>
+        <div className="gift-glow" aria-hidden="true" />
+        {stillOpen ? (
+          <div className="gift-still">
+            <div className="gift-still-envelope" aria-hidden="true">
+              <EnvelopeFallback open />
+            </div>
+            <div className="gift-still-cert">
+              <Certificate {...certificate} />
+            </div>
+          </div>
+        ) : (
+          <div className="gift-fallback" aria-hidden="true">
+            <EnvelopeFallback open={false} />
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  return (
+    <div className={`gift gift-${mode}`} ref={stage} data-open={open ? 'true' : 'false'}>
+      <div className="gift-glow" aria-hidden="true" />
+      <div className="gift-canvas" aria-hidden="true">
+        {sceneMounted ? (
+          <SceneBoundary onFail={() => setFailed(true)}>
+            <EnvelopeScene
+              seconds={seconds}
+              hover={hover}
+              layout={layout}
+              mode={mode}
+              tilt={tilt}
+              compact={compact}
+              certificate={certificate}
+              active={inView}
+              layer={cardLayer}
+              onFirstFrame={() => setReady(true)}
+            />
+          </SceneBoundary>
+        ) : null}
+        <div className="gift-card-layer" ref={cardLayer} />
+      </div>
+      <div className="gift-fallback" data-gone={ready ? 'true' : 'false'} aria-hidden="true">
+        <EnvelopeFallback open={false} />
+      </div>
+      {children}
+    </div>
+  )
+}
+
+/**
+ * The landing page gift: the envelope turns toward the cursor, and a button laid over it opens and closes it.
+ * One number, seconds since the click, drives the scene and the signature alike.
+ */
+export function GiftStage({ certificate }: { certificate: CertificateProps }) {
+  const cursor = useMediaQuery('(hover: hover) and (pointer: fine)')
+  const stage = useRef<HTMLDivElement>(null)
+  const seconds = useRef(0)
+  const hover = useRef(0)
+  const tween = useRef<gsap.core.Tween | null>(null)
+  const [open, setOpen] = useState(false)
 
   useEffect(() => () => void tween.current?.kill(), [])
 
@@ -135,47 +216,9 @@ export function GiftStage({ certificate }: { certificate: CertificateProps }) {
     play(!open)
   }
 
-  if (still) {
-    return (
-      <div className="gift" ref={stage} data-still="true">
-        <div className="gift-glow" aria-hidden="true" />
-        <div className="gift-still">
-          <div className="gift-still-envelope" aria-hidden="true">
-            <EnvelopeFallback open />
-          </div>
-          <div className="gift-still-cert">
-            <Certificate {...certificate} />
-          </div>
-        </div>
-      </div>
-    )
-  }
-
+  // Where the gift cannot move there is nothing to open, so the still drawing is the open gift.
   return (
-    <div className="gift" ref={stage} data-open={open ? 'true' : 'false'}>
-      <div className="gift-glow" aria-hidden="true" />
-      <div className="gift-canvas" aria-hidden="true">
-        {sceneMounted ? (
-          <SceneBoundary onFail={() => setFailed(true)}>
-            <EnvelopeScene
-              seconds={seconds}
-              hover={hover}
-              layout={layout}
-              mode="touch"
-              tilt={cursor}
-              compact={compact}
-              certificate={certificate}
-              active={inView}
-              layer={cardLayer}
-              onFirstFrame={() => setReady(true)}
-            />
-          </SceneBoundary>
-        ) : null}
-        <div className="gift-card-layer" ref={cardLayer} />
-      </div>
-      <div className="gift-fallback" data-gone={ready ? 'true' : 'false'} aria-hidden="true">
-        <EnvelopeFallback open={false} />
-      </div>
+    <GiftFrame mode="touch" stage={stage} seconds={seconds} hover={hover} tilt={cursor} open={open} stillOpen certificate={certificate}>
       <button
         type="button"
         className="gift-trigger"
@@ -197,6 +240,36 @@ export function GiftStage({ certificate }: { certificate: CertificateProps }) {
       <p className="gift-said" role="status">
         {open ? spoken(certificate) : ''}
       </p>
-    </div>
+    </GiftFrame>
   )
+}
+
+/** Where a gift page's envelope is: sealed, opening while the claim is on its way, or open with the claim landed. */
+export type ClaimGiftStep = 'sealed' | 'opening' | 'open'
+
+const CLAIM_SECONDS: Record<ClaimGiftStep, number> = { sealed: 0, opening: CLAIM.hold, open: CLAIM.end }
+
+/**
+ * A gift page's envelope. It has no button of its own: the page moves it. It opens halfway while a claim is on
+ * its way, so the wait has something honest to look at, and finishes only when the claim has landed.
+ */
+export function ClaimGift({ step, certificate }: { step: ClaimGiftStep; certificate: CertificateProps }) {
+  const stage = useRef<HTMLDivElement>(null)
+  const seconds = useRef(0)
+  const hover = useRef(0)
+
+  useEffect(() => {
+    const target = CLAIM_SECONDS[step]
+    const distance = Math.abs(target - seconds.current)
+    const tween = gsap.to(seconds, {
+      current: target,
+      duration: target > seconds.current ? distance : distance / CLOSE_SPEED,
+      ease: 'none',
+      onUpdate: () => stage.current?.style.setProperty('--hand', claimHand(seconds.current).toFixed(3)),
+    })
+    return () => void tween.kill()
+  }, [step])
+
+  const open = step === 'open'
+  return <GiftFrame mode="claim" stage={stage} seconds={seconds} hover={hover} tilt={false} open={open} stillOpen={open} certificate={certificate} />
 }

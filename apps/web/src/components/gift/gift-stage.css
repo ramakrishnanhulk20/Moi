@@ -198,6 +198,23 @@
   white-space: nowrap;
 }
 
+/* A gift page's envelope: a box of its own, the envelope in the middle and the certificate filling the box. */
+.gift-claim {
+  --rest-x: 0.5;
+  --rest-y: 0.56;
+  --final-x: 0.5;
+  --final-y: 0.5;
+  --final-w: 0.9;
+  position: relative;
+  inset: auto;
+  height: 100%;
+  min-height: 420px;
+}
+
+.gift-claim .gift-still-cert {
+  transform: translate(-50%, -50%) rotate(2.3deg);
+}
+
 /* Tablet and phone: the gift is a box of its own under the words, and the envelope sits low so the certificate
    has room to rise. */
 @media (max-width: 1023px) {

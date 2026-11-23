@@ -1,0 +1,212 @@
+/* The pages a receiver sees: "I have a link", and a gift's own page. Both are one wine panel, the words on the
+   left and the envelope on the right, so they read as the same place the landing page's stage is. */
+.desk {
+  display: grid;
+  grid-template-columns: minmax(0, 6fr) minmax(0, 5fr);
+  min-height: clamp(600px, calc(100svh - 160px), 860px);
+  overflow: clip;
+  border-radius: var(--radius-stage);
+  background: radial-gradient(95% 125% at 76% 46%, #4a1420 0%, #2c0f17 40%, #16090c 78%);
+  color: var(--ink);
+}
+
+.desk-copy {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  padding: clamp(40px, 6vw, 88px) 0 clamp(40px, 6vw, 88px) clamp(24px, 5vw, 72px);
+}
+
+.desk-gift {
+  position: relative;
+  min-height: 420px;
+}
+
+.desk-kicker {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  color: var(--gold);
+  font: 500 12px / 1 var(--font-mono);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+.desk-title {
+  max-width: 14em;
+  margin: 24px 0 0;
+  font-family: var(--font-display);
+  font-size: clamp(34px, 4.4vw, 68px);
+  font-weight: var(--display-weight);
+  letter-spacing: var(--display-tracking);
+  line-height: 1.06;
+  overflow-wrap: anywhere;
+}
+
+.desk-title strong {
+  color: var(--gold);
+  font-weight: inherit;
+  white-space: nowrap;
+}
+
+.desk-text {
+  max-width: 30em;
+  margin: 22px 0 0;
+  color: var(--ink-muted);
+  font-size: 18px;
+  line-height: 1.55;
+}
+
+.desk-action {
+  margin-top: 36px;
+}
+
+/* Something the visitor has to put right. Rose, the colder status family, never the gold. */
+.desk-alert {
+  max-width: 32em;
+  margin: 24px 0 0;
+  padding: 14px 16px;
+  border: 1px solid var(--error);
+  border-radius: 12px;
+  background: rgba(196, 106, 134, 0.1);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.desk-alert-calm {
+  display: grid;
+  justify-items: start;
+  gap: 14px;
+  border-color: var(--line);
+  background: rgba(246, 239, 230, 0.05);
+}
+
+.desk-alert-calm p {
+  margin: 0;
+}
+
+/* "I have a link" */
+.open-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  width: 100%;
+  max-width: 36em;
+  margin-top: 36px;
+}
+
+.open-input {
+  flex: 1 1 260px;
+  min-width: 0;
+  height: 52px;
+  padding: 0 16px;
+  border: 1px solid rgba(246, 239, 230, 0.28);
+  border-radius: var(--radius-button);
+  background: rgba(246, 239, 230, 0.05);
+  color: var(--ink);
+  font: 500 15px / 1 var(--font-mono);
+  transition: border-color 180ms ease;
+}
+
+.open-input::placeholder {
+  color: rgba(185, 174, 164, 0.6);
+}
+
+.open-input:hover {
+  border-color: var(--ink-muted);
+}
+
+.open-input:focus-visible {
+  border-color: var(--gold);
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+
+.open-said {
+  min-height: 24px;
+}
+
+/* A gift's own page */
+.gift-note {
+  max-width: 32em;
+  margin: 28px 0 0;
+  padding: 18px 20px;
+  border-left: 2px solid var(--gold);
+  border-radius: 0 12px 12px 0;
+  background: rgba(246, 239, 230, 0.05);
+}
+
+.gift-note figcaption {
+  color: var(--ink-muted);
+  font: 500 11px / 1.4 var(--font-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+/* The sender wrote this, so it is shown as plain text that keeps its line breaks and cannot run off the card. */
+.gift-note blockquote {
+  margin: 8px 0 0;
+  font-size: 19px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.gift-note-locked {
+  max-width: 32em;
+  margin: 28px 0 0;
+  color: var(--ink-muted);
+  font-size: 15px;
+}
+
+.gift-facts {
+  display: grid;
+  gap: 10px;
+  margin: 28px 0 0;
+}
+
+.gift-facts div {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 16px;
+}
+
+.gift-facts dt {
+  color: var(--ink-muted);
+  font: 500 11px / 1.4 var(--font-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.gift-facts dd {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.gift-terms {
+  max-width: 36em;
+  margin: 24px 0 0;
+  color: var(--ink-muted);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+/* Tablet and phone: the words first, the envelope under them. */
+@media (max-width: 1023px) {
+  .desk {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
+  }
+
+  .desk-copy {
+    padding: 44px 24px 0;
+  }
+
+  .open-form .btn {
+    flex: 1 1 100%;
+  }
+}
