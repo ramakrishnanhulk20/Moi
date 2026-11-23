@@ -1,19 +1,13 @@
-import { Fraunces, JetBrains_Mono, Manrope } from 'next/font/google'
+import { IBM_Plex_Mono, Space_Grotesk } from 'next/font/google'
 
-// The three faces every page uses. They are declared once here so the root layout and any page that needs a
-// face's name read the same objects.
+// The faces every page uses, declared once so the root layout is the only place that loads them.
 
-/** Headlines. The italic cut and the soft and wonk axes are loaded because the accent words use them. */
-export const display = Fraunces({
-  subsets: ['latin'],
-  style: ['normal', 'italic'],
-  axes: ['opsz', 'SOFT', 'WONK'],
-  variable: '--font-display',
-  display: 'swap',
-})
-
-/** Running text and buttons. */
-export const body = Manrope({ subsets: ['latin'], variable: '--font-body', display: 'swap' })
+/**
+ * Headlines, running text and buttons. One family carries both roles: its squared terminals give a heavy
+ * headline an edge, and it stays easy to read at text sizes. It has no italic cut, so emphasis is made with
+ * colour or weight, never a slant.
+ */
+export const sans = Space_Grotesk({ subsets: ['latin'], variable: '--font-body', display: 'swap' })
 
 /** Small labels and anything a person may copy, such as a link. */
-export const mono = JetBrains_Mono({ subsets: ['latin'], variable: '--font-mono', display: 'swap' })
+export const mono = IBM_Plex_Mono({ subsets: ['latin'], weight: ['400', '500', '600'], variable: '--font-mono', display: 'swap' })

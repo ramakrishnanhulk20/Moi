@@ -77,7 +77,7 @@
   fill: var(--gold);
   font-family: var(--font-display);
   font-size: 38px;
-  font-weight: 900;
+  font-weight: 700;
   letter-spacing: 0.3em;
 }
 
@@ -108,7 +108,7 @@
   fill: var(--ink);
   font-family: var(--font-display);
   font-size: 56px;
-  font-weight: 900;
+  font-weight: 700;
 }
 
 .cert-hand {

@@ -18,7 +18,7 @@ const EnvelopeScene = dynamic(() => import('./EnvelopeScene.tsx').then((module) 
 const CLOSE_SPEED = 1.8
 
 // The wide-screen spots, as gift-stage.css has them. They stand only until the first read of the real values.
-const WIDE_LAYOUT: GiftLayout = { restX: 0.73, restY: 0.5, finalX: 0.72, finalY: 0.45, finalW: 0.42 }
+const WIDE_LAYOUT: GiftLayout = { restX: 0.73, restY: 0.5, finalX: 0.735, finalY: 0.45, finalW: 0.42 }
 
 /** A browser with no WebGL makes the canvas throw. This keeps that from taking the page down, and says so. */
 class SceneBoundary extends Component<{ children: ReactNode; onFail: () => void }, { failed: boolean }> {

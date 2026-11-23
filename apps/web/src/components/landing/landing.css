@@ -98,12 +98,9 @@
   gap: 12px;
   color: var(--ink-dark);
   font-family: var(--font-display);
-  font-size: 30px;
-  font-weight: 600;
-  font-variation-settings:
-    'SOFT' 100,
-    'WONK' 0;
-  letter-spacing: -0.02em;
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
   line-height: 1;
   text-decoration: none;
 }
@@ -247,13 +244,10 @@
   margin: 28px 0 0;
   color: var(--ink);
   font-family: var(--font-display);
-  font-size: calc(clamp(44px, 6vw, 96px) * var(--display-scale));
+  font-size: clamp(40px, 5.4vw, 90px);
   font-weight: var(--display-weight);
-  font-variation-settings:
-    'SOFT' 60,
-    'WONK' 0;
   letter-spacing: var(--display-tracking);
-  line-height: 1.08;
+  line-height: 1.05;
 }
 
 .hero-line {
@@ -263,10 +257,8 @@
 
 .hero-title em {
   color: var(--gold);
-  font-style: var(--accent-style);
-  font-variation-settings:
-    'SOFT' 100,
-    'WONK' 1;
+  /* The face has no italic cut, and a browser's faked slant looks cheap at this size. The accent is the gold alone. */
+  font-style: normal;
 }
 
 .hero-sub {
@@ -314,11 +306,8 @@
   margin: 0;
   color: var(--ink-dark);
   font-family: var(--font-display);
-  font-size: calc(clamp(40px, 6.4vw, 96px) * var(--display-scale));
+  font-size: clamp(36px, 5.6vw, 88px);
   font-weight: var(--display-weight);
-  font-variation-settings:
-    'SOFT' 60,
-    'WONK' 0;
   letter-spacing: var(--display-tracking);
   line-height: 1.1;
 }
@@ -542,9 +531,9 @@
 .pick-figure {
   font-family: var(--font-display);
   font-size: 56px;
-  font-weight: 500;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.03em;
   line-height: 1;
 }
 
@@ -629,9 +618,6 @@
   font-family: var(--font-display);
   font-size: clamp(96px, 9vw, 140px);
   font-weight: var(--display-weight);
-  font-variation-settings:
-    'SOFT' 60,
-    'WONK' 0;
   letter-spacing: -0.04em;
   line-height: 0.9;
 }
@@ -763,7 +749,7 @@
   }
 
   .hero-title {
-    font-size: calc(clamp(42px, 11.5vw, 72px) * var(--display-scale));
+    font-size: clamp(36px, 10.4vw, 64px);
   }
 
   .hero-sub {

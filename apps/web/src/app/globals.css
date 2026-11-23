@@ -22,12 +22,12 @@
   --pending: #8fa3b8;
   --error: #c46a86;
 
-  /* How headlines are set in the display face: its weight, its letter spacing, its size against the page's
-     scale, and whether the gold accent words lean. They are tokens so a change of face changes them in one place. */
-  --display-weight: 400;
-  --display-tracking: -0.025em;
-  --display-scale: 1;
-  --accent-style: italic;
+  /* One family carries headlines and running text, so the display role points at the text face. Rules still
+     name the role they mean, and giving headlines a face of their own later is this one line. */
+  --font-display: var(--font-body);
+  /* How headlines are set: heavy and tight, which is where this face has its character. */
+  --display-weight: 700;
+  --display-tracking: -0.035em;
 
   --radius-stage: 24px;
   --radius-card: 24px;
@@ -54,11 +54,10 @@
 }
 
 /*
- * next/font sets --font-display, --font-body and --font-mono on <html> outside any cascade layer, so its values
- * win over these layered fallbacks.
+ * next/font sets --font-body and --font-mono on <html> outside any cascade layer, so its values win over these
+ * layered fallbacks.
  */
 @theme {
-  --font-display: Georgia, 'Times New Roman', serif;
   --font-body: ui-sans-serif, system-ui, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
