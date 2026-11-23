@@ -1,19 +1,7 @@
 import type { Metadata } from 'next'
-import { Fraunces, JetBrains_Mono, Manrope } from 'next/font/google'
 import type { ReactNode } from 'react'
+import { body, display, mono } from './fonts.ts'
 import './globals.css'
-
-const display = Fraunces({
-  subsets: ['latin'],
-  style: ['normal', 'italic'],
-  axes: ['opsz', 'SOFT', 'WONK'],
-  variable: '--font-display',
-  display: 'swap',
-})
-
-const body = Manrope({ subsets: ['latin'], variable: '--font-body', display: 'swap' })
-
-const mono = JetBrains_Mono({ subsets: ['latin'], variable: '--font-mono', display: 'swap' })
 
 export const metadata: Metadata = {
   title: { default: 'Moi: give someone their first stock', template: '%s · Moi' },

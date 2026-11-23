@@ -247,12 +247,12 @@
   margin: 28px 0 0;
   color: var(--ink);
   font-family: var(--font-display);
-  font-size: clamp(44px, 6vw, 96px);
-  font-weight: 400;
+  font-size: calc(clamp(44px, 6vw, 96px) * var(--display-scale));
+  font-weight: var(--display-weight);
   font-variation-settings:
     'SOFT' 60,
     'WONK' 0;
-  letter-spacing: -0.025em;
+  letter-spacing: var(--display-tracking);
   line-height: 1.08;
 }
 
@@ -263,7 +263,7 @@
 
 .hero-title em {
   color: var(--gold);
-  font-style: italic;
+  font-style: var(--accent-style);
   font-variation-settings:
     'SOFT' 100,
     'WONK' 1;
@@ -314,12 +314,12 @@
   margin: 0;
   color: var(--ink-dark);
   font-family: var(--font-display);
-  font-size: clamp(40px, 6.4vw, 96px);
-  font-weight: 400;
+  font-size: calc(clamp(40px, 6.4vw, 96px) * var(--display-scale));
+  font-weight: var(--display-weight);
   font-variation-settings:
     'SOFT' 60,
     'WONK' 0;
-  letter-spacing: -0.025em;
+  letter-spacing: var(--display-tracking);
   line-height: 1.1;
 }
 
@@ -628,7 +628,7 @@
   color: var(--gold);
   font-family: var(--font-display);
   font-size: clamp(96px, 9vw, 140px);
-  font-weight: 400;
+  font-weight: var(--display-weight);
   font-variation-settings:
     'SOFT' 60,
     'WONK' 0;
@@ -763,7 +763,7 @@
   }
 
   .hero-title {
-    font-size: clamp(42px, 11.5vw, 72px);
+    font-size: calc(clamp(42px, 11.5vw, 72px) * var(--display-scale));
   }
 
   .hero-sub {

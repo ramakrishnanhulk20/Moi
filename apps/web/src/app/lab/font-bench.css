@@ -1,0 +1,165 @@
+/* The lab's font bench. It keeps a system face of its own, so the panel reads the same whatever the page is trying on. */
+.font-bench {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 60;
+  width: 304px;
+  max-width: calc(100vw - 24px);
+  border: 1px solid rgba(246, 239, 230, 0.14);
+  border-radius: 12px;
+  background: #1a1012;
+  color: #f6efe6;
+  font:
+    400 13px / 1.4 ui-sans-serif,
+    system-ui,
+    sans-serif;
+  box-shadow: 0 18px 48px rgba(26, 16, 18, 0.35);
+}
+
+.font-bench-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.font-bench-word {
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.font-bench-current {
+  flex: 1;
+  overflow: hidden;
+  color: #f2b13d;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.font-bench-chevron {
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  rotate: 45deg;
+  translate: 0 -2px;
+  transition: rotate 200ms ease;
+}
+
+.font-bench-toggle[aria-expanded='false'] .font-bench-chevron {
+  rotate: 225deg;
+  translate: 0 2px;
+}
+
+.font-bench-body {
+  max-height: min(62vh, 560px);
+  padding: 0 14px 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.font-bench-note,
+.font-bench-now {
+  margin: 0;
+  color: #b9aea4;
+}
+
+.font-bench-looks {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.font-bench-look {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid rgba(246, 239, 230, 0.14);
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 160ms ease,
+    background-color 160ms ease;
+}
+
+.font-bench-look:hover {
+  border-color: rgba(246, 239, 230, 0.4);
+}
+
+.font-bench-look[aria-pressed='true'] {
+  border-color: #f2b13d;
+  background: rgba(242, 177, 61, 0.12);
+}
+
+.font-bench-look-name {
+  font-size: 19px;
+  line-height: 1.2;
+}
+
+.font-bench-look-from {
+  color: #b9aea4;
+  font-size: 12px;
+}
+
+.font-bench-heading {
+  margin: 16px 0 8px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.font-bench-mix {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.font-bench-mix label {
+  display: grid;
+  grid-template-columns: 72px 1fr;
+  align-items: center;
+  gap: 8px;
+  color: #b9aea4;
+}
+
+.font-bench-mix select {
+  height: 34px;
+  padding: 0 8px;
+  border: 1px solid rgba(246, 239, 230, 0.2);
+  border-radius: 8px;
+  background: #2a1a1d;
+  color: #f6efe6;
+  font: inherit;
+}
+
+.font-bench :focus-visible {
+  outline: 2px solid #f2b13d;
+  outline-offset: 2px;
+}
+
+@media (max-width: 767px) {
+  .font-bench {
+    right: 12px;
+    bottom: 12px;
+  }
+
+  .font-bench-body {
+    max-height: 44vh;
+  }
+}

@@ -22,6 +22,13 @@
   --pending: #8fa3b8;
   --error: #c46a86;
 
+  /* How headlines are set in the display face: its weight, its letter spacing, its size against the page's
+     scale, and whether the gold accent words lean. They are tokens so a change of face changes them in one place. */
+  --display-weight: 400;
+  --display-tracking: -0.025em;
+  --display-scale: 1;
+  --accent-style: italic;
+
   --radius-stage: 24px;
   --radius-card: 24px;
   --radius-button: 8px;
