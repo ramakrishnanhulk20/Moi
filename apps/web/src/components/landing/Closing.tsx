@@ -64,8 +64,13 @@ export function SiteFooter() {
             </ul>
           </div>
           <div>
-            <p className="site-footer-heading">Code</p>
+            <p className="site-footer-heading">Follow</p>
             <ul>
+              <li>
+                <a href="https://x.com/ram_krish2000" target="_blank" rel="noreferrer">
+                  X
+                </a>
+              </li>
               <li>
                 <a href="https://github.com/ramakrishnanhulk20/Moi" target="_blank" rel="noreferrer">
                   GitHub
