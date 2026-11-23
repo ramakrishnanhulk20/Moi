@@ -1,0 +1,8 @@
+{
+  "crons": [
+    {
+      "path": "/api/base/keeper",
+      "schedule": "0 3 * * *"
+    }
+  ]
+}

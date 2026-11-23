@@ -1,0 +1,89 @@
+{
+  "chainId": 84532,
+  "vault": "0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa",
+  "blockNumber": "59505296",
+  "keyProof": [
+    {
+      "sender": "0x0000000000000000000000000000000000000000",
+      "digest": "0xe00009c22a98caec74e2568c1b8d067f41e81cee2498747fb6e35dda31709bb4"
+    },
+    {
+      "sender": "0x0000000000000000000000000000000000000001",
+      "digest": "0x9581bb5c32208ebe8db91338946a758eb1ab70e9b0e499fef5888014d6533e76"
+    },
+    {
+      "sender": "0x874068141B2EC5b49215ec532689fe10091DBdf2",
+      "digest": "0x0c3b978f803faae32e392102b92cda3e3be18c43a89c85dbbd04fb534ff68576"
+    },
+    {
+      "sender": "0xFFfFfFffFFfffFFfFFfFFFFFffFFFffffFfFFFfF",
+      "digest": "0x700e00189461e20eb2445dfe3aa8420f3d43bb33f10766366f2d1bd500cf9733"
+    }
+  ],
+  "claim": [
+    {
+      "giftId": "1",
+      "recipient": "0x7B6b560F8b3F765F41A05ab0854014D8F693920d",
+      "digest": "0xed051dbce262264fcf0033751e9f1e3603f10c0e4a42f959df33cf66193ef25f"
+    },
+    {
+      "giftId": "0",
+      "recipient": "0x0000000000000000000000000000000000000000",
+      "digest": "0x082dc93f2a4fbfb002e0b0aa38ba16e3321d258cc846d315d91fa59fb82af8a3"
+    },
+    {
+      "giftId": "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+      "recipient": "0xFFfFfFffFFfffFFfFFfFFFFFffFFFffffFfFFFfF",
+      "digest": "0xaac6768ce9084231f63d9d0e0896accea8f8e9bf1f7c8456f0f912553a7414bc"
+    },
+    {
+      "giftId": "123456789",
+      "recipient": "0x000000000000000000000000000000000000dEaD",
+      "digest": "0x2e652b40a5ce0fe8f8289cdf02b3c9a132dd4eb4828a1a3e8f43f89a8db0f015"
+    }
+  ],
+  "decline": [
+    {
+      "giftId": "0",
+      "digest": "0x9bc50d7d0fb5698a249c7b133064c0e0659d0e4a87e60f315dc073c8c8e0edf1"
+    },
+    {
+      "giftId": "1",
+      "digest": "0x4dae2e166a01cc5b2dd418cbc74e684960aa98ad896004fca98e0980b0cbf8c8"
+    },
+    {
+      "giftId": "18446744073709551616",
+      "digest": "0x154695c138b68668b67691067240abff06156dc6d2f9e57830af77f6d4808aff"
+    },
+    {
+      "giftId": "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+      "digest": "0x22cb08d6e12cc21aa8274f65638106977c236af452c58c6649ecc58b161ebbb8"
+    }
+  ],
+  "approval": [
+    {
+      "giftId": "1",
+      "recipient": "0x7B6b560F8b3F765F41A05ab0854014D8F693920d",
+      "deadline": "1794805592",
+      "digest": "0x019a3304b6e67a720f51ea36d1376d41d0b2b432978a885c79625126a97a96aa"
+    },
+    {
+      "giftId": "0",
+      "recipient": "0x0000000000000000000000000000000000000000",
+      "deadline": "0",
+      "digest": "0xc12ecec0a787b2b746cdb794eaa1dab529cc2fb3641cf8878d40ab2f2a34efdc"
+    },
+    {
+      "giftId": "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+      "recipient": "0xFFfFfFffFFfffFFfFFfFFFFFffFFFffffFfFFFfF",
+      "deadline": "18446744073709551615",
+      "digest": "0x2bb17d0cd1301c10bbd4167187fe4c1d2597bcfda31fb7157feb79c4945cca88"
+    },
+    {
+      "giftId": "42",
+      "recipient": "0x000000000000000000000000000000000000dEaD",
+      "deadline": "1",
+      "digest": "0x4ecbf1e2a9385fab6653b00b52bca8da107404fd541e2ff60d2cafb96f56d726"
+    }
+  ]
+}

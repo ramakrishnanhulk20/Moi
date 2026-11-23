@@ -1,0 +1,2 @@
+| B3c | C3 | refund of rehearsal gift 7 by a stranger before its expiry | GiftNotExpired() | mined in block 59434413, gas used 24234, status 0 (failed) | GiftNotExpired() | [0x5343a4fb7b21847f33ad6551f510677c42f04780f436d242a747cfba5415f7ec](https://base-sepolia.blockscout.com/tx/0x5343a4fb7b21847f33ad6551f510677c42f04780f436d242a747cfba5415f7ec) | REFUSED AS EXPECTED |
+| B2-B10 | C1, C3, C5 | claim and refund of rehearsal gift 7 after its expiry | - | not run | gift 7 expires at 1794809012: run the expiry phase again after that | - | NOT RUN |

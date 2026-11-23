@@ -1,0 +1,41 @@
+import { existsSync, readFileSync } from 'node:fs'
+import path from 'node:path'
+import { parseEnv } from 'node:util'
+import type { NextConfig } from 'next'
+
+// The project keeps one .env at the repository root, two folders up, shared with the contract and server
+// scripts. Next reads .env files from its own folder only, and its loader ignores a second folder once it has
+// read the first, so the root file is read here. A variable the shell or the platform already set wins. On
+// Vercel there is no file and the settings come from the project's environment.
+const rootEnv = path.join(import.meta.dirname, '../../.env')
+if (existsSync(rootEnv)) {
+  for (const [name, value] of Object.entries(parseEnv(readFileSync(rootEnv, 'utf8')))) {
+    if (value !== undefined) process.env[name] ??= value
+  }
+}
+
+const config: NextConfig = {
+  // A verification build must never write into the folder the dev server is using.
+  distDir: process.env.NEXT_DIST_DIR ?? '.next',
+  transpilePackages: ['@moi/base'],
+  poweredByHeader: false,
+  // Types are checked by `npm run typecheck` on the project's own TypeScript, the same one chains/base/core uses.
+  typescript: { ignoreBuildErrors: true },
+  async headers() {
+    return [
+      {
+        source: '/:path*',
+        headers: [
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          // C35: a gift page never tells another site where the visitor came from, and cannot be framed.
+          { key: 'Referrer-Policy', value: 'no-referrer' },
+          { key: 'X-Frame-Options', value: 'DENY' },
+          { key: 'Content-Security-Policy', value: "frame-ancestors 'none'" },
+          { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },
+        ],
+      },
+    ]
+  },
+}
+
+export default config

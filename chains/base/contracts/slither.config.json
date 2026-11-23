@@ -1,0 +1,6 @@
+{
+  "compile_force_framework": "foundry",
+  "foundry_compile_all": false,
+  "filter_paths": "lib/|test/|script/",
+  "exclude_dependencies": true
+}

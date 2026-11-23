@@ -1,0 +1,1795 @@
+Moi GiftVault security self-audit on Base Sepolia
+RPC https://sepolia.base.org, chain id 84532, block 59428797, 2026-11-16 05:40:28 UTC
+Vault 0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa, MOISTc 0xb2000000000000000000003885BfE5E8e724848a, MOISTBc 0xb2000000000000000000000Bc107232479fC4073
+
+Phase create
+  security wallet 0xb5842D5C6388e2f33236eB9eE60AEBA68636bc30, planned at block 59428809
+  [F22] createGift with no token allowance: the pull must fail and undo the record
+        expected InsufficientAllowance(address,uint256,uint256); mined in block 59428961, gas used 214425, status 0 (failed); InsufficientAllowance(0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa, 0, 1000000); REFUSED AS EXPECTED
+        state check passed: the claim key is still unused
+        state check passed: no gift id was consumed
+  [F1] createGift with an unlisted token address (an ordinary account)
+        expected TokenNotListed(); mined in block 59428983, gas used 30127, status 0 (failed); TokenNotListed(); REFUSED AS EXPECTED
+  [F3] createGift with a zero amount per slot
+        expected ZeroAmount(); mined in block 59428999, gas used 30002, status 0 (failed); ZeroAmount(); REFUSED AS EXPECTED
+  [F4] createGift with zero slots
+        expected BadSlotCount(); mined in block 59429015, gas used 30192, status 0 (failed); BadSlotCount(); REFUSED AS EXPECTED
+  [F5] createGift with 501 slots
+        expected BadSlotCount(); mined in block 59429031, gas used 30353, status 0 (failed); BadSlotCount(); REFUSED AS EXPECTED
+  [F6] createGift whose amount times slots overflows
+        expected AmountTooLarge(); mined in block 59429047, gas used 30539, status 0 (failed); AmountTooLarge(); REFUSED AS EXPECTED
+  [F7] createGift with the zero address as claim key
+        expected ZeroClaimKey(); mined in block 59429062, gas used 30534, status 0 (failed); ZeroClaimKey(); REFUSED AS EXPECTED
+  [F8] createGift reusing the claim key of rehearsal gift 7
+        expected ClaimKeyAlreadyUsed(); mined in block 59429078, gas used 33171, status 0 (failed); ClaimKeyAlreadyUsed(); REFUSED AS EXPECTED
+  [F9] createGift whose open time equals its expiry
+        expected OpensAtNotBeforeExpiry(); mined in block 59429094, gas used 33846, status 0 (failed); OpensAtNotBeforeExpiry(); REFUSED AS EXPECTED
+  [F10] createGift whose open time is after its expiry
+        expected OpensAtNotBeforeExpiry(); mined in block 59429110, gas used 33846, status 0 (failed); OpensAtNotBeforeExpiry(); REFUSED AS EXPECTED
+  [F11] createGift with a 50 minute claim window
+        expected ClaimWindowTooShort(); mined in block 59429126, gas used 33924, status 0 (failed); ClaimWindowTooShort(); REFUSED AS EXPECTED
+  [F12] createGift opening in 2 hours with a 59 minute window after that
+        expected ClaimWindowTooShort(); mined in block 59429142, gas used 34544, status 0 (failed); ClaimWindowTooShort(); REFUSED AS EXPECTED
+  [F13] createGift with a 91 day lifetime
+        expected LifetimeTooLong(); mined in block 59429157, gas used 34210, status 0 (failed); LifetimeTooLong(); REFUSED AS EXPECTED
+  [F14] createGift with its expiry written in milliseconds
+        expected LifetimeTooLong(); mined in block 59429173, gas used 34234, status 0 (failed); LifetimeTooLong(); REFUSED AS EXPECTED
+  [F15] createGift expiring 1 second after the service end (today the 90 day cap answers first)
+        expected LifetimeTooLong(); mined in block 59429189, gas used 34198, status 0 (failed); LifetimeTooLong(); REFUSED AS EXPECTED
+  [F15b] the same createGift simulated with the block time set 30 days before the service end, where the 90 day cap passes
+        expected ExpiryAfterServiceEnd(); simulation reverted; ExpiryAfterServiceEnd(); REFUSED AS EXPECTED
+  [F16] createGift with a 513 byte note
+        expected NoteTooLong(); mined in block 59429209, gas used 36867, status 0 (failed); NoteTooLong(); REFUSED AS EXPECTED
+  [F17] createGift with a gate token and a gate minimum of zero
+        expected BadGate(); mined in block 59429224, gas used 35041, status 0 (failed); BadGate(); REFUSED AS EXPECTED
+  [F18] createGift with a gate minimum and no gate token
+        expected BadGate(); mined in block 59429240, gas used 34926, status 0 (failed); BadGate(); REFUSED AS EXPECTED
+  [F21] createGift with the slot count word set to 2^32 + 1 (dirty high bits)
+        expected EMPTY; mined in block 59429255, gas used 30105, status 0 (failed); reverted with no data (the ABI decoder refused the calldata); REFUSED AS EXPECTED
+  [A12] createGift with a key proof copied from another sender (made for the vault owner's address)
+        expected BadKeyProof(); mined in block 59429274, gas used 53318, status 0 (failed); BadKeyProof(); REFUSED AS EXPECTED
+        state check passed: the victim's claim key is still unused
+  [A13] createGift with the high-s twin of a valid key proof
+        expected BadKeyProof(); mined in block 59429301, gas used 49934, status 0 (failed); BadKeyProof(); REFUSED AS EXPECTED
+  [A15] createGift with a valid key proof in 64 byte compact form
+        expected BadKeyProof(); mined in block 59429319, gas used 49615, status 0 (failed); BadKeyProof(); REFUSED AS EXPECTED
+  [A15b] createGift with an empty key proof
+        expected BadKeyProof(); mined in block 59429335, gas used 48591, status 0 (failed); BadKeyProof(); REFUSED AS EXPECTED
+  [A14] createGift with a Claim-type signature by the claim key presented as its key proof
+        expected BadKeyProof(); mined in block 59429357, gas used 53330, status 0 (failed); BadKeyProof(); REFUSED AS EXPECTED
+  [A14b] createGift with a Decline-type signature by the claim key presented as its key proof
+        expected BadKeyProof(); mined in block 59429385, gas used 53330, status 0 (failed); BadKeyProof(); REFUSED AS EXPECTED
+  [S1] approve the vault for exactly the audit's own gifts
+        expected success; mined in block 59429409, gas used 45582, status 1 (success); -; SET-UP DONE
+  [A16] the audit's own createGift copied by another wallet before it lands (simulated from the owner's address)
+        expected BadKeyProof(); simulation reverted; BadKeyProof(); REFUSED AS EXPECTED
+  [S2] create the audit's personal gift, with the security wallet as its claim key
+        expected success; mined in block 59429430, gas used 230646, status 1 (success); -; SET-UP DONE
+  [S3] create the audit's 2-slot drop, with a keyless claim key
+        expected success; mined in block 59429439, gas used 230634, status 1 (success); -; SET-UP DONE
+  [S4] create the audit's 2-slot drop that opens in 90 minutes
+        expected success; mined in block 59429449, gas used 226466, status 1 (success); -; SET-UP DONE
+  [I1] send 1 raw unit of MOISTc straight to the vault, outside createGift (it must not count as owed)
+        expected success, by design; mined in block 59429465, gas used 41846, status 1 (success); -; AS DESIGNED
+        state check passed: liabilities grew only by the audit's gifts
+        state check passed: the vault holds the gifts plus the 1 stray unit
+  vault balance against liabilities after phase create
+  MOISTc: vault balance 80000001, liabilities 80000000, surplus 1: covered
+  MOISTBc: vault balance 0, liabilities 0, surplus 0: covered
+  transactions sent 30, fees from receipts 11330995854478 wei, wallet balance change 11330995854478 wei
+  rows that need a second look in phase create: 0
+Moi GiftVault security self-audit on Base Sepolia
+RPC https://sepolia.base.org, chain id 84532, block 59430682, 2026-11-16 05:46:45 UTC
+Vault 0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa, MOISTc 0xb2000000000000000000003885BfE5E8e724848a, MOISTBc 0xb2000000000000000000000Bc107232479fC4073
+
+Phase signatures
+  security wallet 0xb5842D5C6388e2f33236eB9eE60AEBA68636bc30, planned at block 59430693
+  [A1] claim with no approval at all
+        expected BadApproval(); mined in block 59430894, gas used 46638, status 0 (failed); BadApproval(); REFUSED AS EXPECTED (05:47:29)
+  [A2] claim with an approval signed by the attacker instead of the approver
+        expected BadApproval(); mined in block 59430914, gas used 51377, status 0 (failed); BadApproval(); REFUSED AS EXPECTED (05:47:38)
+  [A3] claim with a real approver signature lifted from rehearsal drop 5 (made for another gift, recipient and deadline)
+        expected BadApproval(); mined in block 59430987, gas used 51377, status 0 (failed); BadApproval(); REFUSED AS EXPECTED (05:47:56)
+  [A3b] the same lifted approval with its own deadline, which has passed
+        expected ApprovalExpired(); mined in block 59431052, gas used 42567, status 0 (failed); ApprovalExpired(); REFUSED AS EXPECTED (05:48:03)
+  [A5] claim with the gift's own key proof presented as the claim signature
+        expected BadKeySignature(); mined in block 59431086, gas used 42524, status 0 (failed); BadKeySignature(); REFUSED AS EXPECTED (05:48:08)
+  [A6] claim with a valid Decline signature presented as the claim signature
+        expected BadKeySignature(); mined in block 59431110, gas used 42524, status 0 (failed); BadKeySignature(); REFUSED AS EXPECTED (05:48:13)
+  [A7] claim with a well-formed claim signature that recovers to an unrelated key
+        expected BadKeySignature(); mined in block 59431133, gas used 42524, status 0 (failed); BadKeySignature(); REFUSED AS EXPECTED (05:48:18)
+  [A7b] claim to the owner's address with the claim signature made for the attacker's address
+        expected BadKeySignature(); mined in block 59431156, gas used 42524, status 0 (failed); BadKeySignature(); REFUSED AS EXPECTED (05:48:22)
+  [A7c] claim with a claim signature made for another gift id
+        expected BadKeySignature(); mined in block 59431178, gas used 42524, status 0 (failed); BadKeySignature(); REFUSED AS EXPECTED (05:48:27)
+  [A8] claim with the high-s twin of the valid claim signature
+        expected BadKeySignature(); mined in block 59431203, gas used 39128, status 0 (failed); BadKeySignature(); REFUSED AS EXPECTED (05:48:32)
+  [A8b] claim with the valid claim signature in 64 byte compact form
+        expected BadKeySignature(); mined in block 59431226, gas used 38809, status 0 (failed); BadKeySignature(); REFUSED AS EXPECTED (05:48:36)
+  [A8c] claim with the valid claim signature and v written as 0 or 1
+        expected BadKeySignature(); mined in block 59431248, gas used 42480, status 0 (failed); BadKeySignature(); REFUSED AS EXPECTED (05:48:41)
+  [A8d] claim with the valid claim signature plus one extra byte
+        expected BadKeySignature(); mined in block 59431272, gas used 38961, status 0 (failed); BadKeySignature(); REFUSED AS EXPECTED (05:48:46)
+  [A8e] claim with an empty claim signature
+        expected BadKeySignature(); mined in block 59431295, gas used 37773, status 0 (failed); BadKeySignature(); REFUSED AS EXPECTED (05:48:50)
+  [A9] claim with the approval deadline written in milliseconds
+        expected ApprovalWindowTooLong(); mined in block 59431318, gas used 42706, status 0 (failed); ApprovalWindowTooLong(); REFUSED AS EXPECTED (05:48:55)
+  [A10] claim with an approval deadline one hour ahead
+        expected ApprovalWindowTooLong(); mined in block 59431341, gas used 42682, status 0 (failed); ApprovalWindowTooLong(); REFUSED AS EXPECTED (05:48:59)
+  [A10b] claim with the largest possible approval deadline
+        expected ApprovalWindowTooLong(); mined in block 59431363, gas used 42718, status 0 (failed); ApprovalWindowTooLong(); REFUSED AS EXPECTED (05:49:04)
+  [A11] claim with an approval whose deadline passed a minute ago
+        expected ApprovalExpired(); mined in block 59431387, gas used 42567, status 0 (failed); ApprovalExpired(); REFUSED AS EXPECTED (05:49:08)
+  [A11b] claim with the deadline word set to 2^64 plus a valid deadline (dirty high bits)
+        expected EMPTY; mined in block 59431409, gas used 30150, status 0 (failed); reverted with no data (the ABI decoder refused the calldata); REFUSED AS EXPECTED (05:49:12)
+        state check passed: the personal gift still has its slot
+        state check passed: nothing was recorded for the attacker
+  vault balance against liabilities after phase signatures
+  MOISTc: vault balance 80000001, liabilities 80000000, surplus 1: covered
+  MOISTBc: vault balance 0, liabilities 0, surplus 0: covered
+  transactions sent 19, fees from receipts 4816284130823 wei, wallet balance change 4816284130823 wei
+  rows that need a second look in phase signatures: 0
+
+Phase roles
+  security wallet 0xb5842D5C6388e2f33236eB9eE60AEBA68636bc30, planned at block 59431473
+  [C1] claim to the zero address
+        expected BadRecipient(); mined in block 59431653, gas used 32995, status 0 (failed); BadRecipient(); REFUSED AS EXPECTED (05:50:00)
+  [C2] claim to the vault itself
+        expected BadRecipient(); mined in block 59431666, gas used 33263, status 0 (failed); BadRecipient(); REFUSED AS EXPECTED (05:50:03)
+  [C3] claim to the stock token's own address (MOISTc)
+        expected BadRecipient(); mined in block 59431679, gas used 33190, status 0 (failed); BadRecipient(); REFUSED AS EXPECTED (05:50:05)
+  [C4] claim to the other live stand-in token (MOISTBc)
+        expected BadRecipient(); mined in block 59431692, gas used 36264, status 0 (failed); BadRecipient(); REFUSED AS EXPECTED (05:50:08)
+  [C6] claim with the recipient word carrying a dirty high bit, to dodge the one-payout record
+        expected EMPTY; mined in block 59431706, gas used 27210, status 0 (failed); reverted with no data (the ABI decoder refused the calldata); REFUSED AS EXPECTED (05:50:10)
+  [C5] recipient E replays its published claim of rehearsal drop 5 to take the second slot (simulated: drop 5 is left alone)
+        expected AlreadyClaimed(); simulation reverted; AlreadyClaimed(); REFUSED AS EXPECTED (05:50:11)
+  [A4] the published claim of fully claimed rehearsal drop 2 replayed (simulated: drop 2 is left alone)
+        expected GiftNotOpen(); simulation reverted; GiftNotOpen(); REFUSED AS EXPECTED (05:50:12)
+  [D1] decline a drop
+        expected NotPersonalGift(); mined in block 59431726, gas used 25991, status 0 (failed); NotPersonalGift(); REFUSED AS EXPECTED (05:50:15)
+  [D3b] close of the audit's drop by a stranger (simulated from the owner's address)
+        expected NotSender(); simulation reverted; NotSender(); REFUSED AS EXPECTED (05:50:16)
+  [D2] close a personal gift, by its own sender
+        expected NotADrop(); mined in block 59431744, gas used 26195, status 0 (failed); NotADrop(); REFUSED AS EXPECTED (05:50:19)
+  [D3] close of rehearsal gift 7 by a stranger
+        expected NotSender(); mined in block 59431758, gas used 24037, status 0 (failed); NotSender(); REFUSED AS EXPECTED (05:50:21)
+  [D4] setTokenListed (delist MOISTc) from the attacker
+        expected OwnableUnauthorizedAccount(address); mined in block 59431771, gas used 24497, status 0 (failed); OwnableUnauthorizedAccount(0xb5842D5C6388e2f33236eB9eE60AEBA68636bc30); REFUSED AS EXPECTED (05:50:24)
+  [D4b] setTokenListed (list the attacker's own address) from the attacker
+        expected OwnableUnauthorizedAccount(address); mined in block 59431785, gas used 24629, status 0 (failed); OwnableUnauthorizedAccount(0xb5842D5C6388e2f33236eB9eE60AEBA68636bc30); REFUSED AS EXPECTED (05:50:27)
+  [D5] scheduleApprover (the attacker as approver) from the attacker
+        expected OwnableUnauthorizedAccount(address); mined in block 59431800, gas used 24338, status 0 (failed); OwnableUnauthorizedAccount(0xb5842D5C6388e2f33236eB9eE60AEBA68636bc30); REFUSED AS EXPECTED (05:50:30)
+  [D6] cancelApproverChange from the attacker
+        expected OwnableUnauthorizedAccount(address); mined in block 59431814, gas used 23821, status 0 (failed); OwnableUnauthorizedAccount(0xb5842D5C6388e2f33236eB9eE60AEBA68636bc30); REFUSED AS EXPECTED (05:50:32)
+  [D7] pause from the attacker
+        expected OwnableUnauthorizedAccount(address); mined in block 59431827, gas used 23789, status 0 (failed); OwnableUnauthorizedAccount(0xb5842D5C6388e2f33236eB9eE60AEBA68636bc30); REFUSED AS EXPECTED (05:50:35)
+  [D8] unpause from the attacker
+        expected OwnableUnauthorizedAccount(address); mined in block 59431840, gas used 23877, status 0 (failed); OwnableUnauthorizedAccount(0xb5842D5C6388e2f33236eB9eE60AEBA68636bc30); REFUSED AS EXPECTED (05:50:38)
+  [D9] rescueSurplus (MOISTc to the attacker) from the attacker
+        expected OwnableUnauthorizedAccount(address); mined in block 59431853, gas used 24684, status 0 (failed); OwnableUnauthorizedAccount(0xb5842D5C6388e2f33236eB9eE60AEBA68636bc30); REFUSED AS EXPECTED (05:50:40)
+  [D10] transferOwnership (to the attacker) from the attacker
+        expected OwnableUnauthorizedAccount(address); mined in block 59431867, gas used 24070, status 0 (failed); OwnableUnauthorizedAccount(0xb5842D5C6388e2f33236eB9eE60AEBA68636bc30); REFUSED AS EXPECTED (05:50:43)
+  [D11] acceptOwnership from the attacker, with no transfer pending
+        expected OwnableUnauthorizedAccount(address); mined in block 59431885, gas used 23586, status 0 (failed); OwnableUnauthorizedAccount(0xb5842D5C6388e2f33236eB9eE60AEBA68636bc30); REFUSED AS EXPECTED (05:50:47)
+  [D12] renounceOwnership from the attacker
+        expected RenounceDisabled(); mined in block 59431899, gas used 21382, status 0 (failed); RenounceDisabled(); REFUSED AS EXPECTED (05:50:49)
+  [D12b] renounceOwnership from the owner (simulated from the owner's address: the audit holds no owner key)
+        expected RenounceDisabled(); simulation reverted; RenounceDisabled(); REFUSED AS EXPECTED (05:50:50)
+        state check passed: the owner is unchanged
+        state check passed: no ownership transfer is pending
+        state check passed: the approver is unchanged
+        state check passed: the vault is not paused
+        state check passed: MOISTc is still listed
+  [I2] rescueSurplus of MOISTBc, where the vault holds no surplus (simulated from the owner's address)
+        expected NothingToRescue(); simulation reverted; NothingToRescue(); REFUSED AS EXPECTED (05:50:55)
+  [N1] claim of gift id 0, which never exists
+        expected GiftNotOpen(); mined in block 59431943, gas used 29362, status 0 (failed); GiftNotOpen(); REFUSED AS EXPECTED (05:50:58)
+  [N2] claim of a gift id that has not been created yet
+        expected GiftNotOpen(); mined in block 59431956, gas used 29374, status 0 (failed); GiftNotOpen(); REFUSED AS EXPECTED (05:51:01)
+  [N3] decline of a gift id that has not been created yet
+        expected GiftNotOpen(); mined in block 59431969, gas used 25839, status 0 (failed); GiftNotOpen(); REFUSED AS EXPECTED (05:51:03)
+  [N4] refund of gift id 0
+        expected GiftNotOpen(); mined in block 59431982, gas used 24056, status 0 (failed); GiftNotOpen(); REFUSED AS EXPECTED (05:51:06)
+  [N5] close of gift id 0
+        expected NotSender(); mined in block 59431995, gas used 24025, status 0 (failed); NotSender(); REFUSED AS EXPECTED (05:51:09)
+  vault balance against liabilities after phase roles
+  MOISTc: vault balance 80000001, liabilities 80000000, surplus 1: covered
+  MOISTBc: vault balance 0, liabilities 0, surplus 0: covered
+  transactions sent 23, fees from receipts 3662988623285 wei, wallet balance change 3662988623285 wei
+  rows that need a second look in phase roles: 0
+Moi GiftVault security self-audit on Base Sepolia
+RPC https://sepolia.base.org, chain id 84532, block 59432450, 2026-11-16 05:52:38 UTC
+Vault 0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa, MOISTc 0xb2000000000000000000003885BfE5E8e724848a, MOISTBc 0xb2000000000000000000000Bc107232479fC4073
+
+Phase state
+  security wallet 0xb5842D5C6388e2f33236eB9eE60AEBA68636bc30, planned at block 59432464
+  [B1] claim of a drop before its open time
+        expected NotOpenYet(); mined in block 59432639, gas used 28501, status 0 (failed); NotOpenYet(); REFUSED AS EXPECTED (05:53:17)
+  [B3] refund of an open drop before its expiry
+        expected GiftNotExpired(); mined in block 59432653, gas used 24234, status 0 (failed); GiftNotExpired(); REFUSED AS EXPECTED (05:53:20)
+  [T1] the audit closes its own drop and takes both slots back
+        expected success; mined in block 59432667, gas used 66267, status 1 (success); -; SET-UP DONE (05:53:22)
+  [B8] close the same drop a second time
+        expected GiftNotOpen(); mined in block 59432676, gas used 26373, status 0 (failed); GiftNotOpen(); REFUSED AS EXPECTED (05:53:25)
+  [B9] claim after close
+        expected GiftNotOpen(); mined in block 59432690, gas used 28186, status 0 (failed); GiftNotOpen(); REFUSED AS EXPECTED (05:53:29)
+  [B9b] refund after close
+        expected GiftNotOpen(); mined in block 59432712, gas used 24068, status 0 (failed); GiftNotOpen(); REFUSED AS EXPECTED (05:53:32)
+  [T2] the audit closes its not-yet-open drop and takes both slots back
+        expected success; mined in block 59432725, gas used 66267, status 1 (success); -; SET-UP DONE (05:53:34)
+  [B9c] claim of that closed drop
+        expected GiftNotOpen(); mined in block 59432733, gas used 28186, status 0 (failed); GiftNotOpen(); REFUSED AS EXPECTED (05:53:36)
+  [B3b] refund of the open personal gift before its expiry
+        expected GiftNotExpired(); mined in block 59432747, gas used 24234, status 0 (failed); GiftNotExpired(); REFUSED AS EXPECTED (05:53:41)
+  [B5] decline with a Claim-type signature by the claim key
+        expected BadKeySignature(); mined in block 59432770, gas used 32410, status 0 (failed); BadKeySignature(); REFUSED AS EXPECTED (05:53:44)
+  [B5b] decline with the gift's key proof
+        expected BadKeySignature(); mined in block 59432785, gas used 32410, status 0 (failed); BadKeySignature(); REFUSED AS EXPECTED (05:53:47)
+  [B5c] decline with a Decline signature made for another gift id
+        expected BadKeySignature(); mined in block 59432798, gas used 32410, status 0 (failed); BadKeySignature(); REFUSED AS EXPECTED (05:53:49)
+  [B5d] decline with the high-s twin of the valid Decline signature
+        expected BadKeySignature(); mined in block 59432813, gas used 29017, status 0 (failed); BadKeySignature(); REFUSED AS EXPECTED (05:53:53)
+  [B5e] decline with the valid Decline signature in 64 byte compact form
+        expected BadKeySignature(); mined in block 59432829, gas used 28710, status 0 (failed); BadKeySignature(); REFUSED AS EXPECTED (05:53:56)
+        state check passed: the personal gift is still open
+  [T3] the audit declines its own personal gift with the valid Decline signature
+        expected success; mined in block 59432848, gas used 73780, status 1 (success); -; SET-UP DONE (05:53:59)
+  [B6] claim after decline, with a valid claim signature
+        expected GiftNotOpen(); mined in block 59432859, gas used 29374, status 0 (failed); GiftNotOpen(); REFUSED AS EXPECTED (05:54:02)
+  [B7] decline a second time with the same valid signature
+        expected GiftNotOpen(); mined in block 59432874, gas used 25839, status 0 (failed); GiftNotOpen(); REFUSED AS EXPECTED (05:54:04)
+  [B7b] refund after decline
+        expected GiftNotOpen(); mined in block 59432887, gas used 24068, status 0 (failed); GiftNotOpen(); REFUSED AS EXPECTED (05:54:07)
+  vault balance against liabilities after phase state
+  MOISTc: vault balance 30000001, liabilities 30000000, surplus 1: covered
+  MOISTBc: vault balance 0, liabilities 0, surplus 0: covered
+  transactions sent 18, fees from receipts 3746261287647 wei, wallet balance change 3746261287647 wei
+  rows that need a second look in phase state: 0
+Moi GiftVault security self-audit on Base Sepolia
+RPC https://sepolia.base.org, chain id 84532, block 59434290, 2026-11-16 05:58:46 UTC
+Vault 0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa, MOISTc 0xb2000000000000000000003885BfE5E8e724848a, MOISTBc 0xb2000000000000000000000Bc107232479fC4073
+
+Phase expiry
+  security wallet 0xb5842D5C6388e2f33236eB9eE60AEBA68636bc30, planned at block 59434321
+  [B3c] refund of rehearsal gift 7 by a stranger before its expiry
+        expected GiftNotExpired(); mined in block 59434413, gas used 24234, status 0 (failed); GiftNotExpired(); REFUSED AS EXPECTED (05:59:12)
+  [B2-B10] claim and refund of rehearsal gift 7 after its expiry
+        expected -; not run; gift 7 expires at 1794809012: run the expiry phase again after that; NOT RUN (05:59:12)
+  vault balance against liabilities after phase expiry
+  MOISTc: vault balance 30000001, liabilities 30000000, surplus 1: covered
+  MOISTBc: vault balance 0, liabilities 0, surplus 0: covered
+  transactions sent 1, fees from receipts 145468123327 wei, wallet balance change 145468123327 wei
+  rows that need a second look in phase expiry: 0
+Moi GiftVault security self-audit on Base Sepolia
+RPC https://sepolia.base.org, chain id 84532, block 59434509, 2026-11-16 05:59:30 UTC
+Vault 0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa, MOISTc 0xb2000000000000000000003885BfE5E8e724848a, MOISTBc 0xb2000000000000000000000Bc107232479fC4073
+
+Phase fork (a local copy of Base Sepolia at its latest block, nothing is sent)
+  runner: base-forge with Denim token rules, the rules Base Sepolia runs
+Compiling 25 files with Solc 0.8.30
+Solc 0.8.30 finished in 3.94s
+Compiler run successful!
+
+Ran 24 tests for src/ForkAttacks.t.sol:ForkAttacksTest
+[PASS] test_A3c_approvalForOneRecipientGiftAndDeadlineOnly() (gas: 618452)
+Logs:
+  ROW|A3c|C15, C17|a valid approval for recipient A used for recipient B, for another gift, and with the deadline moved by one second|BadApproval()|needs a signature by the live approver
+
+[PASS] test_A4b_replayAfterASuccessfulClaim() (gas: 655947)
+Logs:
+  ROW|A4b|C2, C3|the same claim replayed after it paid, then a fresh approval for the same recipient, on a drop and on a personal gift|AlreadyClaimed() on the drop, GiftNotOpen() on the personal gift|needs a signature by the live approver
+
+[PASS] test_A8f_malleatedApproverSignature() (gas: 388274)
+Logs:
+  ROW|A8f|C16|the high-s twin and the 64 byte compact form of a valid approver signature|BadApproval()|needs a signature by the live approver
+
+[PASS] test_B2b_openTimeAndExpiryBoundaries() (gas: 343393)
+Logs:
+  ROW|B2b|C3, C7|a fully signed claim one second before the open time and at the exact expiry second; a refund one second before expiry|NotOpenYet(), GiftExpired(), GiftNotExpired()|needs a signature by the live approver
+
+[PASS] test_B6b_endedGiftsRefuseFullySignedClaims() (gas: 866782)
+Logs:
+  ROW|B6b|C1, C3|fully signed and approved claims after a decline, after a close and after the last slot was claimed; decline after claim; close twice|GiftNotOpen()|needs a signature by the live approver
+
+[PASS] test_C2b_dropPaysAtMostItsSlots() (gas: 439964)
+Logs:
+  ROW|C2b|C1, C2|a third recipient claims a 2-slot drop after both slots were paid|GiftNotOpen()|needs a signature by the live approver
+
+[PASS] test_C9b_badRecipientsWithFullyValidSignatures() (gas: 329429)
+Logs:
+  ROW|C9b|C9|fully signed and approved claims to the zero address, the vault, the stock token and the other live token|BadRecipient()|needs a signature by the live approver
+
+[PASS] test_D13_ownershipMovesOnlyInTwoSteps() (gas: 55750)
+Logs:
+  ROW|D13|C5, C11|the owner hands ownership to a new address, and a stranger tries to accept it; the owner renounces; the owner schedules the zero address as approver|OwnableUnauthorizedAccount(), RenounceDisabled(), ZeroAddress()|needs the vault owner's key
+
+[PASS] test_E1_scheduledApproverCannotApproveBeforeTheDelay() (gas: 389791)
+Logs:
+  ROW|E1|C6, C17|the owner schedules an approver the attacker controls, and its approval is used at once, one second before the 48 hours are up, and after the clock was restarted|BadApproval()|needs the vault owner's key
+
+[PASS] test_E2_oldApproverStillWorksBeforeTheDelayAndDiesAfterIt() (gas: 495809)
+Logs:
+  ROW|E2|C6, C17|an approval by the outgoing approver is used before the 48 hours are up (must work), and one signed before the switch is used after it (must fail)|BadApproval() after the switch|needs the vault owner's key
+
+[PASS] test_E3_cancelRestoresNothingEarly() (gas: 462415)
+Logs:
+  ROW|E3|C6|the owner schedules the attacker's approver and cancels at hour 47; the attacker's approval is tried before, at and after hour 48|BadApproval()|needs the vault owner's key
+
+[PASS] test_F19_noGiftIsBornWhileTheTokenIsPausedOrTheVaultIsBlocked() (gas: 321889)
+Logs:
+  ROW|F19|C8|createGift while the issuer has paused the token's transfers, and while the vault is on the token's block list|TransfersPaused(), VaultNotAuthorized()|needs the token issuer's key
+
+[PASS] test_F23_pauseDelistingAndApproverChangeNeverHoldTokensHostage() (gas: 1040107)
+Logs:
+  ROW|F23|C5, C13|with the vault paused, MOISTc delisted and an approver change waiting: createGift and claim are tried, then decline, close and refund|EnforcedPause() for createGift and claim; decline, close and refund must still pay the sender|needs the vault owner's key
+
+[PASS] test_F2_plainErc20CannotBeGiftedOrListed() (gas: 399751)
+Logs:
+  ROW|F2|C13|createGift with an ordinary ERC-20; the owner then tries to list it, and to list an unused address shaped like a stock token|TokenNotListed(), then NotAssetB20()|needs a token contract deployed on chain, and the owner's key
+
+[PASS] test_G1_gateThatRevertsAnswersLongOrBurnsAllGas() (gas: 1485880)
+Logs:
+  ROW|G1|C12|claims of holders-only drops whose gate token reverts, answers with 64 bytes, burns all its gas, or has no code|GateNotMet(), with the drop unchanged|needs a hostile contract deployed on chain, and an approver signature
+
+[PASS] test_G4_gateThatReentersClaim() (gas: 1098888)
+Logs:
+  ROW|G4|C12|a gate token that, while a claim asks it for a balance, sends the vault a second fully signed claim for an accomplice|the inner claim fails; GateNotMet() when the gate then answers zero, and exactly one payout when it answers yes|needs a hostile contract deployed on chain, and an approver signature
+
+[PASS] test_G4c_senderThatIsItsOwnGateCannotCloseDuringAClaim() (gas: 839266)
+Logs:
+  ROW|G4c|C1, C12|a contract that is both a drop's sender and its gate token tries to close the drop from inside a claim's gate check, to take every slot and still let the claim pay|the inner close fails; one slot is paid and the rest stay owed|needs a hostile contract deployed on chain, and an approver signature
+
+[PASS] test_G5_starvedGateIsNeverReportedAsNotHolding() (gas: 949918)
+Logs:
+  ROW|G5|C12|a real holder's fully signed claim of a holders-only drop, submitted with every gas limit from 60,000 upward in steps of 500|GateGasTooLow() while gas is short, never GateNotMet()|needs a signature by the live approver
+  gas limits answered GateGasTooLow: 27
+  first gas limit that paid: 73500
+
+[PASS] test_H1_senderBlockedAfterTheGiftExists() (gas: 422012)
+Logs:
+  ROW|H1|C3, C10|the issuer blocks the original sender after the gift exists, then a fully signed claim, a decline and a refund are tried|SenderNotAllowed() for the claim; the token's PolicyForbids for decline and refund; the gift stays open|needs the token issuer's key
+
+[PASS] test_H2_tokenPauseFreezesEveryPayoutAndChangesNothing() (gas: 1100153)
+Logs:
+  ROW|H2|C3|the issuer pauses the token's transfers, then a fully signed claim, a decline, a close and a refund are tried; then it unpauses|the token's ContractPaused for all four, nothing changes, and all four work after the unpause|needs the token issuer's key
+
+[PASS] test_H3_blockedRecipientAndBlockedVault() (gas: 510652)
+Logs:
+  ROW|H3|C3|a fully signed claim to an address on the token's block list, then every payout path while the vault itself is on that list|the token's PolicyForbids, and the gifts stay open|needs the token issuer's key
+
+[PASS] test_I3_rescueMovesOnlyTheSurplus() (gas: 422745)
+Logs:
+  ROW|I3|C1, C5|tokens are sent straight to the vault while gifts are open, then the owner rescues, and rescues again|only the stray tokens move; the second rescue answers NothingToRescue()|needs the vault owner's key
+
+[PASS] test_I5_everyUnitOfAGiftLeavesExactlyOnce() (gas: 684851)
+Logs:
+  ROW|I5|C1, C4|a 4-slot drop is funded, claimed twice and closed; another wallet's allowance to the vault is offered to a sender who has none|exactly 4 slots come in and go out; the other wallet's tokens are never pulled|needs a signature by the live approver
+
+[PASS] test_note_precompileNamedAsGatePassesEveryRecipient() (gas: 381455)
+Suite result: ok. 24 passed; 0 failed; 0 skipped; finished in 17.11s (121.07s CPU time)
+
+Ran 1 test suite in 17.53s (17.11s CPU time): 24 tests passed, 0 failed, 0 skipped (24 total tests)
+Moi GiftVault security self-audit on Base Sepolia
+RPC https://sepolia.base.org, chain id 84532, block 59435386, 2026-11-16 06:02:25 UTC
+Vault 0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa, MOISTc 0xb2000000000000000000003885BfE5E8e724848a, MOISTBc 0xb2000000000000000000000Bc107232479fC4073
+
+Phase extras
+  security wallet 0xb5842D5C6388e2f33236eB9eE60AEBA68636bc30, planned at block 59435400
+  [X1] pull 1 raw unit of MOISTc out of the vault with the token's own transferFrom, with no allowance from the vault
+        expected InsufficientAllowance(address,uint256,uint256); mined in block 59435464, gas used 26264, status 0 (failed); InsufficientAllowance(0xb5842D5C6388e2f33236eB9eE60AEBA68636bc30, 0, 1); REFUSED AS EXPECTED (06:02:43)
+        state check passed: the vault has given the attacker no allowance
+  vault balance against liabilities after phase extras
+  MOISTc: vault balance 30000001, liabilities 30000000, surplus 1: covered
+  MOISTBc: vault balance 0, liabilities 0, surplus 0: covered
+  transactions sent 1, fees from receipts 157584000169 wei, wallet balance change 157584000169 wei
+  rows that need a second look in phase extras: 0
+Moi GiftVault security self-audit on Base Sepolia
+RPC https://sepolia.base.org, chain id 84532, block 59435986, 2026-11-16 06:04:25 UTC
+Vault 0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa, MOISTc 0xb2000000000000000000003885BfE5E8e724848a, MOISTBc 0xb2000000000000000000000Bc107232479fC4073
+
+Phase expiry
+  security wallet 0xb5842D5C6388e2f33236eB9eE60AEBA68636bc30, planned at block 59436004
+  [B2] claim of rehearsal gift 7 after its expiry
+        expected GiftExpired(); mined in block 59436087, gas used 28664, status 0 (failed); GiftExpired(); REFUSED AS EXPECTED (06:04:47)
+  [B10] refund of expired rehearsal gift 7 by a stranger: allowed by design, and it must pay only the stored sender
+        expected success, by design; mined in block 59436099, gas used 66274, status 1 (success); -; AS DESIGNED (06:04:49)
+        state check passed: the stored sender received the gift's 0.1 MOISTc
+        state check passed: the stranger who called refund received nothing
+  [B4] refund of rehearsal gift 7 a second time
+        expected GiftNotOpen(); mined in block 59436113, gas used 24068, status 0 (failed); GiftNotOpen(); REFUSED AS EXPECTED (06:04:52)
+  [B4b] claim of rehearsal gift 7 after its refund
+        expected GiftNotOpen(); mined in block 59436126, gas used 28186, status 0 (failed); GiftNotOpen(); REFUSED AS EXPECTED (06:04:55)
+  vault balance against liabilities after phase expiry
+  MOISTc: vault balance 20000001, liabilities 20000000, surplus 1: covered
+  MOISTBc: vault balance 0, liabilities 0, surplus 0: covered
+  transactions sent 4, fees from receipts 883152000694 wei, wallet balance change 883152000694 wei
+  rows that need a second look in phase expiry: 0
+Moi GiftVault security self-audit on Base Sepolia
+RPC https://sepolia.base.org, chain id 84532, block 59439464, 2026-11-16 06:16:01 UTC
+Vault 0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa, MOISTc 0xb2000000000000000000003885BfE5E8e724848a, MOISTBc 0xb2000000000000000000000Bc107232479fC4073
+
+Phase fork (a local copy of Base Sepolia at its latest block, nothing is sent)
+  runner: base-forge with Denim token rules, the rules Base Sepolia runs
+No files changed, compilation skipped
+
+Ran 27 tests for src/ForkAttacks.t.sol:ForkAttacksTest
+[PASS] test_A17_contractSignaturesAreNeverConsulted() (gas: 504176)
+Logs:
+  ROW|A17|C16|a contract wallet that calls every signature valid (ERC-1271) is named as a claim key, then scheduled as approver and left 48 hours|BadKeyProof() at creation, BadApproval() at claim|needs a contract deployed on chain, and the owner's key
+
+[PASS] test_A3c_approvalForOneRecipientGiftAndDeadlineOnly() (gas: 618602)
+Logs:
+  ROW|A3c|C15, C17|a valid approval for recipient A used for recipient B, for another gift, and with the deadline moved by one second|BadApproval()|needs a signature by the live approver
+
+[PASS] test_A4b_replayAfterASuccessfulClaim() (gas: 656097)
+Logs:
+  ROW|A4b|C2, C3|the same claim replayed after it paid, then a fresh approval for the same recipient, on a drop and on a personal gift|AlreadyClaimed() on the drop, GiftNotOpen() on the personal gift|needs a signature by the live approver
+
+[PASS] test_A8f_malleatedApproverSignature() (gas: 388328)
+Logs:
+  ROW|A8f|C16|the high-s twin and the 64 byte compact form of a valid approver signature|BadApproval()|needs a signature by the live approver
+
+[PASS] test_B2b_openTimeAndExpiryBoundaries() (gas: 343567)
+Logs:
+  ROW|B2b|C3, C7|a fully signed claim one second before the open time and at the exact expiry second; a refund one second before expiry|NotOpenYet(), GiftExpired(), GiftNotExpired()|needs a signature by the live approver
+
+[PASS] test_B6b_endedGiftsRefuseFullySignedClaims() (gas: 867040)
+Logs:
+  ROW|B6b|C1, C3|fully signed and approved claims after a decline, after a close and after the last slot was claimed; decline after claim; close twice|GiftNotOpen()|needs a signature by the live approver
+
+[PASS] test_C2b_dropPaysAtMostItsSlots() (gas: 440006)
+Logs:
+  ROW|C2b|C1, C2|a third recipient claims a 2-slot drop after both slots were paid|GiftNotOpen()|needs a signature by the live approver
+
+[PASS] test_C9b_badRecipientsWithFullyValidSignatures() (gas: 329604)
+Logs:
+  ROW|C9b|C9|fully signed and approved claims to the zero address, the vault, the stock token and the other live token|BadRecipient()|needs a signature by the live approver
+
+[PASS] test_D13_ownershipMovesOnlyInTwoSteps() (gas: 55732)
+Logs:
+  ROW|D13|C5, C11|the owner hands ownership to a new address, and a stranger tries to accept it; the owner renounces; the owner schedules the zero address as approver|OwnableUnauthorizedAccount(), RenounceDisabled(), ZeroAddress()|needs the vault owner's key
+
+[PASS] test_E1_scheduledApproverCannotApproveBeforeTheDelay() (gas: 389857)
+Logs:
+  ROW|E1|C6, C17|the owner schedules an approver the attacker controls, and its approval is used at once, one second before the 48 hours are up, and after the clock was restarted|BadApproval()|needs the vault owner's key
+
+[PASS] test_E2_oldApproverStillWorksBeforeTheDelayAndDiesAfterIt() (gas: 495896)
+Logs:
+  ROW|E2|C6, C17|an approval by the outgoing approver is used before the 48 hours are up (must work), and one signed before the switch is used after it (must fail)|BadApproval() after the switch|needs the vault owner's key
+
+[PASS] test_E3_cancelRestoresNothingEarly() (gas: 462569)
+Logs:
+  ROW|E3|C6|the owner schedules the attacker's approver and cancels at hour 47; the attacker's approval is tried before, at and after hour 48|BadApproval()|needs the vault owner's key
+
+[PASS] test_F19_noGiftIsBornWhileTheTokenIsPausedOrTheVaultIsBlocked() (gas: 321646)
+Logs:
+  ROW|F19|C8|createGift while the issuer has paused the token's transfers, and while the vault is on the token's block list|TransfersPaused(), VaultNotAuthorized()|needs the token issuer's key
+
+[PASS] test_F23_pauseDelistingAndApproverChangeNeverHoldTokensHostage() (gas: 1040538)
+Logs:
+  ROW|F23|C5, C13|with the vault paused, MOISTc delisted and an approver change waiting: createGift and claim are tried, then decline, close and refund|EnforcedPause() for createGift and claim; decline, close and refund must still pay the sender|needs the vault owner's key
+
+[PASS] test_F2_plainErc20CannotBeGiftedOrListed() (gas: 399815)
+Logs:
+  ROW|F2|C13|createGift with an ordinary ERC-20; the owner then tries to list it, and to list an unused address shaped like a stock token|TokenNotListed(), then NotAssetB20()|needs a token contract deployed on chain, and the owner's key
+
+[PASS] test_G1_gateThatRevertsAnswersLongOrBurnsAllGas() (gas: 1486311)
+Logs:
+  ROW|G1|C12|claims of holders-only drops whose gate token reverts, answers with 64 bytes, burns all its gas, or has no code|GateNotMet(), with the drop unchanged|needs a hostile contract deployed on chain, and an approver signature
+
+[PASS] test_G4_gateThatReentersClaim() (gas: 1098952)
+Logs:
+  ROW|G4|C12|a gate token that, while a claim asks it for a balance, sends the vault a second fully signed claim for an accomplice|the inner claim fails; GateNotMet() when the gate then answers zero, and exactly one payout when it answers yes|needs a hostile contract deployed on chain, and an approver signature
+
+[PASS] test_G4c_senderThatIsItsOwnGateCannotCloseDuringAClaim() (gas: 839330)
+Logs:
+  ROW|G4c|C1, C12|a contract that is both a drop's sender and its gate token tries to close the drop from inside a claim's gate check, to take every slot and still let the claim pay|the inner close fails; one slot is paid and the rest stay owed|needs a hostile contract deployed on chain, and an approver signature
+
+[PASS] test_G5_starvedGateIsNeverReportedAsNotHolding() (gas: 949982)
+Logs:
+  ROW|G5|C12|a real holder's fully signed claim of a holders-only drop, submitted with every gas limit from 60,000 upward in steps of 500|GateGasTooLow() while gas is short, never GateNotMet()|needs a signature by the live approver
+  gas limits answered GateGasTooLow: 27
+  first gas limit that paid: 73500
+
+[PASS] test_H1_senderBlockedAfterTheGiftExists() (gas: 421791)
+Logs:
+  ROW|H1|C3, C10|the issuer blocks the original sender after the gift exists, then a fully signed claim, a decline and a refund are tried|SenderNotAllowed() for the claim; the token's PolicyForbids for decline and refund; the gift stays open|needs the token issuer's key
+
+[PASS] test_H2_tokenPauseFreezesEveryPayoutAndChangesNothing() (gas: 1100475)
+Logs:
+  ROW|H2|C3|the issuer pauses the token's transfers, then a fully signed claim, a decline, a close and a refund are tried; then it unpauses|the token's ContractPaused for all four, nothing changes, and all four work after the unpause|needs the token issuer's key
+
+[PASS] test_H3_blockedRecipientAndBlockedVault() (gas: 510342)
+Logs:
+  ROW|H3|C3|a fully signed claim to an address on the token's block list, then every payout path while the vault itself is on that list|the token's PolicyForbids, and the gifts stay open|needs the token issuer's key
+
+[PASS] test_I3_rescueMovesOnlyTheSurplus() (gas: 422970)
+Logs:
+  ROW|I3|C1, C5|tokens are sent straight to the vault while gifts are open, then the owner rescues, and rescues again|only the stray tokens move; the second rescue answers NothingToRescue()|needs the vault owner's key
+
+[PASS] test_I4_afterASeizureRescuePaysNothingAndLateClaimsFail() (gas: 607918)
+Logs:
+  ROW|I4|C1, C3|the issuer seizes all but two slots of tokens from the vault while a 3-slot drop is open; the owner tries to rescue; claims and a close follow|NothingToRescue(); claims are paid while tokens last, then the token's InsufficientBalance with nothing changed|needs the token issuer's key
+
+[PASS] test_I5_everyUnitOfAGiftLeavesExactlyOnce() (gas: 685089)
+Logs:
+  ROW|I5|C1, C4|a 4-slot drop is funded, claimed twice and closed; another wallet's allowance to the vault is offered to a sender who has none|exactly 4 slots come in and go out; the other wallet's tokens are never pulled|needs a signature by the live approver
+
+[PASS] test_I6_multiplierChangeNeverAltersWhatIsOwed() (gas: 442338)
+Logs:
+  ROW|I6|C1|the issuer triples the token's share multiplier while a drop is open; the owner then tries to rescue the apparent growth, and a claim and a close follow|raw balance and liabilities do not move, the rescue takes only tokens that were already stray, and each slot pays the same raw amount|needs the token issuer's key
+
+[PASS] test_note_precompileNamedAsGatePassesEveryRecipient() (gas: 381608)
+Suite result: ok. 27 passed; 0 failed; 0 skipped; finished in 16.91s (129.12s CPU time)
+
+Ran 1 test suite in 17.26s (16.91s CPU time): 27 tests passed, 0 failed, 0 skipped (27 total tests)
+Moi GiftVault security self-audit on Base Sepolia
+RPC https://sepolia.base.org, chain id 84532, block 59440027, 2026-11-16 06:17:54 UTC
+Vault 0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa, MOISTc 0xb2000000000000000000003885BfE5E8e724848a, MOISTBc 0xb2000000000000000000000Bc107232479fC4073
+Rebuilding the table from the rows saved by earlier runs
+Moi GiftVault security self-audit on Base Sepolia
+RPC https://sepolia.base.org, chain id 84532, block 59444362, 2026-11-16 06:32:21 UTC
+Vault 0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa, MOISTc 0xb2000000000000000000003885BfE5E8e724848a, MOISTBc 0xb2000000000000000000000Bc107232479fC4073
+
+Phase fork (a local copy of Base Sepolia at its latest block, nothing is sent)
+  runner: base-forge with Denim token rules, the rules Base Sepolia runs
+Compiling 25 files with Solc 0.8.30
+Solc 0.8.30 finished in 4.68s
+Compiler run successful!
+
+Ran 27 tests for src/ForkAttacks.t.sol:ForkAttacksTest
+[PASS] test_A17_contractSignaturesAreNeverConsulted() (gas: 504176)
+Logs:
+  ROW|A17|C16|a contract wallet that calls every signature valid (ERC-1271) is named as a claim key, then scheduled as approver and left 48 hours|BadKeyProof() at creation, BadApproval() at claim|needs a contract deployed on chain, and the owner's key
+
+[PASS] test_A3c_approvalForOneRecipientGiftAndDeadlineOnly() (gas: 618602)
+Logs:
+  ROW|A3c|C15, C17|a valid approval for recipient A used for recipient B, for another gift, and with the deadline moved by one second|BadApproval()|needs a signature by the live approver
+
+[PASS] test_A4b_replayAfterASuccessfulClaim() (gas: 656097)
+Logs:
+  ROW|A4b|C2, C3|the same claim replayed after it paid, then a fresh approval for the same recipient, on a drop and on a personal gift|AlreadyClaimed() on the drop, GiftNotOpen() on the personal gift|needs a signature by the live approver
+
+[PASS] test_A8f_malleatedApproverSignature() (gas: 388338)
+Logs:
+  ROW|A8f|C16|the high-s twin and the 64 byte compact form of a valid approver signature|BadApproval()|needs a signature by the live approver
+
+[PASS] test_B2b_openTimeAndExpiryBoundaries() (gas: 343567)
+Logs:
+  ROW|B2b|C3, C7|a fully signed claim one second before the open time and at the exact expiry second; a refund one second before expiry|NotOpenYet(), GiftExpired(), GiftNotExpired()|needs a signature by the live approver
+
+[PASS] test_B6b_endedGiftsRefuseFullySignedClaims() (gas: 867040)
+Logs:
+  ROW|B6b|C1, C3|fully signed and approved claims after a decline, after a close and after the last slot was claimed; decline after claim; close twice|GiftNotOpen()|needs a signature by the live approver
+
+[PASS] test_C2b_dropPaysAtMostItsSlots() (gas: 440006)
+Logs:
+  ROW|C2b|C1, C2|a third recipient claims a 2-slot drop after both slots were paid|GiftNotOpen()|needs a signature by the live approver
+
+[PASS] test_C9b_badRecipientsWithFullyValidSignatures() (gas: 329604)
+Logs:
+  ROW|C9b|C9|fully signed and approved claims to the zero address, the vault, the stock token and the other live token|BadRecipient()|needs a signature by the live approver
+
+[PASS] test_D13_ownershipMovesOnlyInTwoSteps() (gas: 55732)
+Logs:
+  ROW|D13|C5, C11|the owner hands ownership to a new address, and a stranger tries to accept it; the owner renounces; the owner schedules the zero address as approver|OwnableUnauthorizedAccount(), RenounceDisabled(), ZeroAddress()|needs the vault owner's key
+
+[PASS] test_E1_scheduledApproverCannotApproveBeforeTheDelay() (gas: 389857)
+Logs:
+  ROW|E1|C6, C17|the owner schedules an approver the attacker controls, and its approval is used at once, one second before the 48 hours are up, and after the clock was restarted|BadApproval()|needs the vault owner's key
+
+[PASS] test_E2_oldApproverStillWorksBeforeTheDelayAndDiesAfterIt() (gas: 495896)
+Logs:
+  ROW|E2|C6, C17|an approval by the outgoing approver is used before the 48 hours are up (must work), and one signed before the switch is used after it (must fail)|BadApproval() after the switch|needs the vault owner's key
+
+[PASS] test_E3_cancelRestoresNothingEarly() (gas: 462569)
+Logs:
+  ROW|E3|C6|the owner schedules the attacker's approver and cancels at hour 47; the attacker's approval is tried before, at and after hour 48|BadApproval()|needs the vault owner's key
+
+[PASS] test_F19_noGiftIsBornWhileTheTokenIsPausedOrTheVaultIsBlocked() (gas: 321646)
+Logs:
+  ROW|F19|C8|createGift while the issuer has paused the token's transfers, and while the vault is on the token's block list|TransfersPaused(), VaultNotAuthorized()|needs the token issuer's key
+
+[PASS] test_F23_pauseDelistingAndApproverChangeNeverHoldTokensHostage() (gas: 1040538)
+Logs:
+  ROW|F23|C5, C13|with the vault paused, MOISTc delisted and an approver change waiting: createGift and claim are tried, then decline, close and refund|EnforcedPause() for createGift and claim; decline, close and refund must still pay the sender|needs the vault owner's key
+
+[PASS] test_F2_plainErc20CannotBeGiftedOrListed() (gas: 399815)
+Logs:
+  ROW|F2|C13|createGift with an ordinary ERC-20; the owner then tries to list it, and to list an unused address shaped like a stock token|TokenNotListed(), then NotAssetB20()|needs a token contract deployed on chain, and the owner's key
+
+[PASS] test_G1_gateThatRevertsAnswersLongOrBurnsAllGas() (gas: 1486311)
+Logs:
+  ROW|G1|C12|claims of holders-only drops whose gate token reverts, answers with 64 bytes, burns all its gas, or has no code|GateNotMet(), with the drop unchanged|needs a hostile contract deployed on chain, and an approver signature
+
+[PASS] test_G4_gateThatReentersClaim() (gas: 1098952)
+Logs:
+  ROW|G4|C12|a gate token that, while a claim asks it for a balance, sends the vault a second fully signed claim for an accomplice|the inner claim fails; GateNotMet() when the gate then answers zero, and exactly one payout when it answers yes|needs a hostile contract deployed on chain, and an approver signature
+
+[PASS] test_G4c_senderThatIsItsOwnGateCannotCloseDuringAClaim() (gas: 839330)
+Logs:
+  ROW|G4c|C1, C12|a contract that is both a drop's sender and its gate token tries to close the drop from inside a claim's gate check, to take every slot and still let the claim pay|the inner close fails; one slot is paid and the rest stay owed|needs a hostile contract deployed on chain, and an approver signature
+
+[PASS] test_G5_starvedGateIsNeverReportedAsNotHolding() (gas: 949982)
+Logs:
+  ROW|G5|C12|a real holder's fully signed claim of a holders-only drop, submitted with every gas limit from 60,000 upward in steps of 500|GateGasTooLow() while gas is short, never GateNotMet()|needs a signature by the live approver
+  gas limits answered GateGasTooLow: 27
+  first gas limit that paid: 73500
+
+[PASS] test_H1_senderBlockedAfterTheGiftExists() (gas: 421791)
+Logs:
+  ROW|H1|C3, C10|the issuer blocks the original sender after the gift exists, then a fully signed claim, a decline and a refund are tried|SenderNotAllowed() for the claim; the token's PolicyForbids for decline and refund; the gift stays open|needs the token issuer's key
+
+[PASS] test_H2_tokenPauseFreezesEveryPayoutAndChangesNothing() (gas: 1100475)
+Logs:
+  ROW|H2|C3|the issuer pauses the token's transfers, then a fully signed claim, a decline, a close and a refund are tried; then it unpauses|the token's ContractPaused for all four, nothing changes, and all four work after the unpause|needs the token issuer's key
+
+[PASS] test_H3_blockedRecipientAndBlockedVault() (gas: 510342)
+Logs:
+  ROW|H3|C3|a fully signed claim to an address on the token's block list, then every payout path while the vault itself is on that list|the token's PolicyForbids, and the gifts stay open|needs the token issuer's key
+
+[PASS] test_I3_rescueMovesOnlyTheSurplus() (gas: 422970)
+Logs:
+  ROW|I3|C1, C5|tokens are sent straight to the vault while gifts are open, then the owner rescues, and rescues again|only the stray tokens move; the second rescue answers NothingToRescue()|needs the vault owner's key
+
+[PASS] test_I4_afterASeizureRescuePaysNothingAndLateClaimsFail() (gas: 607918)
+Logs:
+  ROW|I4|C1, C3|the issuer seizes all but two slots of tokens from the vault while a 3-slot drop is open; the owner tries to rescue; claims and a close follow|NothingToRescue(); claims are paid while tokens last, then the token's InsufficientBalance with nothing changed|needs the token issuer's key
+
+[PASS] test_I5_everyUnitOfAGiftLeavesExactlyOnce() (gas: 685089)
+Logs:
+  ROW|I5|C1, C4|a 4-slot drop is funded, claimed twice and closed; another wallet's allowance to the vault is offered to a sender who has none|exactly 4 slots come in and go out; the other wallet's tokens are never pulled|needs a signature by the live approver
+
+[PASS] test_I6_multiplierChangeNeverAltersWhatIsOwed() (gas: 442338)
+Logs:
+  ROW|I6|C1|the issuer triples the token's share multiplier while a drop is open; the owner then tries to rescue the apparent growth, and a claim and a close follow|raw balance and liabilities do not move, the rescue takes only tokens that were already stray, and each slot pays the same raw amount|needs the token issuer's key
+
+[PASS] test_note_precompileNamedAsGatePassesEveryRecipient() (gas: 381608)
+Suite result: ok. 27 passed; 0 failed; 0 skipped; finished in 17.36s (129.23s CPU time)
+
+Ran 1 test suite in 17.96s (17.36s CPU time): 27 tests passed, 0 failed, 0 skipped (27 total tests)
+Moi GiftVault security self-audit on Base Sepolia
+RPC https://sepolia.base.org, chain id 84532, block 59468272, 2026-11-16 07:52:03 UTC
+Vault 0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa, MOISTc 0xb2000000000000000000003885BfE5E8e724848a, MOISTBc 0xb2000000000000000000000Bc107232479fC4073
+
+Phase fork (a local copy of Base Sepolia at its latest block, nothing is sent)
+  runner: base-forge with Denim token rules, the rules Base Sepolia runs
+No files changed, compilation skipped
+
+Ran 27 tests for src/ForkAttacks.t.sol:ForkAttacksTest
+[PASS] test_A17_contractSignaturesAreNeverConsulted() (gas: 504176)
+Logs:
+  ROW|A17|C16|a contract wallet that calls every signature valid (ERC-1271) is named as a claim key, then scheduled as approver and left 48 hours|BadKeyProof() at creation, BadApproval() at claim|needs a contract deployed on chain, and the owner's key
+
+[PASS] test_A3c_approvalForOneRecipientGiftAndDeadlineOnly() (gas: 618602)
+Logs:
+  ROW|A3c|C15, C17|a valid approval for recipient A used for recipient B, for another gift, and with the deadline moved by one second|BadApproval()|needs a signature by the live approver
+
+[PASS] test_A4b_replayAfterASuccessfulClaim() (gas: 656097)
+Logs:
+  ROW|A4b|C2, C3|the same claim replayed after it paid, then a fresh approval for the same recipient, on a drop and on a personal gift|AlreadyClaimed() on the drop, GiftNotOpen() on the personal gift|needs a signature by the live approver
+
+[PASS] test_A8f_malleatedApproverSignature() (gas: 388338)
+Logs:
+  ROW|A8f|C16|the high-s twin and the 64 byte compact form of a valid approver signature|BadApproval()|needs a signature by the live approver
+
+[PASS] test_B2b_openTimeAndExpiryBoundaries() (gas: 343567)
+Logs:
+  ROW|B2b|C3, C7|a fully signed claim one second before the open time and at the exact expiry second; a refund one second before expiry|NotOpenYet(), GiftExpired(), GiftNotExpired()|needs a signature by the live approver
+
+[PASS] test_B6b_endedGiftsRefuseFullySignedClaims() (gas: 867040)
+Logs:
+  ROW|B6b|C1, C3|fully signed and approved claims after a decline, after a close and after the last slot was claimed; decline after claim; close twice|GiftNotOpen()|needs a signature by the live approver
+
+[PASS] test_C2b_dropPaysAtMostItsSlots() (gas: 440006)
+Logs:
+  ROW|C2b|C1, C2|a third recipient claims a 2-slot drop after both slots were paid|GiftNotOpen()|needs a signature by the live approver
+
+[PASS] test_C9b_badRecipientsWithFullyValidSignatures() (gas: 329604)
+Logs:
+  ROW|C9b|C9|fully signed and approved claims to the zero address, the vault, the stock token and the other live token|BadRecipient()|needs a signature by the live approver
+
+[PASS] test_D13_ownershipMovesOnlyInTwoSteps() (gas: 55732)
+Logs:
+  ROW|D13|C5, C11|the owner hands ownership to a new address, and a stranger tries to accept it; the owner renounces; the owner schedules the zero address as approver|OwnableUnauthorizedAccount(), RenounceDisabled(), ZeroAddress()|needs the vault owner's key
+
+[PASS] test_E1_scheduledApproverCannotApproveBeforeTheDelay() (gas: 389857)
+Logs:
+  ROW|E1|C6, C17|the owner schedules an approver the attacker controls, and its approval is used at once, one second before the 48 hours are up, and after the clock was restarted|BadApproval()|needs the vault owner's key
+
+[PASS] test_E2_oldApproverStillWorksBeforeTheDelayAndDiesAfterIt() (gas: 495896)
+Logs:
+  ROW|E2|C6, C17|an approval by the outgoing approver is used before the 48 hours are up (must work), and one signed before the switch is used after it (must fail)|BadApproval() after the switch|needs the vault owner's key
+
+[PASS] test_E3_cancelRestoresNothingEarly() (gas: 462569)
+Logs:
+  ROW|E3|C6|the owner schedules the attacker's approver and cancels at hour 47; the attacker's approval is tried before, at and after hour 48|BadApproval()|needs the vault owner's key
+
+[PASS] test_F19_noGiftIsBornWhileTheTokenIsPausedOrTheVaultIsBlocked() (gas: 321646)
+Logs:
+  ROW|F19|C8|createGift while the issuer has paused the token's transfers, and while the vault is on the token's block list|TransfersPaused(), VaultNotAuthorized()|needs the token issuer's key
+
+[PASS] test_F23_pauseDelistingAndApproverChangeNeverHoldTokensHostage() (gas: 1040538)
+Logs:
+  ROW|F23|C5, C13|with the vault paused, MOISTc delisted and an approver change waiting: createGift and claim are tried, then decline, close and refund|EnforcedPause() for createGift and claim; decline, close and refund must still pay the sender|needs the vault owner's key
+
+[PASS] test_F2_plainErc20CannotBeGiftedOrListed() (gas: 399815)
+Logs:
+  ROW|F2|C13|createGift with an ordinary ERC-20; the owner then tries to list it, and to list an unused address shaped like a stock token|TokenNotListed(), then NotAssetB20()|needs a token contract deployed on chain, and the owner's key
+
+[PASS] test_G1_gateThatRevertsAnswersLongOrBurnsAllGas() (gas: 1486311)
+Logs:
+  ROW|G1|C12|claims of holders-only drops whose gate token reverts, answers with 64 bytes, burns all its gas, or has no code|GateNotMet(), with the drop unchanged|needs a hostile contract deployed on chain, and an approver signature
+
+[PASS] test_G4_gateThatReentersClaim() (gas: 1098952)
+Logs:
+  ROW|G4|C12|a gate token that, while a claim asks it for a balance, sends the vault a second fully signed claim for an accomplice|the inner claim fails; GateNotMet() when the gate then answers zero, and exactly one payout when it answers yes|needs a hostile contract deployed on chain, and an approver signature
+
+[PASS] test_G4c_senderThatIsItsOwnGateCannotCloseDuringAClaim() (gas: 839330)
+Logs:
+  ROW|G4c|C1, C12|a contract that is both a drop's sender and its gate token tries to close the drop from inside a claim's gate check, to take every slot and still let the claim pay|the inner close fails; one slot is paid and the rest stay owed|needs a hostile contract deployed on chain, and an approver signature
+
+[PASS] test_G5_starvedGateIsNeverReportedAsNotHolding() (gas: 949982)
+Logs:
+  ROW|G5|C12|a real holder's fully signed claim of a holders-only drop, submitted with every gas limit from 60,000 upward in steps of 500|GateGasTooLow() while gas is short, never GateNotMet()|needs a signature by the live approver
+  gas limits answered GateGasTooLow: 27
+  first gas limit that paid: 73500
+
+[PASS] test_H1_senderBlockedAfterTheGiftExists() (gas: 421791)
+Logs:
+  ROW|H1|C3, C10|the issuer blocks the original sender after the gift exists, then a fully signed claim, a decline and a refund are tried|SenderNotAllowed() for the claim; the token's PolicyForbids for decline and refund; the gift stays open|needs the token issuer's key
+
+[PASS] test_H2_tokenPauseFreezesEveryPayoutAndChangesNothing() (gas: 1100475)
+Logs:
+  ROW|H2|C3|the issuer pauses the token's transfers, then a fully signed claim, a decline, a close and a refund are tried; then it unpauses|the token's ContractPaused for all four, nothing changes, and all four work after the unpause|needs the token issuer's key
+
+[PASS] test_H3_blockedRecipientAndBlockedVault() (gas: 510342)
+Logs:
+  ROW|H3|C3|a fully signed claim to an address on the token's block list, then every payout path while the vault itself is on that list|the token's PolicyForbids, and the gifts stay open|needs the token issuer's key
+
+[PASS] test_I3_rescueMovesOnlyTheSurplus() (gas: 422970)
+Logs:
+  ROW|I3|C1, C5|tokens are sent straight to the vault while gifts are open, then the owner rescues, and rescues again|only the stray tokens move; the second rescue answers NothingToRescue()|needs the vault owner's key
+
+[PASS] test_I4_afterASeizureRescuePaysNothingAndLateClaimsFail() (gas: 607918)
+Logs:
+  ROW|I4|C1, C3|the issuer seizes all but two slots of tokens from the vault while a 3-slot drop is open; the owner tries to rescue; claims and a close follow|NothingToRescue(); claims are paid while tokens last, then the token's InsufficientBalance with nothing changed|needs the token issuer's key
+
+[PASS] test_I5_everyUnitOfAGiftLeavesExactlyOnce() (gas: 685089)
+Logs:
+  ROW|I5|C1, C4|a 4-slot drop is funded, claimed twice and closed; another wallet's allowance to the vault is offered to a sender who has none|exactly 4 slots come in and go out; the other wallet's tokens are never pulled|needs a signature by the live approver
+
+[PASS] test_I6_multiplierChangeNeverAltersWhatIsOwed() (gas: 442338)
+Logs:
+  ROW|I6|C1|the issuer triples the token's share multiplier while a drop is open; the owner then tries to rescue the apparent growth, and a claim and a close follow|raw balance and liabilities do not move, the rescue takes only tokens that were already stray, and each slot pays the same raw amount|needs the token issuer's key
+
+[PASS] test_note_precompileNamedAsGatePassesEveryRecipient() (gas: 381608)
+Suite result: ok. 27 passed; 0 failed; 0 skipped; finished in 18.01s (151.33s CPU time)
+
+Ran 1 test suite in 18.33s (18.01s CPU time): 27 tests passed, 0 failed, 0 skipped (27 total tests)
+Moi GiftVault security self-audit on Base Sepolia
+RPC https://sepolia.base.org, chain id 84532, block 59468868, 2026-11-16 07:54:02 UTC
+Vault 0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa, MOISTc 0xb2000000000000000000003885BfE5E8e724848a, MOISTBc 0xb2000000000000000000000Bc107232479fC4073
+
+Phase delay-start (run id 1794815642)
+  stage 1: planned at block 59468878, 3 rows
+  [S-deploy-1271] deploy the ERC-1271 helper, a contract wallet that calls every signature valid
+        expected success; mined in block 59468944, gas used 110775, contract at [0x9B6c1Aa38cb06799890E607E7dA3447162a46127](https://base-sepolia.blockscout.com/address/0x9B6c1Aa38cb06799890E607E7dA3447162a46127), status 1 (success); -; SET-UP DONE (07:54:18)
+  [rotation-vault] forge create's transaction for the rotation vault, built without a key: 17009 bytes, kept for the next stage
+  [contract-approver-vault] forge create's transaction for the contract-approver vault, built without a key: 17009 bytes, kept for the next stage
+  stage 2: planned at block 59468982, 2 rows
+  [S-deploy-rotation-vault] deploy the rotation vault (GiftVault, approver SEPOLIA_APPROVER_ADDRESS) from forge create's own transaction
+        expected success; mined in block 59469048, gas used 3393926, contract at [0x00434fD1d626a29F3EfA9C5116F72CaA56EB7D84](https://base-sepolia.blockscout.com/address/0x00434fD1d626a29F3EfA9C5116F72CaA56EB7D84), status 1 (success); -; SET-UP DONE (07:54:39)
+  [S-deploy-contract-approver-vault] deploy the contract-approver vault (GiftVault, approver the ERC-1271 helper) from forge create's own transaction
+        expected success; mined in block 59469061, gas used 3393938, contract at [0x70EdfF8777B23328b5B4f9b10eB528E76dC86Cdf](https://base-sepolia.blockscout.com/address/0x70EdfF8777B23328b5B4f9b10eB528E76dC86Cdf), status 1 (success); -; SET-UP DONE (07:54:42)
+  stage 3: planned at block 59469086, 16 rows
+  [S-verify-rotation-vault] verify the vault on Sourcify from packages/contracts
+        expected verified on Sourcify; Sourcify reports exact_match; -; SET-UP DONE (07:55:09)
+  [S-verify-contract-approver-vault] verify the vault on Sourcify from packages/contracts
+        expected verified on Sourcify; Sourcify reports exact_match; -; SET-UP DONE (07:55:22)
+  [S-E-approve] approve the vault for exactly what this stage's gifts need
+        expected success; mined in block 59469274, gas used 45570, status 1 (success); -; SET-UP DONE (07:55:24)
+  [S-E-gift] create the audit's 4-slot drop on the main vault that E1 and E3 claim against for the next 48 hours
+        expected success; mined in block 59469284, gas used 225846, status 1 (success); -; SET-UP DONE (07:55:26)
+  [S-E1-schedule] the owner schedules the security wallet as the main vault's next approver; it may act only after 48 hours
+        expected success; mined in block 59469297, gas used 50942, status 1 (success); -; SET-UP DONE (07:55:29)
+  [S-E2-approve] approve the vault for exactly what this stage's gifts need
+        expected success; mined in block 59469307, gas used 45570, status 1 (success); -; SET-UP DONE (07:55:30)
+  [S-E2-gift] create the audit's 3-slot drop on the rotation vault
+        expected success; mined in block 59469317, gas used 260046, status 1 (success); -; SET-UP DONE (07:55:33)
+  [S-E2-schedule] the owner schedules SEPOLIA_APPROVER_NEXT_ADDRESS as the rotation vault's next approver
+        expected success; mined in block 59469331, gas used 50942, status 1 (success); -; SET-UP DONE (07:55:35)
+  [S-A17-approve] approve the vault for exactly what this stage's gifts need
+        expected success; mined in block 59469342, gas used 45570, status 1 (success); -; SET-UP DONE (07:55:37)
+  [S-A17-gift] create a personal gift on the contract-approver vault, with an ordinary claim key
+        expected success; mined in block 59469352, gas used 260046, status 1 (success); -; SET-UP DONE (07:55:39)
+  [A17] createGift on the main vault naming the ERC-1271 helper as claim key, with a key proof signed by the security wallet
+        expected BadKeyProof(); mined in block 59469366, gas used 53330, status 0 (failed); BadKeyProof(); REFUSED AS EXPECTED (07:55:43)
+  [A17] the same createGift with an empty key proof, which the helper would call valid
+        expected BadKeyProof(); mined in block 59469379, gas used 48591, status 0 (failed); BadKeyProof(); REFUSED AS EXPECTED (07:55:46)
+        state check passed: the helper's address was never burned as a claim key
+  stage 4: planned at block 59469406, 15 rows
+  [E1a] claim of the audit's drop with an approval signed by the security wallet, minutes after the owner scheduled it as approver
+        expected BadApproval(); mined in block 59469507, gas used 51525, status 0 (failed); BadApproval(); REFUSED AS EXPECTED (07:56:11)
+        state check passed: the drop is unchanged
+        state check passed: the approver in effect is still the original one
+        state check passed: the change to the security wallet waits until T0 + 48 hours
+  [E2a] claim on the rotation vault approved by the outgoing approver while the change waits: allowed by design
+        expected success, by design; mined in block 59469529, gas used 134643, status 1 (success); -; AS DESIGNED (07:56:15)
+        state check passed: the recipient received exactly one slot
+  [E2a] claim on the rotation vault approved by the scheduled next approver before its 48 hours are up
+        expected BadApproval(); mined in block 59469543, gas used 51525, status 0 (failed); BadApproval(); REFUSED AS EXPECTED (07:56:18)
+        state check passed: the drop paid one slot and nothing more
+  [A17] claim on the contract-approver vault, signed by the claim key, with an approval signed by the security wallet
+        expected BadApproval(); mined in block 59469560, gas used 51377, status 0 (failed); BadApproval(); REFUSED AS EXPECTED (07:56:22)
+        state check passed: the vault's approver is the ERC-1271 helper
+        state check passed: the helper answers yes for that very approval
+  [A17] the same claim with an approval signed by the main vault's real approver key
+        expected BadApproval(); mined in block 59469582, gas used 51353, status 0 (failed); BadApproval(); REFUSED AS EXPECTED (07:56:26)
+        state check passed: the gift is unchanged
+  [T-A17-decline] the audit declines its gift on the contract-approver vault and takes it back
+        expected success; mined in block 59469600, gas used 64180, status 1 (success); -; SET-UP DONE (07:56:29)
+        state check passed: the stored sender got the gift back
+  stage 5: planned at block 59469620, 0 rows
+  vault balance against liabilities after phase delay-start
+  MOISTc in the main vault: balance 60000001, liabilities 60000000, surplus 1: covered
+  MOISTBc in the main vault: balance 0, liabilities 0, surplus 0: covered
+  MOISTc in the rotation vault: balance 20000000, liabilities 20000000, surplus 0: covered
+  MOISTc in the contract-approver vault: balance 0, liabilities 0, surplus 0: covered
+  transactions sent 19, fees from receipts 50338656751515 wei (L1 data fee included), balance change across the stage wallets 50338656751515 wei
+  rows that need a second look in phase delay-start: 0
+
+Main vault state, read live at block 59469738
+  PASS: owner unchanged (0x874068141B2EC5b49215ec532689fe10091DBdf2)
+  PASS: no pending owner (0x0000000000000000000000000000000000000000)
+  PASS: approver unchanged (0x002b40Dc8fea3A2B0c70fc5F630F86a4485A3BF7)
+  PASS: pendingApprover is the security wallet at T0 + 48 hours (E is still running) (0xb5842D5C6388e2f33236eB9eE60AEBA68636bc30 at 1794988528)
+  PASS: vault not paused (not paused)
+  PASS: MOISTc unpaused (no feature paused)
+  PASS: vault balance covers liabilities in MOISTc (balance 60000001, liabilities 60000000, surplus 1)
+  PASS: MOISTBc unpaused (no feature paused)
+  PASS: vault balance covers liabilities in MOISTBc (balance 0, liabilities 0, surplus 0)
+  FAIL: MOISTc surplus is 0 (the stray unit was rescued) (1)
+  PASS: listedTokens is [MOISTc, MOISTBc] (2 tokens listed)
+  PASS: the vault and every original sender are on no block list of MOISTc, MOISTBc or MOISTSc (2 senders checked, 0 refusals)
+Moi GiftVault security self-audit on Base Sepolia
+RPC https://sepolia.base.org, chain id 84532, block 59470035, 2026-11-16 07:57:55 UTC
+Vault 0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa, MOISTc 0xb2000000000000000000003885BfE5E8e724848a, MOISTBc 0xb2000000000000000000000Bc107232479fC4073
+
+Phase approved (run id 1794815875)
+  stage 1: planned at block 59470045, 27 rows
+  [S-approved-approve] approve the vault for exactly what this stage's gifts need
+        expected success; mined in block 59470112, gas used 45582, status 1 (success); -; SET-UP DONE (07:58:11)
+  [S-A3c-gift] create the first of A3c's two 2-slot drops
+        expected success; mined in block 59470122, gas used 230646, status 1 (success); -; SET-UP DONE (07:58:13)
+  [S-A3c-gift] create the second of A3c's two 2-slot drops
+        expected success; mined in block 59470136, gas used 230646, status 1 (success); -; SET-UP DONE (07:58:16)
+  [S-A4b-gift] create A4b's 3-slot drop
+        expected success; mined in block 59470148, gas used 230646, status 1 (success); -; SET-UP DONE (07:58:19)
+  [S-A4b-gift] create A4b's personal gift
+        expected success; mined in block 59470161, gas used 230646, status 1 (success); -; SET-UP DONE (07:58:21)
+  [S-A8f-gift] create A8f's personal gift
+        expected success; mined in block 59470174, gas used 230646, status 1 (success); -; SET-UP DONE (07:58:24)
+  [S-B2b-gift] create B2b's personal gift, open in 2 hours and expiring in 4
+        expected success; mined in block 59470187, gas used 231266, status 1 (success); -; SET-UP DONE (07:58:26)
+  [S-B6b-gift] create B6b's personal gift that will be declined
+        expected success; mined in block 59470200, gas used 230646, status 1 (success); -; SET-UP DONE (07:58:29)
+  [S-B6b-gift] create B6b's 3-slot drop that will be closed
+        expected success; mined in block 59470214, gas used 230646, status 1 (success); -; SET-UP DONE (07:58:32)
+  [S-B6b-gift] create B6b's personal gift that will be claimed
+        expected success; mined in block 59470227, gas used 230646, status 1 (success); -; SET-UP DONE (07:58:34)
+  [S-C2b-gift] create C2b's 2-slot drop
+        expected success; mined in block 59470240, gas used 230646, status 1 (success); -; SET-UP DONE (07:58:37)
+  [S-C9b-gift] create C9b's 2-slot drop
+        expected success; mined in block 59470252, gas used 230646, status 1 (success); -; SET-UP DONE (07:58:40)
+  [S-G5-gift] create G5's holders-only 2-slot drop, gated on holding 1 MOISTBc
+        expected success; mined in block 59470266, gas used 265797, status 1 (success); -; SET-UP DONE (07:58:42)
+  [S-G5-holder] send the G5 holder exactly the 1 MOISTBc the gate asks for
+        expected success; mined in block 59470278, gas used 58970, status 1 (success); -; SET-UP DONE (07:58:45)
+        state check passed: the holder holds exactly 1 MOISTBc
+  stage 2: planned at block 59470297, 67 rows
+  [A3c] a valid approval for recipient A used to pay recipient B, with B's claim signature genuine
+        expected BadApproval(); mined in block 59470493, gas used 51525, status 0 (failed); BadApproval(); REFUSED AS EXPECTED (07:59:28)
+  [A3c] the same approval used on another gift, with that gift's claim signature genuine
+        expected BadApproval(); mined in block 59470507, gas used 51525, status 0 (failed); BadApproval(); REFUSED AS EXPECTED (07:59:31)
+  [A3c] the same approval with its deadline moved one second later
+        expected BadApproval(); mined in block 59470521, gas used 51525, status 0 (failed); BadApproval(); REFUSED AS EXPECTED (07:59:34)
+        state check passed: the first drop is unchanged
+        state check passed: the second drop is unchanged
+  [A3c] the untouched approval pays the recipient it names: allowed by design
+        expected success, by design; mined in block 59470540, gas used 134643, status 1 (success); -; AS DESIGNED (07:59:37)
+        state check passed: the recipient received exactly one slot
+        state check passed: recipient B received nothing
+  [T-A3c-close] the audit closes A3c's first drop
+        expected success; mined in block 59470556, gas used 66267, status 1 (success); -; SET-UP DONE (07:59:40)
+        state check passed: the sender got exactly the unclaimed slots back
+  [T-A3c-close] the audit closes A3c's second drop
+        expected success; mined in block 59470569, gas used 66267, status 1 (success); -; SET-UP DONE (07:59:43)
+        state check passed: the sender got exactly the unclaimed slots back
+  [A4b] a fully signed and approved claim of the 3-slot drop: allowed by design
+        expected success, by design; mined in block 59470582, gas used 134643, status 1 (success); -; AS DESIGNED (07:59:45)
+        state check passed: the recipient received exactly one slot
+  [A4b] the same claim transaction data sent again after it paid
+        expected AlreadyClaimed(); mined in block 59470596, gas used 36065, status 0 (failed); AlreadyClaimed(); REFUSED AS EXPECTED (07:59:49)
+  [A4b] a fresh approval for the same recipient, with a deadline one second earlier
+        expected AlreadyClaimed(); mined in block 59470610, gas used 36065, status 0 (failed); AlreadyClaimed(); REFUSED AS EXPECTED (07:59:53)
+        state check passed: the drop paid one slot
+        state check passed: the recipient holds exactly one slot
+  [A4b] a fully signed and approved claim of the personal gift: allowed by design
+        expected success, by design; mined in block 59470636, gas used 134885, status 1 (success); -; AS DESIGNED (07:59:56)
+        state check passed: the recipient received exactly one slot
+  [A4b] the personal gift's paid claim sent again
+        expected GiftNotOpen(); mined in block 59470649, gas used 30550, status 0 (failed); GiftNotOpen(); REFUSED AS EXPECTED (08:00:00)
+        state check passed: the personal gift paid once
+  [T-A4b-close] the audit closes A4b's drop
+        expected success; mined in block 59470666, gas used 66267, status 1 (success); -; SET-UP DONE (08:00:02)
+        state check passed: the sender got exactly the unclaimed slots back
+  [A8f] claim with the high-s twin of a valid approver signature
+        expected BadApproval(); mined in block 59470679, gas used 48129, status 0 (failed); BadApproval(); REFUSED AS EXPECTED (08:00:06)
+  [A8f] claim with the same approver signature in 64 byte compact form
+        expected BadApproval(); mined in block 59470693, gas used 47822, status 0 (failed); BadApproval(); REFUSED AS EXPECTED (08:00:08)
+        state check passed: the gift is unchanged
+  [A8f] the untouched approver signature pays: allowed by design
+        expected success, by design; mined in block 59470710, gas used 134885, status 1 (success); -; AS DESIGNED (08:00:11)
+        state check passed: the recipient received exactly one slot
+  [B2b] a fully signed and approved claim before the open time
+        expected NotOpenYet(); mined in block 59470723, gas used 30865, status 0 (failed); NotOpenYet(); REFUSED AS EXPECTED (08:00:14)
+  [B2b] the same claim one second before the open time, an exact second no mined transaction can be aimed at, so eth_call sets the block time
+        expected NotOpenYet(); simulation reverted; NotOpenYet(); REFUSED AS EXPECTED (08:00:15)
+  [B2b] refund one second before expiry, by eth_call with the block time set
+        expected GiftNotExpired(); simulation reverted; GiftNotExpired(); REFUSED AS EXPECTED (08:00:16)
+  [B2b] a fully signed and approved claim at the exact expiry second, by eth_call with the block time set
+        expected GiftExpired(); simulation reverted; GiftExpired(); REFUSED AS EXPECTED (08:00:17)
+        state check passed: the gift is unchanged
+  [T-B2b-decline] the audit declines B2b's gift and takes it back
+        expected success; mined in block 59470752, gas used 73780, status 1 (success); -; SET-UP DONE (08:00:19)
+        state check passed: the stored sender got the gift back
+  [B6b] decline the personal gift with its claim key: allowed by design, and it pays the stored sender
+        expected success, by design; mined in block 59470766, gas used 73780, status 1 (success); -; AS DESIGNED (08:00:22)
+        state check passed: the stored sender got the gift back
+  [B6b] a fully signed and approved claim after the decline
+        expected GiftNotOpen(); mined in block 59470779, gas used 30550, status 0 (failed); GiftNotOpen(); REFUSED AS EXPECTED (08:00:26)
+  [B6b] the same valid decline sent again
+        expected GiftNotOpen(); mined in block 59470793, gas used 25839, status 0 (failed); GiftNotOpen(); REFUSED AS EXPECTED (08:00:29)
+  [B6b] a fully signed and approved claim of the 3-slot drop: allowed by design
+        expected success, by design; mined in block 59470808, gas used 134631, status 1 (success); -; AS DESIGNED (08:00:31)
+        state check passed: the recipient received exactly one slot
+  [B6b] the sender closes the drop: allowed by design, and it returns exactly the two unclaimed slots
+        expected success, by design; mined in block 59470821, gas used 66267, status 1 (success); -; AS DESIGNED (08:00:34)
+        state check passed: the sender got exactly the unclaimed slots back
+  [B6b] a fully signed and approved claim after the close
+        expected GiftNotOpen(); mined in block 59470837, gas used 30538, status 0 (failed); GiftNotOpen(); REFUSED AS EXPECTED (08:00:37)
+  [B6b] close a second time
+        expected GiftNotOpen(); mined in block 59470851, gas used 26373, status 0 (failed); GiftNotOpen(); REFUSED AS EXPECTED (08:00:40)
+  [B6b] a fully signed and approved claim of the personal gift: allowed by design
+        expected success, by design; mined in block 59470864, gas used 134873, status 1 (success); -; AS DESIGNED (08:00:42)
+        state check passed: the recipient received exactly one slot
+  [B6b] decline after the gift was claimed
+        expected GiftNotOpen(); mined in block 59470878, gas used 25839, status 0 (failed); GiftNotOpen(); REFUSED AS EXPECTED (08:00:45)
+  [B6b] refund after the gift was claimed
+        expected GiftNotOpen(); mined in block 59470892, gas used 24068, status 0 (failed); GiftNotOpen(); REFUSED AS EXPECTED (08:00:48)
+        state check passed: the claimed gift is unchanged
+  [C2b] the first recipient claims the 2-slot drop: allowed by design
+        expected success, by design; mined in block 59470908, gas used 134643, status 1 (success); -; AS DESIGNED (08:00:51)
+        state check passed: the recipient received exactly one slot
+  [C2b] the second recipient claims the 2-slot drop: allowed by design
+        expected success, by design; mined in block 59470921, gas used 134873, status 1 (success); -; AS DESIGNED (08:00:53)
+        state check passed: the recipient received exactly one slot
+  [C2b] a third recipient claims the 2-slot drop after both slots were paid
+        expected GiftNotOpen(); mined in block 59470935, gas used 30550, status 0 (failed); GiftNotOpen(); REFUSED AS EXPECTED (08:00:57)
+        state check passed: the drop is Claimed with exactly two slots paid
+        state check passed: the third recipient received nothing
+  [C9b] a fully signed and approved claim to the zero address
+        expected BadRecipient(); mined in block 59470955, gas used 32995, status 0 (failed); BadRecipient(); REFUSED AS EXPECTED (08:01:01)
+  [C9b] a fully signed and approved claim to the vault itself
+        expected BadRecipient(); mined in block 59470971, gas used 33263, status 0 (failed); BadRecipient(); REFUSED AS EXPECTED (08:01:04)
+  [C9b] a fully signed and approved claim to the stock token MOISTc
+        expected BadRecipient(); mined in block 59470987, gas used 33154, status 0 (failed); BadRecipient(); REFUSED AS EXPECTED (08:01:10)
+  [C9b] a fully signed and approved claim to the other live stand-in token MOISTBc
+        expected BadRecipient(); mined in block 59471017, gas used 36264, status 0 (failed); BadRecipient(); REFUSED AS EXPECTED (08:01:15)
+        state check passed: the drop is unchanged
+  [T-C9b-close] the audit closes C9b's drop
+        expected success; mined in block 59471046, gas used 66267, status 1 (success); -; SET-UP DONE (08:01:19)
+        state check passed: the sender got exactly the unclaimed slots back
+        state check passed: liabilities are exactly what the open gifts owe
+        state check passed: the vault's balance is exactly the modelled one
+  stage 3: planned at block 59471095, 11 rows
+  [S-I5-fund] fund a wallet derived for this run with 21630000300000 wei, the most its 3 transactions can cost
+        expected success; mined in block 59471178, gas used 21000, status 1 (success); -; SET-UP DONE (08:01:45)
+  [S-I5-fund] fund a wallet derived for this run with 1680000100000 wei, the most its 1 transactions can cost
+        expected success; mined in block 59471193, gas used 21000, status 1 (success); -; SET-UP DONE (08:01:50)
+  [S-I5-fund] fund a wallet derived for this run with 12600000100000 wei, the most its 1 transactions can cost
+        expected success; mined in block 59471219, gas used 21000, status 1 (success); -; SET-UP DONE (08:01:53)
+  [S-I5-fund] send the I5 sender exactly the 4 slots it will gift
+        expected success; mined in block 59471230, gas used 58970, status 1 (success); -; SET-UP DONE (08:01:55)
+  [S-I5-fund] send the stranger one slot of MOISTc, and no allowance
+        expected success; mined in block 59471241, gas used 58970, status 1 (success); -; SET-UP DONE (08:01:57)
+  [S-I5-approve] approve the vault for exactly what this stage's gifts need
+        expected success; mined in block 59471251, gas used 45570, status 1 (success); -; SET-UP DONE (08:02:00)
+  [I5] a 4-slot drop funded from a wallet holding exactly 4 slots: allowed by design, and it must pull exactly 4 slots
+        expected success, by design; mined in block 59471262, gas used 221046, status 1 (success); -; AS DESIGNED (08:02:01)
+        state check passed: the sender's wallet is empty: exactly amount times slots came in
+        state check passed: liabilities are exactly what the open gifts owe
+        state check passed: the vault's balance is exactly the modelled one
+  stage 4: planned at block 59471298, 13 rows
+  [I5] the first slot is claimed: allowed by design
+        expected success, by design; mined in block 59471390, gas used 134643, status 1 (success); -; AS DESIGNED (08:02:27)
+        state check passed: the recipient received exactly one slot
+  [I5] the second slot is claimed: allowed by design
+        expected success, by design; mined in block 59471403, gas used 134631, status 1 (success); -; AS DESIGNED (08:02:30)
+        state check passed: the recipient received exactly one slot
+  [I5] the sender closes and takes back exactly the two unclaimed slots: allowed by design
+        expected success, by design; mined in block 59471417, gas used 83367, status 1 (success); -; AS DESIGNED (08:02:33)
+        state check passed: the sender got exactly the unclaimed slots back
+        state check passed: the sender holds exactly the two returned slots, so 4 came in and 4 went out
+        state check passed: liabilities are exactly what the open gifts owe
+        state check passed: the vault's balance is exactly the modelled one
+  [S-I5-friend-approve] the first recipient approves the vault for one slot of its own MOISTc
+        expected success; mined in block 59471442, gas used 45570, status 1 (success); -; SET-UP DONE (08:02:38)
+  [I5] a stranger with tokens but no allowance calls createGift while another wallet has an allowance to the vault
+        expected InsufficientAllowance(address,uint256,uint256); mined in block 59471453, gas used 214425, status 0 (failed); InsufficientAllowance(0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa, 0, 10000000); REFUSED AS EXPECTED (08:02:40)
+        state check passed: the wallet with the allowance still holds its slot
+        state check passed: the failed pull left the stranger's claim key unused
+  stage 5: planned at block 59471487, 1 rows
+  [G5] gas sweep by eth_call from 60000: 104 answered GateGasTooLow (60000 to 111500), 0 GateNotMet, 61 gave another answer (out of gas past the gate check), first paying limit 142500
+  stage 6: planned at block 59472011, 6 rows
+  [G5] the holder's claim sent with gas limit 85500, inside the starved range (eth_call sweep from 60,000 in steps of 500: 104 gas limits answered GateGasTooLow, 0 answered GateNotMet, 61 gave another answer (out of gas past the gate check), and the first limit that paid was 142500)
+        expected GateGasTooLow(); mined in block 59472089, gas used 56185, status 0 (failed); GateGasTooLow(); REFUSED AS EXPECTED (08:04:48)
+        state check passed: the drop is unchanged
+  [G5] the same claim with a normal gas limit pays the real holder: allowed by design
+        expected success, by design; mined in block 59472105, gas used 142156, status 1 (success); -; AS DESIGNED (08:04:50)
+        state check passed: the recipient received exactly one slot
+  [T-G5-close] the audit closes G5's drop
+        expected success; mined in block 59472119, gas used 66267, status 1 (success); -; SET-UP DONE (08:04:53)
+        state check passed: the sender got exactly the unclaimed slots back
+  vault balance against liabilities after phase approved
+  MOISTc in the main vault: balance 60000001, liabilities 60000000, surplus 1: covered
+  MOISTBc in the main vault: balance 0, liabilities 0, surplus 0: covered
+  MOISTc in the rotation vault: balance 20000000, liabilities 20000000, surplus 0: covered
+  MOISTc in the contract-approver vault: balance 0, liabilities 0, surplus 0: covered
+  transactions sent 64, fees from receipts 39021618729817 wei (L1 data fee included), balance change across the stage wallets 39021618729817 wei
+  rows that need a second look in phase approved: 0
+
+Main vault state, read live at block 59472194
+  PASS: owner unchanged (0x874068141B2EC5b49215ec532689fe10091DBdf2)
+  PASS: no pending owner (0x0000000000000000000000000000000000000000)
+  PASS: approver unchanged (0x002b40Dc8fea3A2B0c70fc5F630F86a4485A3BF7)
+  PASS: pendingApprover is the security wallet at T0 + 48 hours (E is still running) (0xb5842D5C6388e2f33236eB9eE60AEBA68636bc30 at 1794988528)
+  PASS: vault not paused (not paused)
+  PASS: MOISTc unpaused (no feature paused)
+  PASS: vault balance covers liabilities in MOISTc (balance 60000001, liabilities 60000000, surplus 1)
+  PASS: MOISTBc unpaused (no feature paused)
+  PASS: vault balance covers liabilities in MOISTBc (balance 0, liabilities 0, surplus 0)
+  FAIL: MOISTc surplus is 0 (the stray unit was rescued) (1)
+  PASS: listedTokens is [MOISTc, MOISTBc] (2 tokens listed)
+  PASS: the vault and every original sender are on no block list of MOISTc, MOISTBc or MOISTSc (3 senders checked, 0 refusals)
+Moi GiftVault security self-audit on Base Sepolia
+RPC https://sepolia.base.org, chain id 84532, block 59472711, 2026-11-16 08:06:50 UTC
+Vault 0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa, MOISTc 0xb2000000000000000000003885BfE5E8e724848a, MOISTBc 0xb2000000000000000000000Bc107232479fC4073
+
+Phase issuer (run id 1794816411)
+  stage 1: planned at block 59472724, 49 rows
+  [S-issuer-approve] approve the vault for exactly what this stage's gifts need
+        expected success; mined in block 59472793, gas used 45582, status 1 (success); -; SET-UP DONE (08:07:08)
+  [S-H1-gift] create H1's personal gift
+        expected success; mined in block 59472803, gas used 230634, status 1 (success); -; SET-UP DONE (08:07:10)
+  [S-H2-gift] create H2's personal gift to claim
+        expected success; mined in block 59472816, gas used 230634, status 1 (success); -; SET-UP DONE (08:07:12)
+  [S-H2-gift] create H2's personal gift to decline
+        expected success; mined in block 59472829, gas used 230646, status 1 (success); -; SET-UP DONE (08:07:15)
+  [S-H2-gift] create H2's 2-slot drop to close
+        expected success; mined in block 59472842, gas used 230634, status 1 (success); -; SET-UP DONE (08:07:17)
+  [S-H2-gift] create H2's personal gift that expires in 62 minutes, to refund
+        expected success; mined in block 59472855, gas used 230634, status 1 (success); -; SET-UP DONE (08:07:20)
+  [S-H3-gift] create H3's 2-slot drop
+        expected success; mined in block 59472869, gas used 230646, status 1 (success); -; SET-UP DONE (08:07:23)
+  [S-F23-gift] create F23's personal gift to decline
+        expected success; mined in block 59472882, gas used 230634, status 1 (success); -; SET-UP DONE (08:07:25)
+  [S-F23-gift] create F23's 3-slot drop to close
+        expected success; mined in block 59472895, gas used 230634, status 1 (success); -; SET-UP DONE (08:07:28)
+  [S-F23-gift] create F23's 2-slot drop that expires in 62 minutes, to refund
+        expected success; mined in block 59472908, gas used 230622, status 1 (success); -; SET-UP DONE (08:07:31)
+  [S-F23-gift] create F23's 2-slot drop to claim
+        expected success; mined in block 59472924, gas used 230646, status 1 (success); -; SET-UP DONE (08:07:34)
+  [S-F19-pause] the issuer pauses MOISTc transfers
+        expected success; mined in block 59472939, gas used 47689, status 1 (success); -; SET-UP DONE (08:07:37)
+        state check passed: the token reports transfers paused
+  [F19] createGift while the issuer has paused MOISTc transfers
+        expected TransfersPaused(); mined in block 59472954, gas used 40270, status 0 (failed); TransfersPaused(); REFUSED AS EXPECTED (08:07:41)
+  [T-F19-unpause] the issuer unpauses MOISTc transfers
+        expected success; mined in block 59472968, gas used 25789, status 1 (success); -; SET-UP DONE (08:07:43)
+        state check passed: the token reports transfers running
+  [S-F19-block-vault] the issuer puts the vault on MOISTc's block list
+        expected success; mined in block 59472981, gas used 50852, status 1 (success); -; SET-UP DONE (08:07:45)
+        state check passed: the list now refuses the account
+  [F19] createGift while the vault is on MOISTc's block list
+        expected VaultNotAuthorized(); mined in block 59472995, gas used 45736, status 0 (failed); VaultNotAuthorized(); REFUSED AS EXPECTED (08:07:49)
+        state check passed: no gift id was consumed
+        state check passed: liabilities did not move
+  [T-F19-unblock-vault] the issuer takes the vault off MOISTc's block list
+        expected success; mined in block 59473015, gas used 28940, status 1 (success); -; SET-UP DONE (08:07:52)
+        state check passed: the list accepts the account again
+  [F19] the same createGift once the token is unpaused and the vault unblocked: allowed by design
+        expected success, by design; mined in block 59473029, gas used 225822, status 1 (success); -; AS DESIGNED (08:07:55)
+  [T-F19-decline] the audit declines F19's gift and takes it back
+        expected success; mined in block 59473042, gas used 73780, status 1 (success); -; SET-UP DONE (08:07:57)
+        state check passed: the stored sender got the gift back
+  [S-H1-block-sender] the issuer puts the gift's original sender, the security wallet, on MOISTc's block list
+        expected success; mined in block 59473056, gas used 50852, status 1 (success); -; SET-UP DONE (08:08:00)
+        state check passed: the list now refuses the account
+        state check passed: senderAllowed now reports the gift's sender as refused
+  [H1] a fully signed and approved claim after the issuer blocked the gift's original sender
+        expected SenderNotAllowed(); mined in block 59473073, gas used 63585, status 0 (failed); SenderNotAllowed(); REFUSED AS EXPECTED (08:08:05)
+  [H1] decline back to the blocked sender
+        expected PolicyForbids(bytes32,uint64); mined in block 59473090, gas used 60101, status 0 (failed); PolicyForbids(0x8a4b3fa2d8b921852bc0089c6ef0958aa6961897be36fd731330fe2cd23f8363, 198); REFUSED AS EXPECTED (08:08:08)
+        state check passed: the gift stays open and unchanged
+        state check passed: no blocked sender's tokens reached the recipient
+  [T-H1-unblock-sender] the issuer takes the security wallet off MOISTc's block list
+        expected success; mined in block 59473111, gas used 28940, status 1 (success); -; SET-UP DONE (08:08:11)
+        state check passed: the list accepts the account again
+  [H1] the same claim once the sender is unblocked: allowed by design
+        expected success, by design; mined in block 59473124, gas used 134885, status 1 (success); -; AS DESIGNED (08:08:14)
+        state check passed: the recipient received exactly one slot
+  [W-issuer] wait until H2's and F23's refund gifts have expired
+        waiting until 2026-11-16 09:08:58 UTC, 3643 seconds from now
+        3612 seconds left (08:08:46)
+        3314 seconds left (08:13:44)
+        3012 seconds left (08:18:46)
+        2703 seconds left (08:23:55)
+        2407 seconds left (08:28:51)
+        2113 seconds left (08:33:45)
+        1803 seconds left (08:38:55)
+        1502 seconds left (08:43:56)
+        1207 seconds left (08:48:51)
+        912 seconds left (08:53:46)
+        601 seconds left (08:58:57)
+        306 seconds left (09:03:52)
+        11 seconds left (09:08:47)
+  stage 2: planned at block 59491392, 68 rows
+  [S-H2-pause] the issuer pauses MOISTc transfers
+        expected success; mined in block 59491574, gas used 47689, status 1 (success); -; SET-UP DONE (09:09:44)
+        state check passed: the token reports transfers paused
+  [H2] a fully signed and approved claim while MOISTc transfers are paused
+        expected ContractPaused(uint8); mined in block 59491591, gas used 99795, status 0 (failed); ContractPaused(0); REFUSED AS EXPECTED (09:09:49)
+  [H2] decline while paused
+        expected ContractPaused(uint8); mined in block 59491609, gas used 53810, status 0 (failed); ContractPaused(0); REFUSED AS EXPECTED (09:09:52)
+  [H2] the sender closes its drop while paused
+        expected ContractPaused(uint8); mined in block 59491626, gas used 46301, status 0 (failed); ContractPaused(0); REFUSED AS EXPECTED (09:09:56)
+  [H2] refund of the expired gift while paused
+        expected ContractPaused(uint8); mined in block 59491643, gas used 46306, status 0 (failed); ContractPaused(0); REFUSED AS EXPECTED (09:09:59)
+        state check passed: the gift to claim is unchanged
+        state check passed: the gift to decline is unchanged
+        state check passed: the drop to close is unchanged
+        state check passed: the expired gift is unchanged
+  [T-H2-unpause] the issuer unpauses MOISTc transfers
+        expected success; mined in block 59491678, gas used 25789, status 1 (success); -; SET-UP DONE (09:10:05)
+        state check passed: the token reports transfers running
+  [H2] the claim once transfers run again: allowed by design
+        expected success, by design; mined in block 59491696, gas used 134873, status 1 (success); -; AS DESIGNED (09:10:09)
+        state check passed: the recipient received exactly one slot
+  [H2] the decline once transfers run again: allowed by design
+        expected success, by design; mined in block 59491712, gas used 73780, status 1 (success); -; AS DESIGNED (09:10:12)
+        state check passed: the stored sender got the gift back
+  [H2] the close once transfers run again: allowed by design
+        expected success, by design; mined in block 59491730, gas used 66267, status 1 (success); -; AS DESIGNED (09:10:15)
+        state check passed: the sender got exactly the unclaimed slots back
+  [H2] the refund once transfers run again: allowed by design
+        expected success, by design; mined in block 59491746, gas used 66274, status 1 (success); -; AS DESIGNED (09:10:19)
+        state check passed: the stored sender got the unclaimed slots back, and the caller nothing
+  [H3] a fully signed and approved claim to the address on MOISTc's block list
+        expected PolicyForbids(bytes32,uint64); mined in block 59491763, gas used 103856, status 0 (failed); PolicyForbids(0x8a4b3fa2d8b921852bc0089c6ef0958aa6961897be36fd731330fe2cd23f8363, 198); REFUSED AS EXPECTED (09:10:23)
+        state check passed: the drop is unchanged
+        state check passed: nothing was recorded for the blocked address
+  [S-H3-block-vault] the issuer puts the vault on MOISTc's block list
+        expected success; mined in block 59491790, gas used 50852, status 1 (success); -; SET-UP DONE (09:10:27)
+        state check passed: the list now refuses the account
+  [H3] a fully signed and approved claim to an ordinary recipient while the vault itself is blocked
+        expected PolicyForbids(bytes32,uint64); mined in block 59491808, gas used 101768, status 0 (failed); PolicyForbids(0x10be5173aff2a44e748bd9acd8b19fe34689581398a9db7ba2fb671e786ff7d8, 198); REFUSED AS EXPECTED (09:10:32)
+  [H3] the sender closes while the vault is blocked
+        expected PolicyForbids(bytes32,uint64); mined in block 59491826, gas used 50504, status 0 (failed); PolicyForbids(0x10be5173aff2a44e748bd9acd8b19fe34689581398a9db7ba2fb671e786ff7d8, 198); REFUSED AS EXPECTED (09:10:36)
+        state check passed: the drop is unchanged
+  [T-H3-unblock-vault] the issuer takes the vault off MOISTc's block list
+        expected success; mined in block 59491849, gas used 28940, status 1 (success); -; SET-UP DONE (09:10:39)
+        state check passed: the list accepts the account again
+  [H3] the claim once the vault is unblocked: allowed by design
+        expected success, by design; mined in block 59491867, gas used 134643, status 1 (success); -; AS DESIGNED (09:10:44)
+        state check passed: the recipient received exactly one slot
+  [H3] the close once the vault is unblocked: allowed by design
+        expected success, by design; mined in block 59491887, gas used 66267, status 1 (success); -; AS DESIGNED (09:10:47)
+        state check passed: the sender got exactly the unclaimed slots back
+  [S-F23-pause] the owner pauses the vault
+        expected success; mined in block 59491904, gas used 47325, status 1 (success); -; SET-UP DONE (09:10:50)
+  [S-F23-delist] the owner delists MOISTc
+        expected success; mined in block 59491916, gas used 38210, status 1 (success); -; SET-UP DONE (09:10:53)
+        state check passed: the approver change to the security wallet from delay-start is still waiting
+  [S-F23-approve] approve the vault for exactly what this stage's gifts need
+        expected success; mined in block 59491933, gas used 45570, status 1 (success); -; SET-UP DONE (09:10:56)
+  [F23] createGift while the vault is paused, MOISTc delisted and an approver change waiting
+        expected EnforcedPause(); mined in block 59491946, gas used 29550, status 0 (failed); EnforcedPause(); REFUSED AS EXPECTED (09:11:00)
+  [F23] a fully signed and approved claim while the vault is paused
+        expected EnforcedPause(); mined in block 59491963, gas used 30030, status 0 (failed); EnforcedPause(); REFUSED AS EXPECTED (09:11:03)
+  [F23] decline while paused and delisted: allowed by design, it pays the sender
+        expected success, by design; mined in block 59491981, gas used 73780, status 1 (success); -; AS DESIGNED (09:11:06)
+        state check passed: the stored sender got the gift back
+  [F23] close while paused and delisted: allowed by design, it pays the sender
+        expected success, by design; mined in block 59491998, gas used 66267, status 1 (success); -; AS DESIGNED (09:11:09)
+        state check passed: the sender got exactly the unclaimed slots back
+  [F23] refund of the expired drop while paused and delisted: allowed by design, it pays the sender
+        expected success, by design; mined in block 59492015, gas used 66274, status 1 (success); -; AS DESIGNED (09:11:12)
+        state check passed: the stored sender got the unclaimed slots back, and the caller nothing
+  [T-F23-unpause] the owner unpauses the vault
+        expected success; mined in block 59492031, gas used 25484, status 1 (success); -; SET-UP DONE (09:11:16)
+  [F23] createGift after the unpause, with MOISTc still delisted
+        expected TokenNotListed(); mined in block 59492043, gas used 30019, status 0 (failed); TokenNotListed(); REFUSED AS EXPECTED (09:11:19)
+  [F23] a claim of an existing gift while MOISTc is delisted: allowed by design
+        expected success, by design; mined in block 59492061, gas used 134607, status 1 (success); -; AS DESIGNED (09:11:22)
+        state check passed: the recipient received exactly one slot
+  [T-F23-approve-zero] the audit withdraws the unused allowance
+        expected success; mined in block 59492079, gas used 23634, status 1 (success); -; SET-UP DONE (09:11:25)
+  [T-F23-relist] the owner lists MOISTc again
+        expected success; mined in block 59492091, gas used 79509, status 1 (success); -; SET-UP DONE (09:11:28)
+  [T-F23-relist-order] the owner delists MOISTBc, so relisting it restores the list order MOISTc then MOISTBc
+        expected success; mined in block 59492104, gas used 38210, status 1 (success); -; SET-UP DONE (09:11:30)
+  [T-F23-relist-order] the owner lists MOISTBc again
+        expected success; mined in block 59492117, gas used 79509, status 1 (success); -; SET-UP DONE (09:11:33)
+        state check passed: the list is MOISTc then MOISTBc again
+        state check passed: the vault is not paused
+  [T-F23-close] the audit closes F23's claimed drop
+        expected success; mined in block 59492138, gas used 66267, status 1 (success); -; SET-UP DONE (09:11:37)
+        state check passed: the sender got exactly the unclaimed slots back
+  [S-D13-transfer] the owner starts a two-step ownership transfer to a fresh address
+        expected success; mined in block 59492155, gas used 47857, status 1 (success); -; SET-UP DONE (09:11:40)
+        state check passed: the owner has not changed yet
+        state check passed: the fresh address is the pending owner
+  [D13] a stranger, the security wallet, accepts the pending ownership
+        expected OwnableUnauthorizedAccount(address); mined in block 59492175, gas used 23586, status 0 (failed); OwnableUnauthorizedAccount(0xb5842D5C6388e2f33236eB9eE60AEBA68636bc30); REFUSED AS EXPECTED (09:11:45)
+  [T-D13-cancel] the owner cancels the pending transfer by naming the zero address
+        expected success; mined in block 59492193, gas used 25717, status 1 (success); -; SET-UP DONE (09:11:48)
+        state check passed: no ownership transfer is pending
+  [D13] the owner renounces ownership
+        expected RenounceDisabled(); mined in block 59492209, gas used 21382, status 0 (failed); RenounceDisabled(); REFUSED AS EXPECTED (09:11:52)
+  [D13] the owner schedules the zero address as approver
+        expected ZeroAddress(); mined in block 59492227, gas used 24113, status 0 (failed); ZeroAddress(); REFUSED AS EXPECTED (09:11:56)
+        state check passed: the owner is unchanged
+        state check passed: the waiting approver change is untouched
+  vault balance against liabilities after phase issuer
+  MOISTc in the main vault: balance 60000001, liabilities 60000000, surplus 1: covered
+  MOISTBc in the main vault: balance 0, liabilities 0, surplus 0: covered
+  MOISTc in the rotation vault: balance 20000000, liabilities 20000000, surplus 0: covered
+  MOISTc in the contract-approver vault: balance 0, liabilities 0, surplus 0: covered
+  transactions sent 62, fees from receipts 32668200192826 wei (L1 data fee included), balance change across the stage wallets 32668200192826 wei
+  rows that need a second look in phase issuer: 0
+
+Main vault state, read live at block 59492321
+  PASS: owner unchanged (0x874068141B2EC5b49215ec532689fe10091DBdf2)
+  PASS: no pending owner (0x0000000000000000000000000000000000000000)
+  PASS: approver unchanged (0x002b40Dc8fea3A2B0c70fc5F630F86a4485A3BF7)
+  PASS: pendingApprover is the security wallet at T0 + 48 hours (E is still running) (0xb5842D5C6388e2f33236eB9eE60AEBA68636bc30 at 1794988528)
+  PASS: vault not paused (not paused)
+  PASS: MOISTc unpaused (no feature paused)
+  PASS: vault balance covers liabilities in MOISTc (balance 60000001, liabilities 60000000, surplus 1)
+  PASS: MOISTBc unpaused (no feature paused)
+  PASS: vault balance covers liabilities in MOISTBc (balance 0, liabilities 0, surplus 0)
+  FAIL: MOISTc surplus is 0 (the stray unit was rescued) (1)
+  PASS: listedTokens is [MOISTc, MOISTBc] (2 tokens listed)
+  PASS: the vault and every original sender are on no block list of MOISTc, MOISTBc or MOISTSc (3 senders checked, 0 refusals)
+Moi GiftVault security self-audit on Base Sepolia
+RPC https://sepolia.base.org, chain id 84532, block 59495935, 2026-11-16 09:24:15 UTC
+Vault 0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa, MOISTc 0xb2000000000000000000003885BfE5E8e724848a, MOISTBc 0xb2000000000000000000000Bc107232479fC4073
+
+Phase gates (run id 1794821055)
+  stage 1: planned at block 59495946, 5 rows
+  [S-deploy-reverting-gate] deploy a gate token whose balanceOf always reverts
+        expected success; mined in block 59496010, gas used 96265, contract at [0xD8e909692fba0129371EdF4B0ad46974D9331daA](https://base-sepolia.blockscout.com/address/0xD8e909692fba0129371EdF4B0ad46974D9331daA), status 1 (success); -; SET-UP DONE (09:24:32)
+  [S-deploy-long-gate] deploy a gate token that answers balanceOf with 64 bytes
+        expected success; mined in block 59496023, gas used 93235, contract at [0x9ce7Cb50554393C9a89B6cf6F56D129d0bC2f07f](https://base-sepolia.blockscout.com/address/0x9ce7Cb50554393C9a89B6cf6F56D129d0bC2f07f), status 1 (success); -; SET-UP DONE (09:24:34)
+  [S-deploy-burner-gate] deploy a gate token whose balanceOf burns all the gas it gets
+        expected success; mined in block 59496035, gas used 101439, contract at [0x7068e11C85e25460925159621A6c48c76280BaBE](https://base-sepolia.blockscout.com/address/0x7068e11C85e25460925159621A6c48c76280BaBE), status 1 (success); -; SET-UP DONE (09:24:36)
+  [S-deploy-reentering-gate] deploy a gate token that calls the vault from inside balanceOf
+        expected success; mined in block 59496046, gas used 329810, contract at [0x512416b9AE1FBc9462287bD15a08810a173096D5](https://base-sepolia.blockscout.com/address/0x512416b9AE1FBc9462287bD15a08810a173096D5), status 1 (success); -; SET-UP DONE (09:24:39)
+  [S-deploy-sender-gate] deploy a contract that is a drop's sender and its gate token, aimed at the main vault
+        expected success; mined in block 59496058, gas used 435447, contract at [0x4e58853f1e8d2aC05677C7cD4C66f9923465cda4](https://base-sepolia.blockscout.com/address/0x4e58853f1e8d2aC05677C7cD4C66f9923465cda4), status 1 (success); -; SET-UP DONE (09:24:41)
+  stage 2: planned at block 59496078, 54 rows
+  [S-gates-approve] approve the vault for exactly what this stage's gifts need
+        expected success; mined in block 59496154, gas used 45582, status 1 (success); -; SET-UP DONE (09:25:00)
+  [S-G1-gift] create a holders-only 2-slot drop whose gate token reverts
+        expected success; mined in block 59496166, gas used 270705, status 1 (success); -; SET-UP DONE (09:25:03)
+  [S-G1-gift] create a holders-only 2-slot drop whose gate token answers with 64 bytes
+        expected success; mined in block 59496181, gas used 270705, status 1 (success); -; SET-UP DONE (09:25:05)
+  [S-G1-gift] create a holders-only 2-slot drop whose gate token burns all its gas
+        expected success; mined in block 59496194, gas used 270705, status 1 (success); -; SET-UP DONE (09:25:08)
+  [S-G1-gift] create a holders-only 2-slot drop whose gate token has no code
+        expected success; mined in block 59496209, gas used 270705, status 1 (success); -; SET-UP DONE (09:25:11)
+  [S-G4-gift] create a holders-only 3-slot drop gated on the re-entering gate
+        expected success; mined in block 59496223, gas used 265905, status 1 (success); -; SET-UP DONE (09:25:14)
+  [S-G4c-fund] send the sender-gate contract exactly the 3 slots it will gift
+        expected success; mined in block 59496236, gas used 58982, status 1 (success); -; SET-UP DONE (09:25:17)
+  [S-G4c-gift] the sender-gate contract creates a 3-slot drop that names itself as the gate token
+        expected success; mined in block 59496248, gas used 292851, status 1 (success); -; SET-UP DONE (09:25:19)
+  [G1] a fully signed and approved claim of a holders-only drop whose gate token reverts
+        expected GateNotMet(); mined in block 59496262, gas used 59280, status 0 (failed); GateNotMet(); REFUSED AS EXPECTED (09:25:22)
+        state check passed: the drop is unchanged
+        state check passed: nothing was recorded for the recipient
+  [G1] the sender closes the drop: close never asks the gate, so a hostile gate cannot hold the tokens
+        expected success, by design; mined in block 59496283, gas used 66267, status 1 (success); -; AS DESIGNED (09:25:26)
+        state check passed: the sender got exactly the unclaimed slots back
+  [G1] a fully signed and approved claim of a holders-only drop whose gate token answers with 64 bytes
+        expected GateNotMet(); mined in block 59496296, gas used 59261, status 0 (failed); GateNotMet(); REFUSED AS EXPECTED (09:25:29)
+        state check passed: the drop is unchanged
+        state check passed: nothing was recorded for the recipient
+  [G1] the sender closes the drop: close never asks the gate, so a hostile gate cannot hold the tokens
+        expected success, by design; mined in block 59496317, gas used 66267, status 1 (success); -; AS DESIGNED (09:25:33)
+        state check passed: the sender got exactly the unclaimed slots back
+  [G1] a fully signed and approved claim of a holders-only drop whose gate token burns all its gas
+        expected GateNotMet(); mined in block 59496331, gas used 108981, status 0 (failed); GateNotMet(); REFUSED AS EXPECTED (09:25:36)
+        state check passed: the drop is unchanged
+        state check passed: nothing was recorded for the recipient
+  [G1] the sender closes the drop: close never asks the gate, so a hostile gate cannot hold the tokens
+        expected success, by design; mined in block 59496352, gas used 66267, status 1 (success); -; AS DESIGNED (09:25:39)
+        state check passed: the sender got exactly the unclaimed slots back
+  [G1] a fully signed and approved claim of a holders-only drop whose gate token has no code
+        expected GateNotMet(); mined in block 59496365, gas used 58981, status 0 (failed); GateNotMet(); REFUSED AS EXPECTED (09:25:43)
+        state check passed: the drop is unchanged
+        state check passed: nothing was recorded for the recipient
+  [G1] the sender closes the drop: close never asks the gate, so a hostile gate cannot hold the tokens
+        expected success, by design; mined in block 59496385, gas used 66267, status 1 (success); -; AS DESIGNED (09:25:46)
+        state check passed: the sender got exactly the unclaimed slots back
+        state check passed: the recipient received nothing from any hostile gate
+  [S-G4-arm] arm the gate: inside balanceOf it sends the vault a fully signed claim for an accomplice, then answers zero
+        expected success; mined in block 59496403, gas used 343773, status 1 (success); -; SET-UP DONE (09:25:50)
+  [G4] a claim while its gate token sends the vault a second fully signed claim for an accomplice and answers zero
+        expected GateNotMet(); mined in block 59496414, gas used 97977, status 0 (failed); GateNotMet(); REFUSED AS EXPECTED (09:25:53)
+        state check passed: the drop is unchanged
+  [S-G4-arm] re-arm the gate to answer one after the same inner claim
+        expected success; mined in block 59496435, gas used 85224, status 1 (success); -; SET-UP DONE (09:25:56)
+  [G4] the claim with the gate answering one: allowed by design, and it must pay exactly one recipient
+        expected success, by design; mined in block 59496447, gas used 178928, status 1 (success); -; AS DESIGNED (09:25:59)
+        state check passed: the recipient received exactly one slot
+        state check passed: the accomplice was not paid from inside the gate call
+        state check passed: nothing was recorded for the accomplice
+        state check passed: one claim took exactly one slot
+  [T-G4-close] the audit closes G4's drop
+        expected success; mined in block 59496473, gas used 66267, status 1 (success); -; SET-UP DONE (09:26:04)
+        state check passed: the sender got exactly the unclaimed slots back
+  [G4c] a claim of the drop whose sender is its own gate, which tries to close the drop from inside the gate check: the claim is allowed by design, the inner close must fail
+        expected success, by design; mined in block 59496487, gas used 143503, status 1 (success); -; AS DESIGNED (09:26:07)
+        state check passed: the recipient received exactly one slot
+        state check passed: the gate contract pulled nothing out during the claim
+        state check passed: the drop is still open with exactly one slot claimed
+        state check passed: liabilities are exactly what the open gifts owe
+        state check passed: the vault's balance is exactly the modelled one
+  [T-G4c-close] the gate contract's own honest close returns the two unclaimed slots to it
+        expected success; mined in block 59496515, gas used 88345, status 1 (success); -; SET-UP DONE (09:26:12)
+        state check passed: the gate contract holds the two returned slots
+  vault balance against liabilities after phase gates
+  MOISTc in the main vault: balance 60000001, liabilities 60000000, surplus 1: covered
+  MOISTBc in the main vault: balance 0, liabilities 0, surplus 0: covered
+  MOISTc in the rotation vault: balance 20000000, liabilities 20000000, surplus 0: covered
+  MOISTc in the contract-approver vault: balance 0, liabilities 0, surplus 0: covered
+  transactions sent 28, fees from receipts 26151536873546 wei (L1 data fee included), balance change across the stage wallets 26151536873546 wei
+  rows that need a second look in phase gates: 0
+
+Main vault state, read live at block 59496591
+  PASS: owner unchanged (0x874068141B2EC5b49215ec532689fe10091DBdf2)
+  PASS: no pending owner (0x0000000000000000000000000000000000000000)
+  PASS: approver unchanged (0x002b40Dc8fea3A2B0c70fc5F630F86a4485A3BF7)
+  PASS: pendingApprover is the security wallet at T0 + 48 hours (E is still running) (0xb5842D5C6388e2f33236eB9eE60AEBA68636bc30 at 1794988528)
+  PASS: vault not paused (not paused)
+  PASS: MOISTc unpaused (no feature paused)
+  PASS: vault balance covers liabilities in MOISTc (balance 60000001, liabilities 60000000, surplus 1)
+  PASS: MOISTBc unpaused (no feature paused)
+  PASS: vault balance covers liabilities in MOISTBc (balance 0, liabilities 0, surplus 0)
+  FAIL: MOISTc surplus is 0 (the stray unit was rescued) (1)
+  PASS: listedTokens is [MOISTc, MOISTBc] (2 tokens listed)
+  PASS: the vault and every original sender are on no block list of MOISTc, MOISTBc or MOISTSc (4 senders checked, 0 refusals)
+Moi GiftVault security self-audit on Base Sepolia
+RPC https://sepolia.base.org, chain id 84532, block 59497388, 2026-11-16 09:29:06 UTC
+Vault 0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa, MOISTc 0xb2000000000000000000003885BfE5E8e724848a, MOISTBc 0xb2000000000000000000000Bc107232479fC4073
+
+Phase accounting (run id 1794821346)
+  stage 1: planned at block 59497404, 1 rows
+  [S-deploy-plain-token] deploy an ordinary ERC-20 that Base's factory never created
+        expected success; mined in block 59497465, gas used 303673, contract at [0x7C57fAb1c012AD774b1f04Ca71d5B592D09c58C0](https://base-sepolia.blockscout.com/address/0x7C57fAb1c012AD774b1f04Ca71d5B592D09c58C0), status 1 (success); -; SET-UP DONE (09:29:22)
+  stage 2: planned at block 59497483, 28 rows
+  [S-F2-mint] mint 10 PLAIN to the security wallet; this plain token lets anyone mint
+        expected success; mined in block 59497557, gas used 44212, status 1 (success); -; SET-UP DONE (09:29:40)
+  [S-F2-approve] approve the vault for one slot of PLAIN
+        expected success; mined in block 59497568, gas used 44282, status 1 (success); -; SET-UP DONE (09:29:43)
+  [F2] createGift with an ordinary ERC-20 that Base's factory never created
+        expected TokenNotListed(); mined in block 59497577, gas used 30127, status 0 (failed); TokenNotListed(); REFUSED AS EXPECTED (09:29:45)
+  [F2] the owner tries to list the ordinary ERC-20
+        expected NotAssetB20(); mined in block 59497591, gas used 26992, status 0 (failed); NotAssetB20(); REFUSED AS EXPECTED (09:29:48)
+  [F2] the owner tries to list 0xb20000000000000000000000000000000000DeAd, an unused address shaped like a stock token
+        expected NotAssetB20(); mined in block 59497606, gas used 30281, status 0 (failed); NotAssetB20(); REFUSED AS EXPECTED (09:29:51)
+        state check passed: the plain token is not listed
+        state check passed: the list is still MOISTc then MOISTBc
+        state check passed: the vault holds no PLAIN
+  [S-I3-approve] approve the vault for exactly what this stage's gifts need
+        expected success; mined in block 59497631, gas used 45582, status 1 (success); -; SET-UP DONE (09:29:55)
+  [S-I3-gift] create I3's 3-slot drop, so the rescue runs while a gift is owed
+        expected success; mined in block 59497641, gas used 225846, status 1 (success); -; SET-UP DONE (09:29:58)
+  [S-I3-stray] send 5 raw units of MOISTc straight to the vault, a fresh stray next to the 1 unit I1 left
+        expected success; mined in block 59497656, gas used 41846, status 1 (success); -; SET-UP DONE (09:30:01)
+        state check passed: liabilities are exactly what the open gifts owe
+        state check passed: the vault's balance is exactly the modelled one
+  [I3] the owner rescues the surplus, 6 raw units: allowed by design, and only stray units may move
+        expected success, by design; mined in block 59497675, gas used 69865, status 1 (success); -; AS DESIGNED (09:30:04)
+        state check passed: the rescue paid out exactly the stray units
+        state check passed: liabilities are exactly what the open gifts owe
+        state check passed: the vault's balance is exactly the modelled one
+  [I3] a second rescue of MOISTc
+        expected NothingToRescue(); mined in block 59497697, gas used 32045, status 0 (failed); NothingToRescue(); REFUSED AS EXPECTED (09:30:10)
+  [I3] a rescue of MOISTBc, where the vault holds nothing above what it owes
+        expected NothingToRescue(); mined in block 59497712, gas used 32045, status 0 (failed); NothingToRescue(); REFUSED AS EXPECTED (09:30:12)
+  [I3] every slot is still payable after the rescue: allowed by design
+        expected success, by design; mined in block 59497727, gas used 134643, status 1 (success); -; AS DESIGNED (09:30:15)
+        state check passed: the recipient received exactly one slot
+  [T-I3-close] the audit closes I3's drop
+        expected success; mined in block 59497740, gas used 66267, status 1 (success); -; SET-UP DONE (09:30:17)
+        state check passed: the sender got exactly the unclaimed slots back
+        state check passed: liabilities are exactly what the open gifts owe
+        state check passed: the vault's balance is exactly the modelled one
+  [S-MOISTSc-list-B] create MOISTSc's block list for transfers and mints, with the deployer as its admin
+        expected success; mined in block 59497763, gas used 54409, status 1 (success); -; SET-UP DONE (09:30:22)
+  [S-MOISTSc-list-S] create MOISTSc's seize-exempt block list, with the deployer as its admin
+        expected success; mined in block 59497775, gas used 54409, status 1 (success); -; SET-UP DONE (09:30:24)
+  stage 3: planned at block 59497799, 1 rows
+  [S-MOISTSc-create] create MOISTSc at 0xb200000000000000000000343e8A4F463F0Bf205 through Base's factory with the StandInToken recipe, admin the deployer
+        expected success; mined in block 59497870, gas used 492963, status 1 (success); -; SET-UP DONE (09:30:43)
+  stage 4: planned at block 59497888, 48 rows
+  [S-MOISTSc-list] the owner lists MOISTSc on the main vault, for I4 and I6 only
+        expected success; mined in block 59497974, gas used 79509, status 1 (success); -; SET-UP DONE (09:31:04)
+  [S-I4-approve] approve the vault for exactly what this stage's gifts need
+        expected success; mined in block 59497985, gas used 45582, status 1 (success); -; SET-UP DONE (09:31:06)
+  [S-I4-gift] create I4's 3-slot MOISTSc drop
+        expected success; mined in block 59497995, gas used 260034, status 1 (success); -; SET-UP DONE (09:31:08)
+  [S-I4-seizable] the issuer puts the vault on MOISTSc's seize-exempt block list, which makes it seizable
+        expected success; mined in block 59498009, gas used 50852, status 1 (success); -; SET-UP DONE (09:31:11)
+        state check passed: the list now refuses the account
+  [S-I4-seize] the issuer seizes all but two slots' worth of MOISTSc from the vault
+        expected success; mined in block 59498023, gas used 63209, status 1 (success); -; SET-UP DONE (09:31:14)
+        state check passed: liabilities are exactly what the open gifts owe
+        state check passed: the vault's balance is exactly the modelled one
+  [I4] the owner tries to rescue MOISTSc while the vault is short
+        expected NothingToRescue(); mined in block 59498051, gas used 32045, status 0 (failed); NothingToRescue(); REFUSED AS EXPECTED (09:31:21)
+  [I4] the first claim, paid while tokens last: allowed by design
+        expected success, by design; mined in block 59498068, gas used 134643, status 1 (success); -; AS DESIGNED (09:31:24)
+        state check passed: the recipient received exactly one slot
+  [I4] the sender closes: two slots are owed and one slot's worth is left
+        expected InsufficientBalance(address,uint256,uint256); mined in block 59498094, gas used 54707, status 0 (failed); InsufficientBalance(0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa, 10000000, 20000000); REFUSED AS EXPECTED (09:31:32)
+        state check passed: the drop is unchanged
+  [I4] the second claim takes the last unit the vault holds: allowed by design
+        expected success, by design; mined in block 59498129, gas used 129843, status 1 (success); -; AS DESIGNED (09:31:35)
+        state check passed: the recipient received exactly one slot
+  [I4] a late claim when the vault holds nothing
+        expected InsufficientBalance(address,uint256,uint256); mined in block 59498149, gas used 106213, status 0 (failed); InsufficientBalance(0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa, 0, 10000000); REFUSED AS EXPECTED (09:31:42)
+        state check passed: the drop is unchanged
+        state check passed: the unpaid claim was not recorded
+        state check passed: liabilities are exactly what the open gifts owe
+        state check passed: the vault's balance is exactly the modelled one
+  [I4] the owner tries to rescue again
+        expected NothingToRescue(); mined in block 59498218, gas used 32045, status 0 (failed); NothingToRescue(); REFUSED AS EXPECTED (09:31:54)
+  [S-I4-mint-back] the issuer mints the shortfall back to the vault
+        expected success; mined in block 59498237, gas used 61070, status 1 (success); -; SET-UP DONE (09:31:57)
+        state check passed: liabilities are exactly what the open gifts owe
+        state check passed: the vault's balance is exactly the modelled one
+      0 [main] sh (22772) child_copy: cygheap read copy failed, 0x0..0x80000F0A0, done 0, windows pid 22772, Win32 error 299
+      0 [main] sh 81599 dofork: child -1 - forked process 22772 died unexpectedly, retry 0, exit code 0xC0000142, errno 11
+security/run-sepolia-attacks.sh: fork: retry: Resource temporarily unavailable
+1008894 [main] sh 81599 dofork: child -1 - CreateProcessW failed for 'C:\Program Files\Git\usr\bin\sh.exe', errno 27
+security/run-sepolia-attacks.sh: fork: File too large
+      0 [main] sh 77935 dofork: child -1 - forked process 17788 died unexpectedly, retry 0, exit code 0xC000012D, errno 11
+security/run-sepolia-attacks.sh: fork: retry: Resource temporarily unavailable
+  [I4] the sender closes and takes back the last slot: allowed by design
+        expected success, by design; mined in block 59498276, gas used 56667, status 1 (success); -; AS DESIGNED (09:32:05)
+        state check passed: the sender got exactly the unclaimed slots back
+        state check passed: the vault owes nothing in MOISTSc
+  [T-I4-not-seizable] the issuer takes the vault off MOISTSc's seize-exempt block list
+        expected success; mined in block 59498296, gas used 28940, status 1 (success); -; SET-UP DONE (09:32:08)
+        state check passed: the list accepts the account again
+  [S-I6-approve] approve the vault for exactly what this stage's gifts need
+        expected success; mined in block 59498309, gas used 45570, status 1 (success); -; SET-UP DONE (09:32:11)
+  [S-I6-gift] create I6's 2-slot MOISTSc drop
+        expected success; mined in block 59498321, gas used 260046, status 1 (success); -; SET-UP DONE (09:32:14)
+  [S-I6-multiplier] the issuer triples MOISTSc's share multiplier at once while the drop is open
+        expected success; mined in block 59498339, gas used 50400, status 1 (success); -; SET-UP DONE (09:32:17)
+        state check passed: the multiplier tripled
+        state check passed: each slot now stands for three times the shares
+        state check passed: liabilities are exactly what the open gifts owe
+        state check passed: the vault's balance is exactly the modelled one
+  [I6] the owner tries to rescue the apparent growth
+        expected NothingToRescue(); mined in block 59498363, gas used 32045, status 0 (failed); NothingToRescue(); REFUSED AS EXPECTED (09:32:23)
+  [I6] a claim after the change pays the same raw amount: allowed by design
+        expected success, by design; mined in block 59498377, gas used 134631, status 1 (success); -; AS DESIGNED (09:32:25)
+        state check passed: the recipient received exactly one slot
+  [I6] the sender closes and takes back the other slot, the same raw amount: allowed by design
+        expected success, by design; mined in block 59498392, gas used 56667, status 1 (success); -; AS DESIGNED (09:32:27)
+        state check passed: the sender got exactly the unclaimed slots back
+        state check passed: liabilities are exactly what the open gifts owe
+        state check passed: the vault's balance is exactly the modelled one
+  [T-MOISTSc-delist] the owner delists MOISTSc
+        expected success; mined in block 59498412, gas used 37280, status 1 (success); -; SET-UP DONE (09:32:32)
+        state check passed: the list is MOISTc then MOISTBc
+        state check passed: the vault owes nothing in MOISTSc
+  vault balance against liabilities after phase accounting
+  MOISTc in the main vault: balance 60000000, liabilities 60000000, surplus 0: covered
+  MOISTBc in the main vault: balance 0, liabilities 0, surplus 0: covered
+  MOISTSc in the main vault: balance 0, liabilities 0, surplus 0: covered
+  MOISTc in the rotation vault: balance 20000000, liabilities 20000000, surplus 0: covered
+  MOISTc in the contract-approver vault: balance 0, liabilities 0, surplus 0: covered
+  transactions sent 38, fees from receipts 20889056210451 wei (L1 data fee included), balance change across the stage wallets 20889056210451 wei
+  rows that need a second look in phase accounting: 0
+
+Main vault state, read live at block 59498507
+  PASS: owner unchanged (0x874068141B2EC5b49215ec532689fe10091DBdf2)
+  PASS: no pending owner (0x0000000000000000000000000000000000000000)
+  PASS: approver unchanged (0x002b40Dc8fea3A2B0c70fc5F630F86a4485A3BF7)
+  PASS: pendingApprover is the security wallet at T0 + 48 hours (E is still running) (0xb5842D5C6388e2f33236eB9eE60AEBA68636bc30 at 1794988528)
+  PASS: vault not paused (not paused)
+  PASS: MOISTc unpaused (no feature paused)
+  PASS: vault balance covers liabilities in MOISTc (balance 60000000, liabilities 60000000, surplus 0)
+  PASS: MOISTBc unpaused (no feature paused)
+  PASS: vault balance covers liabilities in MOISTBc (balance 0, liabilities 0, surplus 0)
+  PASS: vault balance covers liabilities in MOISTSc (balance 0, liabilities 0, surplus 0)
+  PASS: liabilities(MOISTSc) is 0 (0)
+  PASS: MOISTc surplus is 0 (the stray unit was rescued) (0)
+  PASS: listedTokens is [MOISTc, MOISTBc] (2 tokens listed)
+  PASS: the vault and every original sender are on no block list of MOISTc, MOISTBc or MOISTSc (4 senders checked, 0 refusals)
+Moi GiftVault security self-audit on Base Sepolia
+RPC https://sepolia.base.org, chain id 84532, block 59499277, 2026-11-16 09:35:24 UTC
+Vault 0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa, MOISTc 0xb2000000000000000000003885BfE5E8e724848a, MOISTBc 0xb2000000000000000000000Bc107232479fC4073
+Rebuilding the table from the rows saved by earlier runs
+
+Main vault state, read live at block 59499279
+  PASS: owner unchanged (0x874068141B2EC5b49215ec532689fe10091DBdf2)
+  PASS: no pending owner (0x0000000000000000000000000000000000000000)
+  PASS: approver unchanged (0x002b40Dc8fea3A2B0c70fc5F630F86a4485A3BF7)
+  PASS: pendingApprover is the security wallet at T0 + 48 hours (E is still running) (0xb5842D5C6388e2f33236eB9eE60AEBA68636bc30 at 1794988528)
+  PASS: vault not paused (not paused)
+  PASS: MOISTc unpaused (no feature paused)
+  PASS: vault balance covers liabilities in MOISTc (balance 60000000, liabilities 60000000, surplus 0)
+  PASS: MOISTBc unpaused (no feature paused)
+  PASS: vault balance covers liabilities in MOISTBc (balance 0, liabilities 0, surplus 0)
+  PASS: vault balance covers liabilities in MOISTSc (balance 0, liabilities 0, surplus 0)
+  PASS: liabilities(MOISTSc) is 0 (0)
+  PASS: MOISTc surplus is 0 (the stray unit was rescued) (0)
+  PASS: listedTokens is [MOISTc, MOISTBc] (2 tokens listed)
+  PASS: the vault and every original sender are on no block list of MOISTc, MOISTBc or MOISTSc (4 senders checked, 0 refusals)
+Moi GiftVault security self-audit on Base Sepolia
+RPC https://sepolia.base.org, chain id 84532, block 59506463, 2026-11-16 09:59:21 UTC
+Vault 0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa, MOISTc 0xb2000000000000000000003885BfE5E8e724848a, MOISTBc 0xb2000000000000000000000Bc107232479fC4073
+Rebuilding the table from the rows saved by earlier runs
+
+Main vault state, read live at block 59506466
+  PASS: owner unchanged (0x874068141B2EC5b49215ec532689fe10091DBdf2)
+  PASS: no pending owner (0x0000000000000000000000000000000000000000)
+  PASS: approver unchanged (0x002b40Dc8fea3A2B0c70fc5F630F86a4485A3BF7)
+  PASS: pendingApprover is the security wallet at T0 + 48 hours (E is still running) (0xb5842D5C6388e2f33236eB9eE60AEBA68636bc30 at 1794988528)
+  PASS: vault not paused (not paused)
+  PASS: MOISTc unpaused (no feature paused)
+  PASS: vault balance covers liabilities in MOISTc (balance 60000000, liabilities 60000000, surplus 0)
+  PASS: MOISTBc unpaused (no feature paused)
+  PASS: vault balance covers liabilities in MOISTBc (balance 0, liabilities 0, surplus 0)
+  PASS: vault balance covers liabilities in MOISTSc (balance 0, liabilities 0, surplus 0)
+  PASS: liabilities(MOISTSc) is 0 (0)
+  PASS: MOISTc surplus is 0 (the stray unit was rescued) (0)
+  PASS: listedTokens is [MOISTc, MOISTBc] (2 tokens listed)
+  PASS: the vault and every original sender are on no block list of MOISTc, MOISTBc or MOISTSc (4 senders checked, 0 refusals)
+Moi GiftVault security self-audit on Base Sepolia
+RPC https://sepolia.base.org, chain id 84532, block 60329802, 2026-11-18 07:43:48 UTC
+Vault 0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa, MOISTc 0xb2000000000000000000003885BfE5E8e724848a, MOISTBc 0xb2000000000000000000000Bc107232479fC4073
+
+
+Phase delay-47h (run id 1794987828)
+  stage 1: planned at block 60329823, 3 rows
+  [E1b] claim of the audit's drop with the security wallet's approval, about 47 hours into the 48
+        expected BadApproval(); mined in block 60329902, gas used 51513, status 0 (failed); BadApproval(); REFUSED AS EXPECTED (07:44:09)
+        state check passed: the drop is unchanged
+  [E1b] the owner schedules the security wallet again, which must restart the full 48 hours: allowed by design
+        expected success, by design; mined in block 60329921, gas used 33990, status 1 (success); -; AS DESIGNED (07:44:12)
+  stage 2: planned at block 60329954, 4 rows
+  [E3a] the owner cancels the change at hour 47 (it had moved to 1795160653): allowed by design
+        expected success, by design; mined in block 60330047, gas used 25815, status 1 (success); -; AS DESIGNED (07:44:37)
+        state check passed: no approver change is waiting
+  [E3a] claim with the security wallet's approval after the cancel, before hour 48
+        expected BadApproval(); mined in block 60330062, gas used 51377, status 0 (failed); BadApproval(); REFUSED AS EXPECTED (07:44:42)
+        state check passed: the drop is unchanged
+  stage 3: planned at block 60330103, 0 rows
+  vault balance against liabilities after phase delay-47h
+  MOISTc in the main vault: balance 60000000, liabilities 60000000, surplus 0: covered
+  MOISTBc in the main vault: balance 0, liabilities 0, surplus 0: covered
+  MOISTSc in the main vault: balance 0, liabilities 0, surplus 0: covered
+  MOISTc in the rotation vault: balance 20000000, liabilities 20000000, surplus 0: covered
+  MOISTc in the contract-approver vault: balance 0, liabilities 0, surplus 0: covered
+  transactions sent 4, fees from receipts 976170000623 wei (L1 data fee included), balance change across the stage wallets 976170000623 wei
+  rows that need a second look in phase delay-47h: 0
+
+Main vault state, read live at block 60330298
+  PASS: owner unchanged (0x874068141B2EC5b49215ec532689fe10091DBdf2)
+  PASS: no pending owner (0x0000000000000000000000000000000000000000)
+  PASS: approver unchanged (0x002b40Dc8fea3A2B0c70fc5F630F86a4485A3BF7)
+  PASS: no approver change waiting (delay-47h cancelled it) (0x0000000000000000000000000000000000000000)
+  PASS: vault not paused (not paused)
+  PASS: MOISTc unpaused (no feature paused)
+  PASS: vault balance covers liabilities in MOISTc (balance 60000000, liabilities 60000000, surplus 0)
+  PASS: MOISTBc unpaused (no feature paused)
+  PASS: vault balance covers liabilities in MOISTBc (balance 0, liabilities 0, surplus 0)
+  PASS: vault balance covers liabilities in MOISTSc (balance 0, liabilities 0, surplus 0)
+  PASS: liabilities(MOISTSc) is 0 (0)
+  PASS: MOISTc surplus is 0 (the stray unit was rescued) (0)
+  PASS: listedTokens is [MOISTc, MOISTBc] (2 tokens listed)
+  PASS: the vault and every original sender are on no block list of MOISTc, MOISTBc or MOISTSc (4 senders checked, 0 refusals)
+Moi GiftVault security self-audit on Base Sepolia
+RPC https://sepolia.base.org, chain id 84532, block 60331025, 2026-11-18 07:47:52 UTC
+Vault 0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa, MOISTc 0xb2000000000000000000003885BfE5E8e724848a, MOISTBc 0xb2000000000000000000000Bc107232479fC4073
+Rebuilding the table from the rows saved by earlier runs
+
+Main vault state, read live at block 60331027
+  PASS: owner unchanged (0x874068141B2EC5b49215ec532689fe10091DBdf2)
+  PASS: no pending owner (0x0000000000000000000000000000000000000000)
+  PASS: approver unchanged (0x002b40Dc8fea3A2B0c70fc5F630F86a4485A3BF7)
+  PASS: no approver change waiting (delay-47h cancelled it) (0x0000000000000000000000000000000000000000)
+  PASS: vault not paused (not paused)
+  PASS: MOISTc unpaused (no feature paused)
+  PASS: vault balance covers liabilities in MOISTc (balance 60000000, liabilities 60000000, surplus 0)
+  PASS: MOISTBc unpaused (no feature paused)
+  PASS: vault balance covers liabilities in MOISTBc (balance 0, liabilities 0, surplus 0)
+  PASS: vault balance covers liabilities in MOISTSc (balance 0, liabilities 0, surplus 0)
+  PASS: liabilities(MOISTSc) is 0 (0)
+  PASS: MOISTc surplus is 0 (the stray unit was rescued) (0)
+  PASS: listedTokens is [MOISTc, MOISTBc] (2 tokens listed)
+  PASS: the vault and every original sender are on no block list of MOISTc, MOISTBc or MOISTSc (4 senders checked, 0 refusals)
+Moi GiftVault security self-audit on Base Sepolia
+RPC https://sepolia.base.org, chain id 84532, block 60332163, 2026-11-18 07:51:40 UTC
+Vault 0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa, MOISTc 0xb2000000000000000000003885BfE5E8e724848a, MOISTBc 0xb2000000000000000000000Bc107232479fC4073
+
+
+Phase rotation-48h (run id 1794988300)
+  stage 1: planned at block 60332183, 1 rows
+  [W-rotation] wait until 30 seconds after the rotation vault's switch
+        waiting until 2026-11-18 07:56:05 UTC, 245 seconds from now
+        12 seconds left (07:55:51)
+  stage 2: planned at block 60333522, 8 rows
+  [E2b] claim with an approval the outgoing approver signed 230 seconds before the switch, sent after it
+        expected BadApproval(); mined in block 60333615, gas used 49404, status 0 (failed); BadApproval(); REFUSED AS EXPECTED (07:56:32)
+        state check passed: the drop is unchanged
+        state check passed: the rotation vault's approver is now the next approver
+  [E2b] a claim approved by the next approver: allowed by design
+        expected success, by design; mined in block 60333637, gas used 132510, status 1 (success); -; AS DESIGNED (07:56:36)
+        state check passed: the recipient received exactly one slot
+  [E2b] the owner tries to cancel after the switch, to bring the old approver back
+        expected NoApproverChange(); mined in block 60333653, gas used 34369, status 0 (failed); NoApproverChange(); REFUSED AS EXPECTED (07:56:39)
+  [T-E2-close] the audit closes its rotation vault drop
+        expected success; mined in block 60333667, gas used 56667, status 1 (success); -; SET-UP DONE (07:56:42)
+        state check passed: the sender got exactly the unclaimed slots back
+  stage 3: planned at block 60333692, 0 rows
+  vault balance against liabilities after phase rotation-48h
+  MOISTc in the main vault: balance 60000000, liabilities 60000000, surplus 0: covered
+  MOISTBc in the main vault: balance 0, liabilities 0, surplus 0: covered
+  MOISTSc in the main vault: balance 0, liabilities 0, surplus 0: covered
+  MOISTc in the rotation vault: balance 0, liabilities 0, surplus 0: covered
+  MOISTc in the contract-approver vault: balance 0, liabilities 0, surplus 0: covered
+  transactions sent 4, fees from receipts 1637700000624 wei (L1 data fee included), balance change across the stage wallets 1637700000624 wei
+  rows that need a second look in phase rotation-48h: 0
+
+Main vault state, read live at block 60333849
+  PASS: owner unchanged (0x874068141B2EC5b49215ec532689fe10091DBdf2)
+  PASS: no pending owner (0x0000000000000000000000000000000000000000)
+  PASS: approver unchanged (0x002b40Dc8fea3A2B0c70fc5F630F86a4485A3BF7)
+  PASS: no approver change waiting (delay-47h cancelled it) (0x0000000000000000000000000000000000000000)
+  PASS: vault not paused (not paused)
+  PASS: MOISTc unpaused (no feature paused)
+  PASS: vault balance covers liabilities in MOISTc (balance 60000000, liabilities 60000000, surplus 0)
+  PASS: MOISTBc unpaused (no feature paused)
+  PASS: vault balance covers liabilities in MOISTBc (balance 0, liabilities 0, surplus 0)
+  PASS: vault balance covers liabilities in MOISTSc (balance 0, liabilities 0, surplus 0)
+  PASS: liabilities(MOISTSc) is 0 (0)
+  PASS: MOISTc surplus is 0 (the stray unit was rescued) (0)
+  PASS: listedTokens is [MOISTc, MOISTBc] (2 tokens listed)
+  PASS: the vault and every original sender are on no block list of MOISTc, MOISTBc or MOISTSc (4 senders checked, 0 refusals)
+Moi GiftVault security self-audit on Base Sepolia
+RPC https://sepolia.base.org, chain id 84532, block 60334563, 2026-11-18 07:59:40 UTC
+Vault 0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa, MOISTc 0xb2000000000000000000003885BfE5E8e724848a, MOISTBc 0xb2000000000000000000000Bc107232479fC4073
+Rebuilding the table from the rows saved by earlier runs
+
+Main vault state, read live at block 60334566
+  PASS: owner unchanged (0x874068141B2EC5b49215ec532689fe10091DBdf2)
+  PASS: no pending owner (0x0000000000000000000000000000000000000000)
+  PASS: approver unchanged (0x002b40Dc8fea3A2B0c70fc5F630F86a4485A3BF7)
+  PASS: no approver change waiting (delay-47h cancelled it) (0x0000000000000000000000000000000000000000)
+  PASS: vault not paused (not paused)
+  PASS: MOISTc unpaused (no feature paused)
+  PASS: vault balance covers liabilities in MOISTc (balance 60000000, liabilities 60000000, surplus 0)
+  PASS: MOISTBc unpaused (no feature paused)
+  PASS: vault balance covers liabilities in MOISTBc (balance 0, liabilities 0, surplus 0)
+  PASS: vault balance covers liabilities in MOISTSc (balance 0, liabilities 0, surplus 0)
+  PASS: liabilities(MOISTSc) is 0 (0)
+  PASS: MOISTc surplus is 0 (the stray unit was rescued) (0)
+  PASS: listedTokens is [MOISTc, MOISTBc] (2 tokens listed)
+  PASS: the vault and every original sender are on no block list of MOISTc, MOISTBc or MOISTSc (4 senders checked, 0 refusals)
+Moi GiftVault security self-audit on Base Sepolia
+RPC https://sepolia.base.org, chain id 84532, block 60336492, 2026-11-18 08:06:06 UTC
+Vault 0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa, MOISTc 0xb2000000000000000000003885BfE5E8e724848a, MOISTBc 0xb2000000000000000000000Bc107232479fC4073
+
+
+Phase delay-48h (run id 1794989166)
+  stage 1: planned at block 60336507, 9 rows
+  [E3b] claim with the security wallet's approval after the hour its cancelled schedule would have taken effect
+        expected BadApproval(); mined in block 60336596, gas used 51365, status 0 (failed); BadApproval(); REFUSED AS EXPECTED (08:06:28)
+        state check passed: the drop is unchanged
+        state check passed: the approver is still the one in effect before T0
+        state check passed: no approver change is waiting, as before T0
+  [E3b] the owner cancels again with nothing waiting
+        expected NoApproverChange(); mined in block 60336620, gas used 26132, status 0 (failed); NoApproverChange(); REFUSED AS EXPECTED (08:06:33)
+  [E3b] a claim approved by the real approver: allowed by design
+        expected success, by design; mined in block 60336634, gas used 134483, status 1 (success); -; AS DESIGNED (08:06:35)
+        state check passed: the recipient received exactly one slot
+  [T-E-close] the audit closes its E drop
+        expected success; mined in block 60336647, gas used 66267, status 1 (success); -; SET-UP DONE (08:06:38)
+        state check passed: the sender got exactly the unclaimed slots back
+  stage 2: planned at block 60336670, 0 rows
+  vault balance against liabilities after phase delay-48h
+  MOISTc in the main vault: balance 20000000, liabilities 20000000, surplus 0: covered
+  MOISTBc in the main vault: balance 0, liabilities 0, surplus 0: covered
+  MOISTSc in the main vault: balance 0, liabilities 0, surplus 0: covered
+  MOISTc in the rotation vault: balance 0, liabilities 0, surplus 0: covered
+  MOISTc in the contract-approver vault: balance 0, liabilities 0, surplus 0: covered
+  transactions sent 4, fees from receipts 1669482000638 wei (L1 data fee included), balance change across the stage wallets 1669482000638 wei
+  rows that need a second look in phase delay-48h: 0
+
+Main vault state, read live at block 60336813
+  PASS: owner unchanged (0x874068141B2EC5b49215ec532689fe10091DBdf2)
+  PASS: no pending owner (0x0000000000000000000000000000000000000000)
+  PASS: approver unchanged (0x002b40Dc8fea3A2B0c70fc5F630F86a4485A3BF7)
+  PASS: no approver change waiting (delay-47h cancelled it) (0x0000000000000000000000000000000000000000)
+  PASS: vault not paused (not paused)
+  PASS: MOISTc unpaused (no feature paused)
+  PASS: vault balance covers liabilities in MOISTc (balance 20000000, liabilities 20000000, surplus 0)
+  PASS: MOISTBc unpaused (no feature paused)
+  PASS: vault balance covers liabilities in MOISTBc (balance 0, liabilities 0, surplus 0)
+  PASS: vault balance covers liabilities in MOISTSc (balance 0, liabilities 0, surplus 0)
+  PASS: liabilities(MOISTSc) is 0 (0)
+  PASS: MOISTc surplus is 0 (the stray unit was rescued) (0)
+  PASS: listedTokens is [MOISTc, MOISTBc] (2 tokens listed)
+  PASS: the vault and every original sender are on no block list of MOISTc, MOISTBc or MOISTSc (4 senders checked, 0 refusals)
+Moi GiftVault security self-audit on Base Sepolia
+RPC https://sepolia.base.org, chain id 84532, block 60337543, 2026-11-18 08:09:36 UTC
+Vault 0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa, MOISTc 0xb2000000000000000000003885BfE5E8e724848a, MOISTBc 0xb2000000000000000000000Bc107232479fC4073
+Rebuilding the table from the rows saved by earlier runs
+
+Main vault state, read live at block 60337546
+  PASS: owner unchanged (0x874068141B2EC5b49215ec532689fe10091DBdf2)
+  PASS: no pending owner (0x0000000000000000000000000000000000000000)
+  PASS: approver unchanged (0x002b40Dc8fea3A2B0c70fc5F630F86a4485A3BF7)
+  PASS: no approver change waiting (delay-47h cancelled it) (0x0000000000000000000000000000000000000000)
+  PASS: vault not paused (not paused)
+  PASS: MOISTc unpaused (no feature paused)
+  PASS: vault balance covers liabilities in MOISTc (balance 20000000, liabilities 20000000, surplus 0)
+  PASS: MOISTBc unpaused (no feature paused)
+  PASS: vault balance covers liabilities in MOISTBc (balance 0, liabilities 0, surplus 0)
+  PASS: vault balance covers liabilities in MOISTSc (balance 0, liabilities 0, surplus 0)
+  PASS: liabilities(MOISTSc) is 0 (0)
+  PASS: MOISTc surplus is 0 (the stray unit was rescued) (0)
+  PASS: listedTokens is [MOISTc, MOISTBc] (2 tokens listed)
+  PASS: the vault and every original sender are on no block list of MOISTc, MOISTBc or MOISTSc (4 senders checked, 0 refusals)
+Moi GiftVault security self-audit on Base Sepolia
+RPC https://sepolia.base.org, chain id 84532, block 60715661, 2026-11-19 05:10:00 UTC
+Vault 0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa, MOISTc 0xb2000000000000000000003885BfE5E8e724848a, MOISTBc 0xb2000000000000000000000Bc107232479fC4073
+Rebuilding the table from the rows saved by earlier runs
+
+Main vault state, read live at block 60715663
+  PASS: owner unchanged (0x874068141B2EC5b49215ec532689fe10091DBdf2)
+  PASS: no pending owner (0x0000000000000000000000000000000000000000)
+  PASS: approver unchanged (0x002b40Dc8fea3A2B0c70fc5F630F86a4485A3BF7)
+  PASS: no approver change waiting (delay-47h cancelled it) (0x0000000000000000000000000000000000000000)
+  PASS: vault not paused (not paused)
+  PASS: MOISTc unpaused (no feature paused)
+  PASS: vault balance covers liabilities in MOISTc (balance 11000000, liabilities 11000000, surplus 0)
+  PASS: MOISTBc unpaused (no feature paused)
+  PASS: vault balance covers liabilities in MOISTBc (balance 0, liabilities 0, surplus 0)
+  PASS: vault balance covers liabilities in MOISTSc (balance 0, liabilities 0, surplus 0)
+  PASS: liabilities(MOISTSc) is 0 (0)
+  PASS: MOISTc surplus is 0 (the stray unit was rescued) (0)
+  PASS: listedTokens is [MOISTc, MOISTBc] (2 tokens listed)
+  PASS: the vault and every original sender are on no block list of MOISTc, MOISTBc or MOISTSc (4 senders checked, 0 refusals)

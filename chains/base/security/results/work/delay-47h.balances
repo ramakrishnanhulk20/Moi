@@ -1,0 +1,5 @@
+| after delay-47h | MOISTc, main vault | 60000000 | 60000000 | 0 | covered |
+| after delay-47h | MOISTBc, main vault | 0 | 0 | 0 | covered |
+| after delay-47h | MOISTSc, main vault | 0 | 0 | 0 | covered |
+| after delay-47h | MOISTc, rotation vault | 20000000 | 20000000 | 0 | covered |
+| after delay-47h | MOISTc, contract-approver vault | 0 | 0 | 0 | covered |

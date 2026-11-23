@@ -2,9 +2,9 @@
 
 import "@/components/claim/zodNoEval";
 import { useConnectWallet, usePrivy, useWallets, type ConnectedWallet } from "@privy-io/react-auth";
-import { recoverPendingGift, sendGift, SendGiftError, wrapGift, type SendGiftDeps, type WrapGiftDeps } from "@moi/core/src/client/send.js";
-import type { WalletSigner } from "@moi/core/src/client/x402.js";
-import { MAX_GIFT_USD, MIN_GIFT_USD } from "@moi/core/src/create.js";
+import { recoverPendingGift, sendGift, SendGiftError, wrapGift, type SendGiftDeps, type WrapGiftDeps } from "@moi/bnb/src/client/send.js";
+import type { WalletSigner } from "@moi/bnb/src/client/x402.js";
+import { MAX_GIFT_USD, MIN_GIFT_USD } from "@moi/bnb/src/create.js";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { getAddress, type Address } from "viem";
 import { Grain } from "@/components/hero/Grain";

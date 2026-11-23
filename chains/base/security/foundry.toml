@@ -1,0 +1,36 @@
+# Self-contained Foundry project for the security self-audit. It compiles only what is in this folder, borrows
+# forge-std from the contracts package, and keeps its build output here, so nothing outside security/ is written.
+[profile.default]
+src = "src"
+test = "src"
+script = "src"
+out = "out"
+cache_path = "cache"
+broadcast = "broadcast"
+libs = ["../contracts/lib"]
+solc_version = "0.8.30"
+evm_version = "prague"
+optimizer = true
+optimizer_runs = 200
+# Stock Foundry needs this to run Base's token and Policy Registry precompiles on a fork (Cobalt rules).
+hardfork = "base:Cobalt"
+# base-std and the contracts package's StandInToken recipe let the accounting phase make MOISTSc exactly the
+# way the deploy script made MOISTc and MOISTBc.
+remappings = [
+    "forge-std/=../contracts/lib/forge-std/src/",
+    "base-std/=../contracts/lib/base-std/src/",
+    "moi-contracts-script/=../contracts/script/",
+]
+allow_paths = ["../contracts/lib", "../contracts/script"]
+fs_permissions = [
+    { access = "read", path = "../contracts/deployments" },
+    { access = "read", path = "./out" },
+    { access = "read", path = "../contracts/out" },
+    { access = "read-write", path = "./results" },
+    { access = "read-write", path = "./deployments.json" },
+]
+
+# Base Sepolia runs Denim token rules, which only base-forge (base-anvil v1.5.1) executes:
+#   FOUNDRY_PROFILE=denim base-forge test --root security --fork-url https://sepolia.base.org
+[profile.denim]
+base = true

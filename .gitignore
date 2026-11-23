@@ -9,8 +9,10 @@ SPEC.md
 SUBMISSION-DRAFTS.md
 DX-FACTS.md
 DX-LOG.md
-docs/RD-BRIEF.md
+docs/RD-BRIEF*.md
 docs/AUDIT-PACKET.md
+**/docs/RD-BRIEF*.md
+**/docs/AUDIT-PACKET.md
 .claude/
 scratchpad/
 reference/
@@ -34,7 +36,24 @@ dx/
 
 # private research briefs
 docs/RD-PRIVY.md
+**/docs/RD-PRIVY.md
 .next-*/
 
 # Fumadocs generated content index
 .source/
+
+# build output and installed dependencies
+next-env.d.ts
+*.tsbuildinfo
+.vercel/
+coverage/
+chains/*/contracts/lib/
+chains/*/contracts/out/
+chains/*/contracts/cache/
+
+# notes that next dev writes for coding tools
+AGENTS.md
+
+# forge deploy records on Base
+chains/base/contracts/broadcast/
+chains/base/contracts/deployments/*.dry-run.json

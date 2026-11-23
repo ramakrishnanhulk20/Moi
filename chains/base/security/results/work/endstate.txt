@@ -1,0 +1,14 @@
+STATE|PASS|owner unchanged|0x874068141B2EC5b49215ec532689fe10091DBdf2
+STATE|PASS|no pending owner|0x0000000000000000000000000000000000000000
+STATE|PASS|approver unchanged|0x002b40Dc8fea3A2B0c70fc5F630F86a4485A3BF7
+STATE|PASS|no approver change waiting (delay-47h cancelled it)|0x0000000000000000000000000000000000000000
+STATE|PASS|vault not paused|not paused
+STATE|PASS|MOISTc unpaused|no feature paused
+STATE|PASS|vault balance covers liabilities in MOISTc|balance 11000000, liabilities 11000000, surplus 0
+STATE|PASS|MOISTBc unpaused|no feature paused
+STATE|PASS|vault balance covers liabilities in MOISTBc|balance 0, liabilities 0, surplus 0
+STATE|PASS|vault balance covers liabilities in MOISTSc|balance 0, liabilities 0, surplus 0
+STATE|PASS|liabilities(MOISTSc) is 0|0
+STATE|PASS|MOISTc surplus is 0 (the stray unit was rescued)|0
+STATE|PASS|listedTokens is [MOISTc, MOISTBc]|2 tokens listed
+STATE|PASS|the vault and every original sender are on no block list of MOISTc, MOISTBc or MOISTSc|4 senders checked, 0 refusals

@@ -1,0 +1,5 @@
+| after rotation-48h | MOISTc, main vault | 60000000 | 60000000 | 0 | covered |
+| after rotation-48h | MOISTBc, main vault | 0 | 0 | 0 | covered |
+| after rotation-48h | MOISTSc, main vault | 0 | 0 | 0 | covered |
+| after rotation-48h | MOISTc, rotation vault | 0 | 0 | 0 | covered |
+| after rotation-48h | MOISTc, contract-approver vault | 0 | 0 | 0 | covered |

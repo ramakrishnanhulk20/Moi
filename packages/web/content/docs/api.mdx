@@ -196,7 +196,7 @@ Answer `200`:
 
 ## What the browser does itself
 
-The server never makes, sees or stores a claim key. The browser does these steps, using functions in `packages/core`:
+The server never makes, sees or stores a claim key. The browser does these steps, using functions in `chains/bnb/core`:
 
 - The sender's browser makes the claim key (`newClaimKey`), the key proof (`signKeyProof`) and the sealed note (`sealNote`). It builds the approve and `createGift` transactions (`buildApproveVaultTx`, `buildCreateGiftTx`), reads the gift number from the receipt (`readGiftIdFromReceipt`) and builds the link (`buildLink`).
 - The friend's browser reads the key from the link fragment (`parseLink`), checks that it matches the gift (`claimKeyMatches`), opens the note (`openNote`), signs the claim for their Privy wallet (`signClaim`), and shows "claimed" only after the receipt holds the `GiftClaimed` event.
@@ -207,7 +207,7 @@ The server never makes, sees or stores a claim key. The browser does these steps
 ```mermaid
 flowchart TB
   web[packages/web: pages and the /api route] --> http[core/http.ts: one dispatcher, caps, rate limits]
-  agent[packages/agent: moi CLI] --> create
+  agent[chains/bnb/agent: moi CLI] --> create
   agent --> giftlib
   http --> quote[quote.ts] --> buy[buy.ts + checks.ts] --> api[web3api.ts]
   http --> claim[claim.ts] --> relayer[relayer.ts] --> vault[vault.ts + generated ABI]
@@ -224,7 +224,7 @@ flowchart TB
   vault --> sol[contracts/GiftVault.sol]
 ```
 
-One dispatcher, `route()` in `packages/core/src/http.ts`, serves all six endpoints, for the website and for the local server alike. The path picks one of six fixed entries and nothing else, so no part of a request can choose a path, a host or a key that Moi signs with.
+One dispatcher, `route()` in `chains/bnb/core/src/http.ts`, serves all six endpoints, for the website and for the local server alike. The path picks one of six fixed entries and nothing else, so no part of a request can choose a path, a host or a key that Moi signs with.
 
 ## Limits
 

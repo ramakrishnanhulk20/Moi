@@ -69,18 +69,18 @@ npm install
 
 ```bash
 npm test
-cd packages/contracts && sh install-deps.sh && forge test
+cd chains/bnb/contracts && sh install-deps.sh && forge test
 ```
 
 Counts on 8 October 2026:
 
 | Suite | Result |
 |---|---|
-| `packages/core` | 462 passed, 3 skipped |
-| `packages/agent` | 59 passed |
-| `packages/contracts` (forge) | 127 passed in 8 suites, 0 failed |
+| `chains/bnb/core` | 462 passed, 3 skipped |
+| `chains/bnb/agent` | 59 passed |
+| `chains/bnb/contracts` (forge) | 127 passed in 8 suites, 0 failed |
 
-`npm test` type-checks first and then runs the core and agent tests. The 3 skipped core tests are fork tests. Turn them on by setting `MOI_FORK_TESTS=1`. Then `npm run test:fork --workspace=@moi/core` runs the claim fork test, and `npx vitest run test/prove.fork.test.ts` from `packages/core` runs the prove fork test. Both need Foundry's `anvil` and network access. The forge run includes 10 fork tests and 19 attack tests that read BNB Chain mainnet through the nodes named in `foundry.toml`, so it needs a network connection. The forge fuzz tests run 10,000 cases each.
+`npm test` type-checks first and then runs the core and agent tests. The 3 skipped core tests are fork tests. Turn them on by setting `MOI_FORK_TESTS=1`. Then `npm run test:fork --workspace=@moi/bnb` runs the claim fork test, and `npx vitest run test/prove.fork.test.ts` from `chains/bnb/core` runs the prove fork test. Both need Foundry's `anvil` and network access. The forge run includes 10 fork tests and 19 attack tests that read BNB Chain mainnet through the nodes named in `foundry.toml`, so it needs a network connection. The forge fuzz tests run 10,000 cases each.
 
 ### Prove it against the live network
 
@@ -96,18 +96,18 @@ The dry run, `npm run prove`, reads the chain, asks Binance for a quote and a sw
 
 The live run, `MOI_LIVE=1 npm run prove`, spends 1 USDT on mainnet. The deployer wallet signs and sends the USDT approval for the trading router (only if its allowance is short), the swap into NVDAB, the vault approval and `createGift`. The relayer wallet then sends the claim into a brand-new wallet. So the deployer wallet needs at least 1 USDT and some BNB for gas, and the relayer wallet needs some BNB. The run prints `PROVED: bought, gifted and claimed into a brand-new wallet through the relayer.` only after it has checked every step on chain.
 
-Before it sends anything, the live run refuses to start unless the vault lists NVDAB, is not paused and names the address of `RELAYER_PRIVATE_KEY` as its relayer. So it cannot claim through Moi's own relayer. Run it against a vault you deployed yourself with `packages/contracts/deploy.sh`. Also set `MOI_SPONSOR_ADDRESS` to the deployer wallet's address. The run's gift is not wrapped, and the claim rule delivers an unwrapped gift only from the sponsor wallet. Without that setting the claim is refused after the gift is locked, and the gift waits in the vault until it expires and `refund` returns it.
+Before it sends anything, the live run refuses to start unless the vault lists NVDAB, is not paused and names the address of `RELAYER_PRIVATE_KEY` as its relayer. So it cannot claim through Moi's own relayer. Run it against a vault you deployed yourself with `chains/bnb/contracts/deploy.sh`. Also set `MOI_SPONSOR_ADDRESS` to the deployer wallet's address. The run's gift is not wrapped, and the claim rule delivers an unwrapped gift only from the sponsor wallet. Without that setting the claim is refused after the gift is locked, and the gift waits in the vault until it expires and `refund` returns it.
 
 `npm run slice` is a smaller dry run: a live quote, the checks and the simulations, with nothing signed. It needs the same four keys.
 
 ### Run the attacks
 
 ```bash
-cd packages/contracts && forge test --match-path "test/attacks/*" --fork-url https://bsc-dataseed.bnbchain.org -vvv
-npm run attacks --workspace=@moi/core
+cd chains/bnb/contracts && forge test --match-path "test/attacks/*" --fork-url https://bsc-dataseed.bnbchain.org -vvv
+npm run attacks --workspace=@moi/bnb
 ```
 
-The first command attacks the real vault on a fork of mainnet: 19 attacks. The second attacks the server code in process against a fresh vault on an anvil fork: 41 attacks. Foundry's `anvil` and a built `packages/contracts/out` must exist, and the run forks from Blast's public archive node. Set `MOI_ATTACK_FORK_URL` to use another archive node. Both runs refuse every attack. The [security page](/docs/security) explains what they cover.
+The first command attacks the real vault on a fork of mainnet: 19 attacks. The second attacks the server code in process against a fresh vault on an anvil fork: 41 attacks. Foundry's `anvil` and a built `chains/bnb/contracts/out` must exist, and the run forks from Blast's public archive node. Set `MOI_ATTACK_FORK_URL` to use another archive node. Both runs refuse every attack. The [security page](/docs/security) explains what they cover.
 
 ### Environment variables
 
@@ -118,7 +118,7 @@ Copy `.env.example` to `.env` at the repo root and fill it in. Never commit it. 
 | `OC_API_KEY`, `OC_SECRET_KEY` | Your credentials for the Binance Web3 API. Moi signs every request to Binance with them. | The Binance Web3 API developer portal, at web3.binance.com/en/dev-portal |
 | `DEPLOYER_PRIVATE_KEY` | Deploys the vault and acts as the test sender in scripts. Fund it with a little BNB and USDT on BNB Smart Chain. | A new wallet you make for this |
 | `RELAYER_PRIVATE_KEY` | Sends claims and pays their gas. It holds nothing else. Fund it with a little BNB. | A second new wallet |
-| `ETHERSCAN_API_KEY` | Used only by `packages/contracts/verify.sh`, which stops at the start if it is empty. Nothing else reads it. | A key from etherscan.io/myapikey. The free plan did not cover BNB Chain when checked on 7 October 2026, so the BscScan step needs a paid plan. The Sourcify step needs no key, and the live vault's source is verified there |
+| `ETHERSCAN_API_KEY` | Used only by `chains/bnb/contracts/verify.sh`, which stops at the start if it is empty. Nothing else reads it. | A key from etherscan.io/myapikey. The free plan did not cover BNB Chain when checked on 7 October 2026, so the BscScan step needs a paid plan. The Sourcify step needs no key, and the live vault's source is verified there |
 | `NEXT_PUBLIC_PRIVY_APP_ID` | The Privy app that signs the friend in. It is public, not a secret, and exactly 25 characters. | An app created at dashboard.privy.io |
 | `MOI_RELAYER_ADDRESS` | The public address of the relayer wallet. The deploy script reads it so it never needs the relayer key. | The address of the relayer wallet |
 | `MOI_OWNER_ADDRESS` | The wallet that will own the vault. The deploy offers ownership to it, and it accepts with one signature. Required for a mainnet deploy. | The address of a wallet you control |
@@ -131,7 +131,7 @@ Copy `.env.example` to `.env` at the repo root and fill it in. Never commit it. 
 | `MOI_PUBLIC_ORIGIN` | The site address printed in gift links. Use https in production. The example is `http://localhost:3000`. | Your site address |
 | `MOI_SERVER_ORIGIN` | Where the sender agent reaches Moi's server to wrap gifts. | Your site address |
 | `MOI_JUDGE_SEED` | A secret 32-byte seed, written as 0x and 64 hex characters, that the server derives each judge gift's claim key from. | Any secure random generator. Keep it secret |
-| `MOI_JUDGE_POOL` | The judge gifts the server may hand out, as `giftId:index` pairs. | Printed by `npm run judge-gifts --workspace=@moi/core` |
+| `MOI_JUDGE_POOL` | The judge gifts the server may hand out, as `giftId:index` pairs. | Printed by `npm run judge-gifts --workspace=@moi/bnb` |
 | `MOI_JUDGE_COUNT`, `MOI_JUDGE_STOCK`, `MOI_JUDGE_USD_EACH` | How many judge gifts to make, which stock token, and how many dollars each. The defaults are 10, NVDAB and 1. | You choose them |
 | `MOI_JUDGE_START` | Resumes a stopped judge-gift run from this key index. The default is 0. | You choose it |
 | `MOI_JUDGE_CODE` | The code judges type on the judge button. | You choose it. The server checks its format |

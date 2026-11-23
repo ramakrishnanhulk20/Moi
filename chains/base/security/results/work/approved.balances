@@ -1,0 +1,4 @@
+| after approved | MOISTc, main vault | 60000001 | 60000000 | 1 | covered |
+| after approved | MOISTBc, main vault | 0 | 0 | 0 | covered |
+| after approved | MOISTc, rotation vault | 20000000 | 20000000 | 0 | covered |
+| after approved | MOISTc, contract-approver vault | 0 | 0 | 0 | covered |

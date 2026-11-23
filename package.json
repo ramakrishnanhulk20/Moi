@@ -3,6 +3,9 @@
   "private": true,
   "type": "module",
   "workspaces": [
+    "chains/*/core",
+    "chains/bnb/agent",
+    "apps/*",
     "packages/*"
   ],
   "overrides": {
@@ -10,8 +13,12 @@
   },
   "scripts": {
     "test": "npm test --workspaces --if-present",
-    "slice": "npm run slice --workspace=@moi/core",
-    "prove": "npm run prove --workspace=@moi/core",
-    "moi": "npm run moi --workspace=@moi/agent --"
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "dev": "npm run dev -w apps/web",
+    "build": "npm run build -w apps/web",
+    "slice": "npm run slice --workspace=@moi/bnb",
+    "prove": "npm run prove --workspace=@moi/bnb",
+    "moi": "npm run moi --workspace=@moi/agent --",
+    "prove:routes": "npm run prove:routes -w apps/web --"
   }
 }

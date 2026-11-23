@@ -1,0 +1,20 @@
+Moi GiftVault security self-audit on Base Sepolia
+RPC https://sepolia.base.org, chain id 84532, block 60715661, 2026-11-19 05:10:00 UTC
+Vault 0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa, MOISTc 0xb2000000000000000000003885BfE5E8e724848a, MOISTBc 0xb2000000000000000000000Bc107232479fC4073
+Rebuilding the table from the rows saved by earlier runs
+
+Main vault state, read live at block 60715663
+  PASS: owner unchanged (0x874068141B2EC5b49215ec532689fe10091DBdf2)
+  PASS: no pending owner (0x0000000000000000000000000000000000000000)
+  PASS: approver unchanged (0x002b40Dc8fea3A2B0c70fc5F630F86a4485A3BF7)
+  PASS: no approver change waiting (delay-47h cancelled it) (0x0000000000000000000000000000000000000000)
+  PASS: vault not paused (not paused)
+  PASS: MOISTc unpaused (no feature paused)
+  PASS: vault balance covers liabilities in MOISTc (balance 11000000, liabilities 11000000, surplus 0)
+  PASS: MOISTBc unpaused (no feature paused)
+  PASS: vault balance covers liabilities in MOISTBc (balance 0, liabilities 0, surplus 0)
+  PASS: vault balance covers liabilities in MOISTSc (balance 0, liabilities 0, surplus 0)
+  PASS: liabilities(MOISTSc) is 0 (0)
+  PASS: MOISTc surplus is 0 (the stray unit was rescued) (0)
+  PASS: listedTokens is [MOISTc, MOISTBc] (2 tokens listed)
+  PASS: the vault and every original sender are on no block list of MOISTc, MOISTBc or MOISTSc (4 senders checked, 0 refusals)

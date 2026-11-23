@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 
-// The same public node as DEFAULT_BSC_RPC_URL in packages/core/src/chain.ts. The browser never gets
+// The same public node as DEFAULT_BSC_RPC_URL in chains/bnb/core/src/chain.ts. The browser never gets
 // the server's BSC_RPC_URL, which may carry a provider key.
 const BSC_RPC_ORIGIN = "https://bsc-dataseed.bnbchain.org";
 

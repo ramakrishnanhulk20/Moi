@@ -1,0 +1,5 @@
+| after accounting | MOISTc, main vault | 60000000 | 60000000 | 0 | covered |
+| after accounting | MOISTBc, main vault | 0 | 0 | 0 | covered |
+| after accounting | MOISTSc, main vault | 0 | 0 | 0 | covered |
+| after accounting | MOISTc, rotation vault | 20000000 | 20000000 | 0 | covered |
+| after accounting | MOISTc, contract-approver vault | 0 | 0 | 0 | covered |
