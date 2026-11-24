@@ -36,6 +36,14 @@ const LIFT = 0.4
 // box's top and bottom edges, so it stays whole however wide and short the box is.
 const ROOM_SHARE = 0.92
 const MAX_TILT = (8 * Math.PI) / 180
+
+// The certificate is drawn over the canvas in CSS 3D, and CSS reads one unit of this scene as one pixel. At the
+// scene's natural size the camera would stand six pixels from the certificate, which magnifies it more than a
+// hundred times, and a third of a pixel of rounding in the page's layout then paints it forty pixels off its
+// spot, to the left on one screen and to the right on another. So everything is built a hundred times larger
+// and the camera stands a hundred times further back. The picture is identical, the magnification is close to
+// one, and rounding no longer shows. Every other number in this file stays in the scene's own small units.
+const WORLD = 100
 const HOVER_GROW = 0.04
 
 // Once the certificate is out, the envelope drops back and darkens. On the landing page its lower half stays in
@@ -121,6 +129,7 @@ function makeMaterials() {
 const materials = makeMaterials()
 
 function Gift({ seconds, hover, busy, layout, mode, tilt, compact, certificate, layer, onFirstFrame }: SceneProps) {
+  const world = useRef<THREE.Group>(null)
   const root = useRef<THREE.Group>(null)
   const lean = useRef<THREE.Group>(null)
   const flap = useRef<THREE.Group>(null)
@@ -209,7 +218,7 @@ function Gift({ seconds, hover, busy, layout, mode, tilt, compact, certificate, 
   // Run after it, the certificate on the page would trail the canvas by a frame. Only a priority above zero
   // takes rendering away from the canvas, so this one leaves it alone.
   useFrame((state) => {
-    if (!root.current || !lean.current || !flap.current || !seal.current || !card.current) return
+    if (!world.current || !root.current || !lean.current || !flap.current || !seal.current || !card.current) return
 
     const now = Math.max(0, seconds.current)
     let flapT: number
@@ -230,10 +239,13 @@ function Gift({ seconds, hover, busy, layout, mode, tilt, compact, certificate, 
     const settled = SETTLED[mode]
 
     // Objects are placed as fractions of the canvas on the z = 0 plane.
-    const { viewport, size } = state
+    const { size } = state
+    // What the camera sees at the gift's distance, in the scene's own units.
+    const viewWidth = state.viewport.width / WORLD
+    const viewHeight = state.viewport.height / WORLD
     const float = 0.06 * Math.sin((state.clock.elapsedTime * Math.PI * 2) / 6)
-    const restWorldY = viewport.height * (0.5 - layout.restY)
-    root.current.position.set(viewport.width * (layout.restX - 0.5), restWorldY + float - settled.sink * travelT, 0)
+    const restWorldY = viewHeight * (0.5 - layout.restY)
+    root.current.position.set(viewWidth * (layout.restX - 0.5), restWorldY + float - settled.sink * travelT, 0)
 
     // The cursor adds up to 8 degrees on top of a three-quarter pose that turns toward the camera as the flap opens.
     const look = eased.current
@@ -248,7 +260,7 @@ function Gift({ seconds, hover, busy, layout, mode, tilt, compact, certificate, 
     const nudge = Math.sin(beat * 2.8) * 0.05 * look.busy
     lean.current.rotation.set(REST_LEAN + look.x, THREE.MathUtils.lerp(REST_TURN, OPEN_TURN, flapT) + look.y, rock)
     root.current.scale.setScalar(1 + HOVER_GROW * look.hover * (1 - travelT))
-    root.current.updateMatrixWorld(true)
+    world.current.updateMatrixWorld(true)
 
     flap.current.rotation.x = FLAP_OPEN * flapT
 
@@ -259,10 +271,11 @@ function Gift({ seconds, hover, busy, layout, mode, tilt, compact, certificate, 
 
     // Pocket pose: the certificate rises out of the mouth, turning square to the camera on the way. On a
     // short canvas 1.35 units would push its top off the screen, so the rise stops where the top has a margin.
-    const pixelsPerUnit = size.width / viewport.width
-    const topLimit = viewport.height / 2 - TOP_MARGIN_PX / pixelsPerUnit
+    const pixelsPerUnit = size.width / viewWidth
+    const topLimit = viewHeight / 2 - TOP_MARGIN_PX / pixelsPerUnit
     const rise = Math.min(RISE_TO, topLimit - CERT_H / 2 - restWorldY)
     scratch.pocketPos.set(0, rise * riseT + nudge, 0.03).applyMatrix4(lean.current.matrixWorld)
+    world.current.worldToLocal(scratch.pocketPos)
     scratch.leanInverse.copy(lean.current.quaternion).invert()
     scratch.localQuat.copy(scratch.slant).slerp(scratch.leanInverse, riseT)
     scratch.pocketQuat.copy(lean.current.quaternion).multiply(scratch.localQuat)
@@ -271,7 +284,7 @@ function Gift({ seconds, hover, busy, layout, mode, tilt, compact, certificate, 
     const room = 2 * Math.min(layout.finalY, 1 - layout.finalY) * size.height * ROOM_SHARE
     const finalWidth = Math.min(layout.finalW * size.width, (room * CERT_PX.w) / CERT_PX.h)
     const finalScale = finalWidth / (pixelsPerUnit * CERT_W)
-    scratch.finalPos.set(viewport.width * (layout.finalX - 0.5), viewport.height * (0.5 - layout.finalY), 0)
+    scratch.finalPos.set(viewWidth * (layout.finalX - 0.5), viewHeight * (0.5 - layout.finalY), 0)
     scratch.sway.setFromEuler(scratch.swayAngles.set(look.x / 2, look.y / 2, 0))
     const turn = mode === 'claim' ? FINAL_TURN.claim : compact ? FINAL_TURN.touchCompact : FINAL_TURN.touch
     scratch.finalQuat.copy(turn).multiply(scratch.sway)
@@ -287,6 +300,7 @@ function Gift({ seconds, hover, busy, layout, mode, tilt, compact, certificate, 
     if (element) {
       const certHeight = CERT_H * card.current.scale.x
       scratch.bottom.set(0, -certHeight / 2, 0).applyQuaternion(card.current.quaternion).add(card.current.position)
+      world.current.localToWorld(scratch.bottom)
       lean.current.worldToLocal(scratch.bottom)
       const below = span(MOUTH_Y - scratch.bottom.y, 0, certHeight)
       const inside = span(0.13 - scratch.bottom.z, 0, 0.1)
@@ -312,7 +326,7 @@ function Gift({ seconds, hover, busy, layout, mode, tilt, compact, certificate, 
   const inset = 0.05
 
   return (
-    <>
+    <group ref={world} scale={WORLD}>
       <group ref={root}>
         <group ref={lean}>
           <mesh position={[0, 0, BODY_D / 2 - PANEL / 2]} material={materials.body}>
@@ -375,7 +389,7 @@ function Gift({ seconds, hover, busy, layout, mode, tilt, compact, certificate, 
           </div>
         </Html>
       </group>
-    </>
+    </group>
   )
 }
 
@@ -388,7 +402,7 @@ export function EnvelopeScene({ active, ...gift }: SceneProps & { active: boolea
     <Canvas
       dpr={[1, gift.compact ? 1.5 : 2]}
       gl={{ antialias: true, alpha: true }}
-      camera={{ fov: 35, position: [0, 0, 6] }}
+      camera={{ fov: 35, position: [0, 0, 6 * WORLD], near: WORLD / 10, far: 20 * WORLD }}
       frameloop={active ? 'always' : 'never'}
       // Nothing in the scene listens for the pointer, and the canvas covers words and buttons on some pages.
       style={{ pointerEvents: 'none' }}
