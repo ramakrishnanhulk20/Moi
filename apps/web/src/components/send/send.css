@@ -1,0 +1,474 @@
+/* The send page: the form on paper at the left, and at the right a wine panel that shows, live, what the
+   receiver will get. */
+.send {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  gap: clamp(24px, 4vw, 72px);
+  align-items: start;
+  padding: 24px 0 96px;
+}
+
+.send-kicker {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  color: var(--gold-deep);
+  font: 500 12px / 1 var(--font-mono);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+.send-title {
+  margin: 20px 0 0;
+  font-family: var(--font-display);
+  font-size: clamp(36px, 4.6vw, 72px);
+  font-weight: var(--display-weight);
+  letter-spacing: var(--display-tracking);
+  line-height: 1.05;
+}
+
+.send-part {
+  margin-top: 44px;
+  padding-top: 28px;
+  border-top: 1px solid var(--paper-line);
+}
+
+.send-label {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 0 0 18px;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+}
+
+.send-label span {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--ink-dark);
+  color: var(--gold);
+  font: 600 13px / 1 var(--font-mono);
+}
+
+.send-said,
+.send-status {
+  max-width: 40em;
+  margin: 12px 0 0;
+  color: var(--ink-dark-muted);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+/* Something to put right, or something that went wrong. Rose, the colder status family. */
+.send-alert {
+  max-width: 40em;
+  margin: 12px 0 0;
+  padding: 14px 16px;
+  border: 1px solid var(--error);
+  border-radius: 12px;
+  background: rgba(196, 106, 134, 0.08);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+/* The choices: stocks and waiting times. The whole chip is the radio. */
+.send-stocks,
+.send-waits {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.send-stocks {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.send-waits {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.send-chip {
+  position: relative;
+  display: grid;
+  grid-template-columns: 4.2em minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 0 14px;
+  border: 1px solid var(--paper-line);
+  border-radius: var(--radius-button);
+  background: var(--paper-raised);
+  cursor: pointer;
+  transition:
+    background-color 180ms ease,
+    border-color 180ms ease,
+    color 180ms ease;
+}
+
+.send-chip:hover {
+  border-color: var(--ink-dark);
+}
+
+.send-chip input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.send-chip:has(input:checked) {
+  border-color: var(--ink-dark);
+  background: var(--ink-dark);
+  color: var(--ink);
+}
+
+.send-chip:has(input:checked) .send-chip-ticker {
+  color: var(--gold);
+}
+
+.send-chip:has(input:focus-visible),
+.send-money:focus-within {
+  outline: 2px solid var(--gold-deep);
+  outline-offset: 3px;
+}
+
+.send-chip-ticker {
+  font: 600 14px / 1 var(--font-mono);
+  letter-spacing: 0.04em;
+}
+
+.send-chip-name {
+  overflow: hidden;
+  font-size: 14px;
+  opacity: 0.72;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.send-chip-price {
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+.send-chip-plain {
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  font-weight: 600;
+}
+
+/* The amount */
+.send-amount {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.send-money {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 64px;
+  padding: 0 18px;
+  border: 1px solid var(--paper-line);
+  border-radius: var(--radius-button);
+  background: var(--paper-raised);
+  font: 600 32px / 1 var(--font-display);
+  letter-spacing: -0.02em;
+}
+
+.send-money input {
+  width: 5.4ch;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  outline: none;
+}
+
+.send-quick {
+  display: flex;
+  gap: 8px;
+}
+
+.send-quick-chip {
+  height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--paper-line);
+  border-radius: var(--radius-button);
+  background: none;
+  color: var(--ink-dark);
+  font: 600 15px / 1 var(--font-body);
+  cursor: pointer;
+  transition:
+    background-color 180ms ease,
+    border-color 180ms ease,
+    color 180ms ease;
+}
+
+.send-quick-chip:hover {
+  border-color: var(--ink-dark);
+}
+
+.send-quick-chip[aria-pressed='true'] {
+  border-color: var(--ink-dark);
+  background: var(--ink-dark);
+  color: var(--ink);
+}
+
+/* One friend, or a group */
+.send-switch {
+  display: inline-grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  background: rgba(26, 16, 18, 0.06);
+}
+
+.send-switch button {
+  height: 44px;
+  padding: 0 22px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--ink-dark);
+  font: 600 15px / 1 var(--font-body);
+  cursor: pointer;
+  transition:
+    background-color 180ms ease,
+    color 180ms ease;
+}
+
+.send-switch button[aria-pressed='true'] {
+  background: var(--ink-dark);
+  color: var(--ink);
+}
+
+.send-people {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 16px;
+  font-weight: 600;
+}
+
+.send-people input {
+  width: 6ch;
+  height: 48px;
+  border: 1px solid var(--paper-line);
+  border-radius: var(--radius-button);
+  background: var(--paper-raised);
+  color: inherit;
+  font: 600 18px / 1 var(--font-body);
+  text-align: center;
+}
+
+.send-note {
+  display: block;
+  width: 100%;
+  max-width: 40em;
+  padding: 14px 16px;
+  border: 1px solid var(--paper-line);
+  border-radius: var(--radius-button);
+  background: var(--paper-raised);
+  color: inherit;
+  font: 400 17px / 1.5 var(--font-body);
+  resize: vertical;
+}
+
+/* The declaration is read word for word, so it gets a box of its own, and the whole box ticks it. */
+.send-declare {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+  max-width: 40em;
+  padding: 14px 16px;
+  border: 1px solid var(--paper-line);
+  border-radius: 12px;
+  background: var(--paper-raised);
+  font-size: 14px;
+  line-height: 1.5;
+  cursor: pointer;
+  transition: border-color 180ms ease;
+}
+
+.send-declare:hover,
+.send-declare:has(input:checked) {
+  border-color: var(--ink-dark);
+}
+
+.send-declare input {
+  width: 20px;
+  height: 20px;
+  margin: 1px 0 0;
+  accent-color: var(--ink-dark);
+  cursor: pointer;
+}
+
+/* The wallet, and the server's answer */
+.send-wallet {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  margin-top: 20px;
+}
+
+.send-wallet .send-said,
+.send-wallet .send-alert {
+  margin-top: 0;
+}
+
+.send-from {
+  color: var(--ink-dark);
+  font: 600 14px / 1 var(--font-mono);
+}
+
+.send-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-dark);
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--gold-deep);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.send-link:hover {
+  color: var(--gold-deep);
+}
+
+.send-checked {
+  max-width: 40em;
+  padding: 18px 20px;
+  border: 1px solid var(--ok);
+  border-radius: 12px;
+  background: rgba(63, 184, 166, 0.08);
+}
+
+.send-checked-title {
+  margin: 0 0 12px;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.send-checked dl {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.send-checked dl div {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  gap: 12px;
+  font-size: 15px;
+}
+
+.send-checked dt {
+  color: var(--ink-dark-muted);
+}
+
+.send-checked dd {
+  margin: 0;
+  font-weight: 600;
+}
+
+/* What the receiver will get: it stays in view while the form scrolls. */
+.send-preview {
+  position: sticky;
+  top: 24px;
+  padding-bottom: 28px;
+  overflow: clip;
+  border-radius: var(--radius-stage);
+  background: radial-gradient(110% 80% at 50% 30%, #4a1420 0%, #2c0f17 45%, #16090c 85%);
+  color: var(--ink);
+}
+
+.send-preview-gift {
+  height: clamp(320px, 34vw, 460px);
+}
+
+.send-preview-gift .gift {
+  min-height: 0;
+}
+
+.send-sums {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+  padding: 0 28px;
+}
+
+.send-sums div {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 12px;
+}
+
+.send-sums dt {
+  color: var(--ink-muted);
+  font: 500 11px / 1.4 var(--font-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.send-sums dd {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.send-preview-said {
+  margin: 18px 0 0;
+  padding: 0 28px;
+  color: var(--ink-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+/* Tablet and phone: one column, the preview under the form. */
+@media (max-width: 1023px) {
+  .send {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 12px 12px 64px;
+  }
+
+  .send-preview {
+    position: static;
+  }
+
+  .send-preview-gift {
+    height: 360px;
+  }
+}
+
+@media (max-width: 599px) {
+  .send-stocks {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .send-waits {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .send-wallet .btn {
+    width: 100%;
+  }
+}

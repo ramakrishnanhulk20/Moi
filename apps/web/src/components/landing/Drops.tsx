@@ -29,11 +29,11 @@ export function Drops() {
         </h2>
         <p className="drops-text">
           A drop is a single link that many people can open. Post it to your community, your class or your wedding
-          guests, and each person who opens it gets a share.
+          guests, and each person who opens it gets the same amount of the stock.
         </p>
         <ul className="drops-facts">
           <li>Up to {DROP_MAX_PEOPLE} people on one link.</li>
-          <li>One share each, and one gift per person.</li>
+          <li>The same amount for each person, and one gift per person.</li>
           <li>Shares nobody opens come back to you.</li>
         </ul>
       </div>

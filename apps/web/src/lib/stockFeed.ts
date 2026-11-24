@@ -17,12 +17,15 @@ export type StockChoice = Readonly<{
   ticker: string
   symbol: string
   name: string
+  /** The stock token's address on its chain. */
+  token: `0x${string}`
   priceUsd8: bigint | null
 }>
 
 const TICKER = /^[A-Z0-9.]{1,12}$/
 const SYMBOL = /^[A-Za-z0-9.]{1,16}$/
 const PRICE = /^[1-9][0-9]{0,30}$/
+const TOKEN = /^0x[0-9a-fA-F]{40}$/
 // Printable ASCII, the same rule the server holds a token's name to.
 const NAME = /^[\x20-\x7e]{1,64}$/
 
@@ -38,12 +41,13 @@ export function readStockReply(reply: unknown, source: StockSource): StockChoice
   const choices: StockChoice[] = []
   for (const entry of stocks as unknown[]) {
     if (typeof entry !== 'object' || entry === null) continue
-    const { ticker, symbol, name, priceUsd8 } = entry as Record<string, unknown>
+    const { ticker, symbol, name, token, priceUsd8 } = entry as Record<string, unknown>
     if (typeof ticker !== 'string' || !TICKER.test(ticker)) continue
     if (typeof symbol !== 'string' || !SYMBOL.test(symbol)) continue
     if (typeof name !== 'string' || !NAME.test(name)) continue
+    if (typeof token !== 'string' || !TOKEN.test(token)) continue
     const price = typeof priceUsd8 === 'string' && PRICE.test(priceUsd8) ? BigInt(priceUsd8) : null
-    choices.push({ id: `${source.chain}:${ticker}`, chain: source.chain, chainId: source.chainId, ticker, symbol, name, priceUsd8: price })
+    choices.push({ id: `${source.chain}:${ticker}`, chain: source.chain, chainId: source.chainId, ticker, symbol, name, token: token as `0x${string}`, priceUsd8: price })
   }
   return choices
 }

@@ -13,6 +13,7 @@ const apple: StockChoice = {
   ticker: 'AAPL',
   symbol: 'AAPLc',
   name: 'Apple Inc.',
+  token: '0xb200000000000000000000C2e324d24d7eEcd1fb',
   priceUsd8: 34_790_525_373n,
 }
 
@@ -116,6 +117,8 @@ describe('readStockReply', () => {
       { ...entry, name: 'Apple‮Inc.' },
       { ...entry, name: 'x'.repeat(65) },
       { ...entry, name: 7 },
+      { ...entry, token: '0x1234' },
+      { ...entry, token: undefined },
       null,
       'AAPL',
     ]

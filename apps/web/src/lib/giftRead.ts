@@ -115,3 +115,13 @@ export async function confirmClaim(route: GiftRoute, hash: Hex, recipient: Addre
     return 'unreachable'
   }
 }
+
+/** The chain's own clock, in seconds: the time of its latest block. Undefined when the chain does not answer. */
+export async function chainTime(chainId: number): Promise<bigint | undefined> {
+  if (!(chainId in NETWORKS)) return undefined
+  try {
+    return (await clientFor(chainId as keyof typeof NETWORKS).getBlock({ blockTag: 'latest' })).timestamp
+  } catch {
+    return undefined
+  }
+}

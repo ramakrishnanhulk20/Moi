@@ -9,15 +9,15 @@ const FINEST = 12
 const FINEST_UNIT = 10n ** BigInt(FINEST)
 
 /**
- * How many shares `amountUsd` whole dollars buy at `priceUsd8` (a dollar price with 8 decimals), as text with up
- * to four decimal places. The figure is cut, never rounded up. One too small for four places keeps its first two
- * digits that are not zero. Throws RangeError unless the amount is a whole number of dollars above zero and the
- * price is above zero.
+ * How many shares `usdc` buys at `priceUsd8`, as text with up to four decimal places. `usdc` is in USDC's
+ * smallest unit, a millionth of a dollar, and the price is in dollars with 8 decimals. The figure is cut, never
+ * rounded up. One too small for four places keeps its first two digits that are not zero. Throws RangeError
+ * unless the amount and the price are both above zero.
  */
-export function shareCount(amountUsd: number, priceUsd8: bigint): string {
-  if (!Number.isSafeInteger(amountUsd) || amountUsd <= 0) throw new RangeError('The amount must be a whole number of dollars above zero.')
+export function sharesForUsdc(usdc: bigint, priceUsd8: bigint): string {
+  if (typeof usdc !== 'bigint' || usdc <= 0n) throw new RangeError('The amount must be above zero.')
   if (typeof priceUsd8 !== 'bigint' || priceUsd8 <= 0n) throw new RangeError('The price must be above zero.')
-  const fine = (BigInt(amountUsd) * 10n ** 8n * FINEST_UNIT) / priceUsd8
+  const fine = (usdc * 100n * FINEST_UNIT) / priceUsd8
   const whole = fine / FINEST_UNIT
   const fraction = (fine % FINEST_UNIT).toString().padStart(FINEST, '0')
   let keep = PLACES
@@ -29,6 +29,15 @@ export function shareCount(amountUsd: number, priceUsd8: bigint): string {
   const digits = fraction.slice(0, keep).replace(/0+$/, '')
   const wholeText = whole.toLocaleString('en-US')
   return digits === '' ? wholeText : `${wholeText}.${digits}`
+}
+
+/**
+ * How many shares `amountUsd` whole dollars buy at `priceUsd8`, in the same form as sharesForUsdc. Throws
+ * RangeError unless the amount is a whole number of dollars above zero and the price is above zero.
+ */
+export function shareCount(amountUsd: number, priceUsd8: bigint): string {
+  if (!Number.isSafeInteger(amountUsd) || amountUsd <= 0) throw new RangeError('The amount must be a whole number of dollars above zero.')
+  return sharesForUsdc(BigInt(amountUsd) * 1_000_000n, priceUsd8)
 }
 
 /** A dollar price with 8 decimals as text to the nearest cent, as in `$1,234.50`. Throws RangeError below zero. */
