@@ -13,6 +13,7 @@
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json",
     "gen:abi": "tsx scripts/gen-abi.ts",
+    "gen:launch": "tsx scripts/gen-launch-list.ts",
     "gen:vectors": "tsx scripts/gen-vectors.ts",
     "prove:sepolia": "tsx scripts/prove-core-sepolia.ts",
     "prove:quote": "tsx scripts/prove-quote-mainnet.ts",
