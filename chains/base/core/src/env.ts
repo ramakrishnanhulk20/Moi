@@ -60,6 +60,45 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
   })
 }
 
+/** 0.005 ETH a day on Base mainnet: over a thousand claims at usual fees, and a small sum if something loops. */
+export const DEFAULT_MAINNET_RELAYER_DAILY_CAP_WEI = 5_000_000_000_000_000n
+
+const mainnetChainSchema = z.object({
+  BASE_MAINNET_APPROVER_KEY: privateKey,
+  BASE_MAINNET_RELAYER_KEY: privateKey,
+  BASE_MAINNET_RELAYER_MAX_FEE_PER_GAS_WEI: weiSetting(DEFAULT_RELAYER_MAX_FEE_PER_GAS_WEI),
+  BASE_MAINNET_RELAYER_DAILY_CAP_WEI: weiSetting(DEFAULT_MAINNET_RELAYER_DAILY_CAP_WEI),
+})
+
+export type MainnetChainEnv = Readonly<{
+  BASE_MAINNET_APPROVER_KEY: `0x${string}`
+  BASE_MAINNET_RELAYER_KEY: `0x${string}`
+  /** The highest maxFeePerGas the mainnet relayer will send with (C27). */
+  BASE_MAINNET_RELAYER_MAX_FEE_PER_GAS_WEI: bigint
+  /** The most the mainnet relayer may spend in one UTC day of chain time, L1 fee included (C27). */
+  BASE_MAINNET_RELAYER_DAILY_CAP_WEI: bigint
+}>
+
+const mainnetChainNames = Object.keys(mainnetChainSchema.shape) as Array<keyof MainnetChainEnv>
+const optionalMainnetChainNames: ReadonlySet<string> = new Set(['BASE_MAINNET_RELAYER_MAX_FEE_PER_GAS_WEI', 'BASE_MAINNET_RELAYER_DAILY_CAP_WEI'])
+
+/**
+ * Reads and checks the keys and limits the server needs to act on Base mainnet. Loaded only once the mainnet
+ * vault is deployed, so a server without that vault needs none of them. Throws naming each missing or
+ * malformed variable, never a value. The two limits are optional, as in loadEnv.
+ */
+export function loadMainnetChainEnv(source: Record<string, string | undefined> = process.env): MainnetChainEnv {
+  const picked = Object.fromEntries(mainnetChainNames.map((name) => [name, source[name]]))
+  const parsed = mainnetChainSchema.safeParse(picked)
+  if (!parsed.success) throw envError(mainnetChainNames, parsed.error.issues, source, optionalMainnetChainNames)
+  return Object.freeze({
+    BASE_MAINNET_APPROVER_KEY: parsed.data.BASE_MAINNET_APPROVER_KEY as `0x${string}`,
+    BASE_MAINNET_RELAYER_KEY: parsed.data.BASE_MAINNET_RELAYER_KEY as `0x${string}`,
+    BASE_MAINNET_RELAYER_MAX_FEE_PER_GAS_WEI: parsed.data.BASE_MAINNET_RELAYER_MAX_FEE_PER_GAS_WEI,
+    BASE_MAINNET_RELAYER_DAILY_CAP_WEI: parsed.data.BASE_MAINNET_RELAYER_DAILY_CAP_WEI,
+  })
+}
+
 const mainnetReadSchema = z.object({ BASE_MAINNET_RPC: httpsUrl })
 
 export type MainnetReadEnv = Readonly<{ BASE_MAINNET_RPC: string }>

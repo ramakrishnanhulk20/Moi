@@ -1,3 +1,6 @@
+import { getAddress, isAddress } from 'viem'
+import baseMainnetRecord from '../../../../chains/base/contracts/deployments/base-mainnet-vault.json' with { type: 'json' }
+
 // The gift vaults, as the pages name them. Each entry is a deployment record: the address a vault lives at and
 // where anyone can read its verified source. Listed in the order they went up, so no chain is "the first choice".
 
@@ -15,6 +18,31 @@ export type VaultRecord = Readonly<{
   source: string
   live: boolean
 }>
+
+/**
+ * The Base mainnet vault a deploy record names, or null for a record that says the vault is not deployed, or
+ * that is not a whole Base mainnet record. The deploy script writes the record, so nobody types this address.
+ * The address is read the way the server reads it: a bad checksum is no address at all.
+ */
+export function baseMainnetVault(record: unknown): VaultRecord | null {
+  if (typeof record !== 'object' || record === null) return null
+  const { chainId, deployed, vault } = record as { chainId?: unknown; deployed?: unknown; vault?: unknown }
+  if (chainId !== 8453 || deployed !== true || typeof vault !== 'string' || !isAddress(vault)) return null
+  const address = getAddress(vault)
+  return {
+    chain: 'Base',
+    network: 'Main network',
+    chainId: 8453,
+    address,
+    explorer: `https://basescan.org/address/${address}`,
+    explorerTx: 'https://basescan.org/tx/',
+    feeCoin: 'ETH',
+    source: `https://repo.sourcify.dev/8453/${address}`,
+    live: true,
+  }
+}
+
+const baseMainnet = baseMainnetVault(baseMainnetRecord)
 
 export const VAULTS: readonly VaultRecord[] = Object.freeze([
   {
@@ -39,7 +67,13 @@ export const VAULTS: readonly VaultRecord[] = Object.freeze([
     source: 'https://repo.sourcify.dev/84532/0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa',
     live: false,
   },
+  ...(baseMainnet === null ? [] : [baseMainnet]),
 ])
+
+/** The vault a page should name for a chain: the one on its main network once there is one, else its test vault. */
+export function vaultOn(chain: string): VaultRecord | undefined {
+  return VAULTS.find((vault) => vault.chain === chain && vault.live) ?? VAULTS.find((vault) => vault.chain === chain)
+}
 
 /** The most people one drop can hold: the Base vault's own limit on a gift's slots. */
 export const DROP_MAX_PEOPLE = 500

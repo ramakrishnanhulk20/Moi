@@ -2,7 +2,7 @@
 
 import type { CSSProperties } from 'react'
 import { VMark } from '@/components/gift/VMark.tsx'
-import { DROP_MAX_PEOPLE, VAULTS } from '@/lib/vaults.ts'
+import { DROP_MAX_PEOPLE, vaultOn } from '@/lib/vaults.ts'
 import { useSeen } from './useSeen.ts'
 
 // The squares fill in a scattered order, so the crowd seems to arrive from everywhere at once. Multiplying by
@@ -15,7 +15,7 @@ const order = (index: number) => (index * SCATTER) % DROP_MAX_PEOPLE
 /** A drop: one link for a crowd. The picture is one square per person the link can hold. */
 export function Drops() {
   const [element, seen] = useSeen<HTMLElement>(0.3)
-  const base = VAULTS.find((vault) => vault.chain === 'Base')
+  const base = vaultOn('Base')
 
   return (
     <section className="drops" data-seen={seen ? 'true' : 'false'} ref={element} aria-labelledby="drops-title">

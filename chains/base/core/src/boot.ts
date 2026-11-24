@@ -4,14 +4,16 @@ import { privateKeyToAccount } from 'viem/accounts'
 import { giftVaultAbi } from './abi/giftVault.ts'
 import { BASE_MAINNET_CHAIN_ID } from './aero.ts'
 import { makePublicClient } from './chain.ts'
-import { loadSepoliaDeployment } from './deployment.ts'
+import { loadMainnetDeployment, loadSepoliaDeployment, type MainnetDeployment } from './deployment.ts'
 import {
   loadEnv,
   loadIdentityEnv,
+  loadMainnetChainEnv,
   loadMainnetReadEnv,
   loadStoreEnv,
   type Env,
   type IdentityEnv,
+  type MainnetChainEnv,
   type MainnetReadEnv,
   type StoreEnv,
 } from './env.ts'
@@ -38,7 +40,8 @@ export type BootConnectors = Readonly<{
   privy: (env: IdentityEnv) => { loadKeys: () => Promise<unknown> }
   store: (env: StoreEnv) => { ping: () => Promise<unknown> }
   sepolia: (rpcUrl: string) => VaultReader
-  mainnet: (rpcUrl: string) => { getChainId: () => Promise<number> }
+  /** The vault reads are asked for only once a mainnet vault is deployed. */
+  mainnet: (rpcUrl: string) => Pick<VaultReader, 'getChainId'> & Partial<Pick<VaultReader, 'readContract'>>
 }>
 
 export const defaultConnectors: BootConnectors = Object.freeze({
@@ -50,27 +53,32 @@ export const defaultConnectors: BootConnectors = Object.freeze({
     return redis
   },
   sepolia: (rpcUrl: string) => makePublicClient('base-sepolia', rpcUrl) as unknown as VaultReader,
-  mainnet: (rpcUrl: string) => makePublicClient('base', rpcUrl),
+  mainnet: (rpcUrl: string) => makePublicClient('base', rpcUrl) as unknown as VaultReader,
 })
 
 /**
  * The checks the server runs before it takes its first request (C42). `env` is the server's environment
  * (process.env on the server). Every problem is collected, so one run names them all; messages carry variable
  * names and addresses only, never a key, token or URL, because they end up in logs.
- * - every settings loader passes (chain keys and RPCs, mainnet reads, the store, the sign-in check);
- * - the approver key, the relayer key and the identity hashing key are three different secrets;
+ * - every settings loader passes (chain keys and RPCs, mainnet reads, the store, the sign-in check, and the
+ *   mainnet keys once a mainnet vault is deployed);
+ * - the approver key, the relayer key and the identity hashing key are different secrets, and so are the
+ *   mainnet approver and relayer keys: no key does two jobs, on one network or across the two;
  * - Privy's signing keys for our app id load, which shows the id names a real Privy app and Privy can be
  *   reached;
  * - the store answers PING;
  * - each RPC reports its expected chain id: 84532 for Base Sepolia, 8453 for Base mainnet;
- * - the Base Sepolia vault's approver is our approver key, and its owner is neither key the server holds.
+ * - the Base Sepolia vault's approver is our approver key, and its owner is neither key the server holds;
+ * - once `mainnet` names a deployed Base mainnet vault: that vault's approver is our mainnet approver key, its
+ *   owner is neither mainnet key the server holds, and our mainnet relayer key is the relayer the deploy named.
  * Each outside check fails after BOOT_CHECK_TIMEOUT_MS.
- * Not covered: that the Privy app has identity tokens switched on, which only a real sign-in shows; and no
- * Base mainnet vault exists yet, so its approver and owner are not read.
+ * Not covered: that the Privy app has identity tokens switched on, which only a real sign-in shows; that the
+ * vault's owner is the wallet meant to own it, which the server cannot know; and the relayer's balance.
  */
 export async function bootCheck(
   env: Record<string, string | undefined>,
   connectors: BootConnectors = defaultConnectors,
+  mainnet: MainnetDeployment | null = loadMainnetDeployment(),
 ): Promise<BootResult> {
   const problems: string[] = []
   const load = <T>(loader: (source: Record<string, string | undefined>) => T): T | undefined => {
@@ -85,12 +93,15 @@ export async function bootCheck(
   const mainnetEnv = load<MainnetReadEnv>(loadMainnetReadEnv)
   const storeEnv = load<StoreEnv>(loadStoreEnv)
   const identityEnv = load<IdentityEnv>(loadIdentityEnv)
+  const mainnetChainEnv = mainnet === null ? undefined : load<MainnetChainEnv>(loadMainnetChainEnv)
 
   if (chainEnv !== undefined) {
     const secrets = [
       ['SEPOLIA_APPROVER_KEY', chainEnv.SEPOLIA_APPROVER_KEY],
       ['SEPOLIA_RELAYER_KEY', chainEnv.SEPOLIA_RELAYER_KEY],
       ['IDENTITY_HASH_KEY', identityEnv?.IDENTITY_HASH_KEY],
+      ['BASE_MAINNET_APPROVER_KEY', mainnetChainEnv?.BASE_MAINNET_APPROVER_KEY],
+      ['BASE_MAINNET_RELAYER_KEY', mainnetChainEnv?.BASE_MAINNET_RELAYER_KEY],
     ] as const
     for (let i = 0; i < secrets.length; i += 1) {
       for (let j = i + 1; j < secrets.length; j += 1) {
@@ -107,7 +118,7 @@ export async function bootCheck(
   if (identityEnv !== undefined) checks.push(checkPrivy(connectors, identityEnv))
   if (storeEnv !== undefined) checks.push(checkStore(connectors, storeEnv))
   if (chainEnv !== undefined) checks.push(checkSepolia(connectors, chainEnv))
-  if (mainnetEnv !== undefined) checks.push(checkMainnet(connectors, mainnetEnv))
+  if (mainnetEnv !== undefined) checks.push(checkMainnet(connectors, mainnetEnv, mainnet, mainnetChainEnv))
   for (const found of await Promise.all(checks)) problems.push(...found)
 
   return problems.length === 0 ? { ok: true } : { ok: false, problems }
@@ -165,12 +176,51 @@ async function checkSepolia(connectors: BootConnectors, env: Env): Promise<strin
   }
 }
 
-async function checkMainnet(connectors: BootConnectors, env: MainnetReadEnv): Promise<string[]> {
+async function checkMainnet(
+  connectors: BootConnectors,
+  env: MainnetReadEnv,
+  deployment: MainnetDeployment | null,
+  keys: MainnetChainEnv | undefined,
+): Promise<string[]> {
+  let client: ReturnType<BootConnectors['mainnet']>
   try {
-    const chainId = await withTimeout(connectors.mainnet(env.BASE_MAINNET_RPC).getChainId())
-    return chainId === BASE_MAINNET_CHAIN_ID ? [] : [`BASE_MAINNET_RPC reports chain id ${chainId}, expected ${BASE_MAINNET_CHAIN_ID}.`]
+    client = connectors.mainnet(env.BASE_MAINNET_RPC)
+    const chainId = await withTimeout(client.getChainId())
+    if (chainId !== BASE_MAINNET_CHAIN_ID) return [`BASE_MAINNET_RPC reports chain id ${chainId}, expected ${BASE_MAINNET_CHAIN_ID}.`]
   } catch {
     return ['BASE_MAINNET_RPC did not answer for its chain id.']
+  }
+  // No vault yet, or its keys failed to load and are already named among the problems.
+  if (deployment === null || keys === undefined) return []
+  const ours = {
+    approver: privateKeyToAccount(keys.BASE_MAINNET_APPROVER_KEY).address,
+    relayer: privateKeyToAccount(keys.BASE_MAINNET_RELAYER_KEY).address,
+  }
+  const problems: string[] = []
+  if (!isAddressEqual(ours.relayer, deployment.relayer)) {
+    problems.push(`BASE_MAINNET_RELAYER_KEY (${ours.relayer}) is not the relayer the mainnet deploy named (${deployment.relayer}).`)
+  }
+  try {
+    const read = client.readContract
+    if (read === undefined) return [...problems, 'The Base mainnet vault could not be read.']
+    const [approver, owner] = await withTimeout(
+      Promise.all([
+        read({ address: deployment.vault, abi: giftVaultAbi, functionName: 'approver' }),
+        read({ address: deployment.vault, abi: giftVaultAbi, functionName: 'owner' }),
+      ]),
+    )
+    if (typeof approver !== 'string' || typeof owner !== 'string' || !isAddress(approver) || !isAddress(owner)) {
+      return [...problems, 'The Base mainnet vault did not answer approver and owner with addresses.']
+    }
+    if (!isAddressEqual(approver, ours.approver)) {
+      problems.push(`The Base mainnet vault's approver ${approver} is not BASE_MAINNET_APPROVER_KEY (${ours.approver}).`)
+    }
+    if (isAddressEqual(owner, ours.approver) || isAddressEqual(owner, ours.relayer)) {
+      problems.push(`The Base mainnet vault's owner ${owner} is a key this server holds.`)
+    }
+    return problems
+  } catch {
+    return [...problems, 'BASE_MAINNET_RPC did not answer for the vault.']
   }
 }
 

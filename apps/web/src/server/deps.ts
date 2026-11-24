@@ -2,8 +2,8 @@ import 'server-only'
 import { bootCheck } from '@moi/base/boot'
 import { makePublicClient } from '@moi/base/chain'
 import type { DeclineDeps } from '@moi/base/decline'
-import { loadSepoliaDeployment } from '@moi/base/deployment'
-import { loadEnv, loadIdentityEnv, loadMainnetReadEnv, loadStoreEnv } from '@moi/base/env'
+import { loadMainnetDeployment, loadSepoliaDeployment, type MainnetDeployment } from '@moi/base/deployment'
+import { loadEnv, loadIdentityEnv, loadMainnetChainEnv, loadMainnetReadEnv, loadStoreEnv } from '@moi/base/env'
 import type { GateChainId, GateDeps, GateNetwork } from '@moi/base/gate'
 import { makePrivyVerifier } from '@moi/base/identity'
 import type { KeeperDeps } from '@moi/base/keeper'
@@ -79,8 +79,12 @@ async function build(): Promise<ServerDeps> {
       log,
     },
   } satisfies GateNetwork
-  // Base mainnet joins this list when its vault is deployed.
-  const networks = { 84532: sepoliaNetwork } as const
+
+  // Base mainnet is served from the moment its deploy record names a vault. The record decides, not a
+  // setting, so a server can never act on a mainnet vault the deploy script did not make.
+  const mainnet = loadMainnetDeployment()
+  const mainnetNetwork = mainnet === null ? undefined : mainnetNetworkFor(mainnet, source, mainnetClient, store)
+  const networks = mainnetNetwork === undefined ? ({ 84532: sepoliaNetwork } as const) : ({ 84532: sepoliaNetwork, 8453: mainnetNetwork } as const)
 
   return {
     gate: {
@@ -101,8 +105,35 @@ async function build(): Promise<ServerDeps> {
       identityHashKey: identityEnv.IDENTITY_HASH_KEY,
       log,
     },
-    send: { mainnetClient, vault: null, store, limiters, log },
+    send: { mainnetClient, vault: mainnet?.vault ?? null, store, limiters, log },
     keeper: { networks, mainnetClient, store, log },
-    chains: [84532],
+    chains: mainnetNetwork === undefined ? [84532] : [84532, 8453],
   }
+}
+
+// The start-up check has already held these keys against the vault: its approver is this approver key, and
+// this relayer key is the relayer the deploy named.
+function mainnetNetworkFor(
+  mainnet: MainnetDeployment,
+  source: Record<string, string | undefined>,
+  client: ReturnType<typeof makePublicClient>,
+  store: ReturnType<typeof makeStore>,
+) {
+  const keys = loadMainnetChainEnv(source)
+  return {
+    vault: mainnet.vault,
+    deployBlock: mainnet.deployBlock,
+    client,
+    approverAccount: privateKeyToAccount(keys.BASE_MAINNET_APPROVER_KEY),
+    relayer: {
+      client,
+      walletClient: makeRelayerWalletClient('base', loadMainnetReadEnv(source).BASE_MAINNET_RPC, keys.BASE_MAINNET_RELAYER_KEY),
+      store,
+      limits: relayerLimits({
+        RELAYER_MAX_FEE_PER_GAS_WEI: keys.BASE_MAINNET_RELAYER_MAX_FEE_PER_GAS_WEI,
+        RELAYER_DAILY_CAP_WEI: keys.BASE_MAINNET_RELAYER_DAILY_CAP_WEI,
+      }),
+      log,
+    },
+  } satisfies GateNetwork
 }

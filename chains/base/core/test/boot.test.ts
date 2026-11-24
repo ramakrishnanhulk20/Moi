@@ -5,7 +5,7 @@ import { getAddress, type Address } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BOOT_CHECK_TIMEOUT_MS, bootCheck, type BootConnectors } from '../src/boot.ts'
-import { loadSepoliaDeployment } from '../src/deployment.ts'
+import { loadSepoliaDeployment, type MainnetDeployment } from '../src/deployment.ts'
 
 const approverKey = `0x${'33'.repeat(32)}` as const
 const relayerKey = `0x${'66'.repeat(32)}` as const
@@ -14,6 +14,21 @@ const approver = privateKeyToAccount(approverKey).address
 const relayer = privateKeyToAccount(relayerKey).address
 const owner = getAddress('0x874068141B2EC5b49215ec532689fe10091DBdf2')
 const { vault } = loadSepoliaDeployment()
+
+const mainnetApproverKey = `0x${'a3'.repeat(32)}` as const
+const mainnetRelayerKey = `0x${'a6'.repeat(32)}` as const
+const mainnetApprover = privateKeyToAccount(mainnetApproverKey).address
+const mainnetRelayer = privateKeyToAccount(mainnetRelayerKey).address
+// A stand-in record. No vault is at this address: the fakes below answer for it.
+const mainnetVault: MainnetDeployment = {
+  chainId: 8453,
+  vault: getAddress('0x00000000000000000000000000000000000Ba5e1'),
+  approver: mainnetApprover,
+  relayer: mainnetRelayer,
+  deployBlock: 1n,
+  tokens: [getAddress('0xb200000000000000000000C2e324d24d7eEcd1fb')],
+}
+const mainnetEnv: Record<string, string | undefined> = { BASE_MAINNET_APPROVER_KEY: mainnetApproverKey, BASE_MAINNET_RELAYER_KEY: mainnetRelayerKey }
 
 const goodEnv: Record<string, string | undefined> = {
   BASE_SEPOLIA_RPC: 'https://sepolia.example-rpc.test/key-in-path',
@@ -33,6 +48,9 @@ type Services = {
   mainnetChainId: number
   approver: unknown
   owner: unknown
+  mainnetApprover: unknown
+  mainnetOwner: unknown
+  mainnetVaultReads: 'answer' | 'throw' | 'absent'
   calls: string[]
 }
 
@@ -44,6 +62,9 @@ function services(overrides: Partial<Services> = {}): Services {
     mainnetChainId: 8453,
     approver,
     owner,
+    mainnetApprover,
+    mainnetOwner: owner,
+    mainnetVaultReads: 'answer',
     calls: [],
     ...overrides,
   }
@@ -70,11 +91,23 @@ function connectors(s: Services): BootConnectors {
         return functionName === 'approver' ? s.approver : s.owner
       },
     }),
-    mainnet: () => ({ getChainId: async () => s.mainnetChainId }),
+    mainnet: () => ({
+      getChainId: async () => s.mainnetChainId,
+      ...(s.mainnetVaultReads === 'absent'
+        ? {}
+        : {
+            readContract: async ({ address, functionName }: { address: Address; functionName: string }) => {
+              s.calls.push(`mainnet ${functionName} ${address}`)
+              if (s.mainnetVaultReads === 'throw') throw new Error('rpc down https://mainnet.example-rpc.test/key-in-path')
+              return functionName === 'approver' ? s.mainnetApprover : s.mainnetOwner
+            },
+          }),
+    }),
   }
 }
 
-const check = (env: Record<string, string | undefined>, s = services()) => bootCheck(env, connectors(s))
+// These cases are about a server with no mainnet vault, whatever the deploy record says today.
+const check = (env: Record<string, string | undefined>, s = services()) => bootCheck(env, connectors(s), null)
 
 async function problemsOf(env: Record<string, string | undefined>, s = services()): Promise<string[]> {
   const result = await check(env, s)
@@ -172,5 +205,78 @@ describe('bootCheck', () => {
     expect(await problemsOf(goodEnv, services({ owner: '0x1234' }))).toEqual([
       'The vault did not answer approver and owner with addresses.',
     ])
+  })
+})
+
+describe('bootCheck once a Base mainnet vault is deployed', () => {
+  const withVault = (env: Record<string, string | undefined>, s = services()) => bootCheck(env, connectors(s), mainnetVault)
+  const problemsWithVault = async (env: Record<string, string | undefined>, s = services()): Promise<string[]> => {
+    const result = await withVault(env, s)
+    if (result.ok) throw new Error('bootCheck passed a bad start')
+    return result.problems
+  }
+  const fullEnv = { ...goodEnv, ...mainnetEnv }
+
+  it('ok: the mainnet keys load, the vault names our approver, its owner is nobody the server holds, and the relayer is the one the deploy named', async () => {
+    const s = services()
+    expect(await withVault(fullEnv, s)).toEqual({ ok: true })
+    expect(s.calls).toContain(`mainnet approver ${mainnetVault.vault}`)
+    expect(s.calls).toContain(`mainnet owner ${mainnetVault.vault}`)
+  })
+
+  it('asks for the mainnet keys only once there is a vault', async () => {
+    expect(await check(goodEnv)).toEqual({ ok: true })
+    const problems = await problemsWithVault(goodEnv)
+    expect(problems).toEqual(['Environment variables missing BASE_MAINNET_APPROVER_KEY, BASE_MAINNET_RELAYER_KEY.'])
+  })
+
+  it('does not read the vault with keys that did not load', async () => {
+    const s = services()
+    await problemsWithVault({ ...fullEnv, BASE_MAINNET_RELAYER_KEY: '0x1234' }, s)
+    expect(s.calls.some((call) => call.startsWith('mainnet'))).toBe(false)
+  })
+
+  it('refuses one key doing two jobs, on mainnet or across the two networks', async () => {
+    expect(await problemsWithVault({ ...fullEnv, BASE_MAINNET_RELAYER_KEY: mainnetApproverKey })).toContain(
+      'BASE_MAINNET_APPROVER_KEY and BASE_MAINNET_RELAYER_KEY must be different keys.',
+    )
+    expect(await problemsWithVault({ ...fullEnv, BASE_MAINNET_APPROVER_KEY: approverKey })).toContain(
+      'SEPOLIA_APPROVER_KEY and BASE_MAINNET_APPROVER_KEY must be different keys.',
+    )
+    expect(await problemsWithVault({ ...fullEnv, BASE_MAINNET_RELAYER_KEY: hashKey })).toContain(
+      'IDENTITY_HASH_KEY and BASE_MAINNET_RELAYER_KEY must be different keys.',
+    )
+  })
+
+  it('stops when the vault names another approver, or is owned by a key the server holds', async () => {
+    const stranger = getAddress('0x000000000000000000000000000000000000dEaD')
+    expect(await problemsWithVault(fullEnv, services({ mainnetApprover: stranger }))).toEqual([
+      `The Base mainnet vault's approver ${stranger} is not BASE_MAINNET_APPROVER_KEY (${mainnetApprover}).`,
+    ])
+    for (const held of [mainnetApprover, mainnetRelayer]) {
+      expect(await problemsWithVault(fullEnv, services({ mainnetOwner: held }))).toEqual([`The Base mainnet vault's owner ${held} is a key this server holds.`])
+    }
+  })
+
+  it('stops when the relayer key is not the relayer the deploy named', async () => {
+    const otherKey = `0x${'b7'.repeat(32)}` as const
+    const problems = await problemsWithVault({ ...fullEnv, BASE_MAINNET_RELAYER_KEY: otherKey })
+    expect(problems).toEqual([
+      `BASE_MAINNET_RELAYER_KEY (${privateKeyToAccount(otherKey).address}) is not the relayer the mainnet deploy named (${mainnetRelayer}).`,
+    ])
+  })
+
+  it('stops, without printing the RPC address, when the vault cannot be read or answers with something else', async () => {
+    expect(await problemsWithVault(fullEnv, services({ mainnetVaultReads: 'throw' }))).toEqual(['BASE_MAINNET_RPC did not answer for the vault.'])
+    expect(await problemsWithVault(fullEnv, services({ mainnetVaultReads: 'absent' }))).toEqual(['The Base mainnet vault could not be read.'])
+    expect(await problemsWithVault(fullEnv, services({ mainnetApprover: 'not an address' }))).toEqual([
+      'The Base mainnet vault did not answer approver and owner with addresses.',
+    ])
+  })
+
+  it('never puts a key in a problem', async () => {
+    const problems = await problemsWithVault({ ...fullEnv, BASE_MAINNET_RELAYER_KEY: mainnetApproverKey }, services({ mainnetOwner: mainnetApprover }))
+    const text = problems.join(' ')
+    for (const secret of [mainnetApproverKey, mainnetRelayerKey, approverKey, relayerKey, hashKey]) expect(text).not.toContain(secret.slice(2))
   })
 })

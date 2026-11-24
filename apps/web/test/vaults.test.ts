@@ -4,16 +4,48 @@
 import { readFileSync } from 'node:fs'
 import { getAddress } from 'viem'
 import { describe, expect, it } from 'vitest'
-import { DROP_MAX_PEOPLE, VAULTS, shortAddress } from '../src/lib/vaults.ts'
+import { DROP_MAX_PEOPLE, VAULTS, baseMainnetVault, shortAddress, vaultOn } from '../src/lib/vaults.ts'
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
 
 describe('VAULTS', () => {
-  it('names the Base vault its own deployment record names', () => {
+  it('names the Base test vault its own deployment record names', () => {
     const record = JSON.parse(read('../../../chains/base/contracts/deployments/base-sepolia-vault.json')) as { vault: string; chainId: number }
-    const base = VAULTS.find((vault) => vault.chain === 'Base')
+    const base = VAULTS.find((vault) => vault.chainId === 84532)
     expect(base?.address).toBe(record.vault)
     expect(base?.chainId).toBe(record.chainId)
+  })
+
+  it('lists a Base mainnet vault exactly when its deployment record names one', () => {
+    const record = JSON.parse(read('../../../chains/base/contracts/deployments/base-mainnet-vault.json')) as { deployed: boolean; vault?: string }
+    const mainnet = VAULTS.find((vault) => vault.chainId === 8453)
+    if (record.deployed) {
+      expect(mainnet?.address).toBe(record.vault)
+      expect(mainnet?.live).toBe(true)
+      expect(vaultOn('Base')).toBe(mainnet)
+    } else {
+      expect(mainnet).toBeUndefined()
+      expect(vaultOn('Base')?.chainId).toBe(84532)
+    }
+  })
+
+  it('reads a mainnet vault only out of a whole, deployed Base mainnet record', () => {
+    const vault = '0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa'
+    expect(baseMainnetVault({ chainId: 8453, deployed: true, vault })).toMatchObject({ chainId: 8453, address: vault, live: true, feeCoin: 'ETH' })
+    expect(baseMainnetVault({ chainId: 8453, deployed: false })).toBeNull()
+    expect(baseMainnetVault({ chainId: 8453, deployed: false, vault })).toBeNull()
+    expect(baseMainnetVault({ chainId: 84532, deployed: true, vault })).toBeNull()
+    expect(baseMainnetVault({ chainId: 8453, deployed: true })).toBeNull()
+    expect(baseMainnetVault({ chainId: 8453, deployed: true, vault: '0x1234' })).toBeNull()
+    expect(baseMainnetVault({ chainId: 8453, deployed: true, vault: `${vault.slice(0, -1)}A` })).toBeNull()
+    expect(baseMainnetVault({ chainId: 8453, deployed: true, vault: vault.toLowerCase() })?.address).toBe(vault)
+    expect(baseMainnetVault({ chainId: 8453, deployed: 'true', vault })).toBeNull()
+    expect(baseMainnetVault(null)).toBeNull()
+  })
+
+  it('names the live vault of a chain ahead of its test vault', () => {
+    expect(vaultOn('BNB Chain')?.chainId).toBe(56)
+    expect(vaultOn('A chain Moi is not on')).toBeUndefined()
   })
 
   it('names the BNB Chain vault its own README names', () => {
