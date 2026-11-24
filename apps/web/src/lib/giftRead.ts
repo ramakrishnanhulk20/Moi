@@ -37,6 +37,11 @@ function clientFor(chainId: keyof typeof NETWORKS): PublicClient {
   return client
 }
 
+/** The page's reader for a chain, or undefined for a chain it does not read. One per chain, shared by every read. */
+export function readerFor(chainId: number): PublicClient | undefined {
+  return chainId in NETWORKS ? clientFor(chainId as keyof typeof NETWORKS) : undefined
+}
+
 /** The vault for a link's chain, or undefined while Moi has no vault there. */
 export function vaultFor(chainId: number): Address | undefined {
   return VAULTS.find((vault) => vault.chainId === chainId)?.address

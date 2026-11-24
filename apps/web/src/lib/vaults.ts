@@ -10,6 +10,8 @@ export type VaultRecord = Readonly<{
   explorer: string
   /** Where a transaction on this network can be looked up: this, then the transaction's hash. */
   explorerTx: string
+  /** The coin this chain's network fee is paid in. */
+  feeCoin: string
   source: string
   live: boolean
 }>
@@ -22,6 +24,7 @@ export const VAULTS: readonly VaultRecord[] = Object.freeze([
     address: '0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C',
     explorer: 'https://bscscan.com/address/0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C',
     explorerTx: 'https://bscscan.com/tx/',
+    feeCoin: 'BNB',
     source: 'https://repo.sourcify.dev/56/0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C',
     live: true,
   },
@@ -32,6 +35,7 @@ export const VAULTS: readonly VaultRecord[] = Object.freeze([
     address: '0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa',
     explorer: 'https://sepolia.basescan.org/address/0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa',
     explorerTx: 'https://sepolia.basescan.org/tx/',
+    feeCoin: 'ETH',
     source: 'https://repo.sourcify.dev/84532/0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa',
     live: false,
   },

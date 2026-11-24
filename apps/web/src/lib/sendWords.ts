@@ -1,8 +1,10 @@
 import type { RefusalWords } from './claimWords.ts'
+import type { Holding, RowId, RowState, SendStopped, StopReason } from './sendRun.ts'
 import type { TermsProblem } from './sendTerms.ts'
 
-// The words a sender reads when the server will not prepare a gift, or when the form itself is not right yet.
-// As with a claim, the server answers in fixed codes and this is the only place they become sentences.
+// The words a sender reads when the server will not prepare a gift, when the form itself is not right yet, or
+// when a gift stops partway through being made. The server and the vault answer in fixed codes, and this is
+// the only place they become sentences.
 
 const later = 'Nothing was spent. Wait a minute and try again.'
 
@@ -60,4 +62,138 @@ export const TERMS_WORDS: Readonly<Record<TermsProblem, string>> = {
   over_friend_limit: 'A gift for one friend can be worth up to $100.',
   over_drop_limit: 'A drop can be worth up to $1,000 in all.',
   bad_people: 'A drop is for 2 to 500 people.',
+}
+
+/** What the page says when the server's calls do not match the gift the sender set up. Nothing is signed then. */
+export const MISMATCH: RefusalWords = {
+  text: "Moi's answer did not match the gift you set up, so this page will not ask your wallet to sign it. Nothing was spent. Reload the page and try again.",
+  again: false,
+}
+
+/** What each line of the progress list is called. `name` is the stock, `dollars` what is being spent. */
+export function rowLabel(id: RowId, name: string, dollars: string): string {
+  switch (id) {
+    case 'together':
+      return `Buy ${name} and seal the gift`
+    case 'allow_usdc':
+      return `Allow ${dollars} of USDC for the purchase`
+    case 'buy':
+      return `Buy ${name}`
+    case 'recheck':
+      return 'Price the gift again'
+    case 'allow_stock':
+      return 'Let the vault hold the stock'
+    case 'seal':
+      return 'Seal the gift'
+    case 'read':
+      return 'Read the gift back and make its link'
+  }
+}
+
+/** What a line of the progress list is doing, on the chain named. Nothing is said for a line still waiting its turn. */
+export function rowStateText(state: RowState, chain: string): string {
+  switch (state) {
+    case 'waiting':
+      return ''
+    case 'working':
+      return 'Working'
+    case 'in_wallet':
+      return 'Confirm in your wallet'
+    case 'confirming':
+      return `Confirming on ${chain}`
+    case 'done':
+      return 'Done'
+    case 'failed':
+      return 'Stopped here'
+  }
+}
+
+// Why the vault undid the gift's own call, by the name of the vault's error.
+const VAULT_WORDS: Readonly<Record<string, string>> = {
+  ClaimKeyAlreadyUsed: 'The vault says a gift was already made with this key. Look under your gifts: it may be there.',
+  EnforcedPause: 'The vault is paused right now, so no new gift can be made. Gifts already made are not affected.',
+  TokenNotListed: 'The vault is not taking gifts in this stock right now.',
+  NotAssetB20: 'The vault is not taking gifts in this stock right now.',
+  ClaimWindowTooShort: "Too little of the gift's waiting time was left by the time it reached the vault.",
+  LifetimeTooLong: "The gift's waiting time no longer fits the vault's limits.",
+  ExpiryAfterServiceEnd: "The gift's waiting time runs past the last day the vault takes gifts for.",
+  AmountMismatch: 'The stock did not arrive in the vault in the exact amount the gift named, so the vault undid it.',
+  TransferFailed: "The stock's own rules stopped it from moving into the vault.",
+  SenderNotAllowed: "The stock's own rules do not let this wallet send it.",
+  TransfersPaused: "The stock's issuer has paused all movement of it for now.",
+  VaultNotAuthorized: "The stock's own rules do not let the vault hold it right now.",
+}
+
+/** True when the vault error named has words of its own. The tests use it. */
+export function knowsVaultError(name: string): boolean {
+  return Object.hasOwn(VAULT_WORDS, name)
+}
+
+const RECHECK_WAIT = ['rate_limited', 'store_unavailable', 'upstream_error', 'price_unavailable', 'server_error', 'pool_unfair', 'multiplier_change']
+const RECHECK_HOLD = ['token_under_review', 'pricing_hold']
+const RECHECK_MOVED = ['too_close_to_cap', 'bad_amount', 'impact_too_high', 'partial_fill']
+
+// Why the server would not price the gift again once the stock is bought. Said differently from a first
+// refusal, because here money has been spent.
+function recheckWords(code: string): string {
+  const [head = '', tail = ''] = code.split(':')
+  const part = head === 'quote_refused' ? tail : head
+  if (RECHECK_WAIT.includes(part)) return 'Moi could not price the gift again just now. Wait a minute, then finish it.'
+  if (RECHECK_HOLD.includes(part)) return 'This stock is on hold right now, so the gift cannot be finished yet. Try again later.'
+  if (part === 'blocked_place') return 'These stock tokens cannot be sent from the country you are in.'
+  if (RECHECK_MOVED.includes(part)) return "The price has moved since you bought, and the gift no longer fits Moi's limits as it stands. Try again in a few minutes."
+  if (part === 'simulation_failed') return 'Moi tried the gift out and it did not go through. Try again in a few minutes.'
+  return 'Moi could not price the gift again. Try again in a few minutes.'
+}
+
+type PlainReason = Exclude<StopReason, 'reverted' | 'unconfirmed' | 'server_refused' | 'no_fee'>
+
+const REASON_WORDS: Readonly<Record<PlainReason, string>> = {
+  no_storage: "This browser would not save the gift's key, so Moi stopped before your wallet was asked for anything. Allow this site to keep data, or use another browser.",
+  chain_silent: 'The chain did not answer just now. Wait a minute and try again.',
+  wrong_wallet: 'This gift was started from a different wallet. Connect that wallet to finish it.',
+  wallet_refused: 'You said no in your wallet.',
+  wallet_failed: 'Your wallet could not send that.',
+  batch_failed: 'The chain did not go through with it. It was sent as one piece that either all happens or not at all, so your USDC should not have moved. Look at your wallet before trying again.',
+  purchase_failed: 'The purchase did not go through. The price may have moved, or its five minutes ran out.',
+  lost_touch: 'This page lost touch with Moi before it heard back.',
+  bundle_mismatch: "Moi's answer did not match the gift you set up, so this page did not let your wallet sign it.",
+  short_stock: 'The price moved after you bought, and the gift as priced now needs a little more stock than your wallet holds. Try again in a few minutes.',
+  not_read_back: 'The gift was sent, but this page could not read it back from the chain yet.',
+}
+
+function reasonWords(stop: SendStopped, coin: string): string {
+  const { reason, holding, code } = stop
+  if (reason === 'server_refused') return recheckWords(code ?? '')
+  if (reason === 'no_fee') return `This wallet does not hold enough ${coin} to pay the network fee.`
+  if (reason === 'reverted') return (holding === 'stock' ? VAULT_WORDS[code ?? ''] : undefined) ?? 'The chain turned that step down.'
+  if (reason === 'unconfirmed') {
+    if (holding === 'in_flight') return 'Your wallet sent the gift, but the chain has not confirmed it after two minutes.'
+    if (holding === 'unsure') return 'Your wallet sent the purchase, but the chain has not confirmed it after two minutes.'
+    return 'Your wallet sent that step, but the chain has not confirmed it after two minutes.'
+  }
+  return REASON_WORDS[reason]
+}
+
+function holdingWords(holding: Holding, name: string): string {
+  switch (holding) {
+    case 'nothing':
+      return 'No gift was made, and your USDC is still in your wallet.'
+    case 'stock':
+      return `The ${name} you bought is in your wallet. No gift has been made yet, and you can finish it from here.`
+    case 'in_flight':
+      return "The gift's key is saved in this browser. If the gift lands, the send page finds it and puts its link under your gifts."
+    case 'unsure':
+      return 'Look at your wallet. If the purchase went through, the stock is yours to keep. No gift was made.'
+  }
+}
+
+/**
+ * What to tell a sender whose gift stopped partway: what happened, then what they hold now. `name` is the
+ * stock's name and `coin` the coin the chain's fee is paid in. Two reasons state their own holding, so the
+ * second sentence is empty for them.
+ */
+export function stopWords(stop: SendStopped, name: string, coin: string): Readonly<{ happened: string; holding: string }> {
+  const ownHolding = stop.reason === 'batch_failed' || stop.reason === 'no_storage'
+  return { happened: reasonWords(stop, coin), holding: ownHolding ? '' : holdingWords(stop.holding, name) }
 }

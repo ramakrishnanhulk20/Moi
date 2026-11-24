@@ -1,0 +1,59 @@
+import type { ConnectedWallet } from '@privy-io/react-auth'
+import { createWalletClient, custom, getAddress, type Address, type EIP1193Provider, type Hex, type Log } from 'viem'
+import { base, baseSepolia } from 'viem/chains'
+import type { BatchLanding, SendWalletPort } from './sendRun.ts'
+
+// The sender's own wallet, as the send flow uses it. Moi never holds the sender's money or keys: every call
+// here is shown by the wallet to its owner, who says yes or no.
+
+const CHAINS = { 8453: base, 84532: baseSepolia } as const
+
+const BATCH_WAIT_MS = 120_000
+
+/** A call to send. With `gas`, the wallet is given that fee limit; without it, the wallet works out its own. */
+export type PortCall = Readonly<{ to: Address; data: Hex; gas?: bigint }>
+
+export type WalletPort = Omit<SendWalletPort, 'sendOne'> & Readonly<{ sendOne: (call: PortCall) => Promise<Hex> }>
+
+/**
+ * Gets a connected wallet ready for one chain. A wallet on another chain is asked to switch first, and its
+ * provider is fetched only after that, because a provider fetched before a switch keeps talking to the old
+ * chain. Throws what the wallet threw when it will not switch, and RangeError for a chain this page does not send on.
+ */
+export async function openWallet(wallet: ConnectedWallet, chainId: number): Promise<WalletPort> {
+  const chain = CHAINS[chainId as keyof typeof CHAINS]
+  if (chain === undefined) throw new RangeError('This page does not send on that chain.')
+  if (wallet.chainId !== `eip155:${chainId}`) await wallet.switchChain(chainId)
+  const provider = (await wallet.getEthereumProvider()) as EIP1193Provider
+  const address = getAddress(wallet.address)
+  const client = createWalletClient({ account: address, chain, transport: custom(provider) })
+
+  return {
+    address,
+    async canBatch() {
+      try {
+        const able = (await client.getCapabilities({ account: address, chainId })) as { atomic?: { status?: unknown }; atomicBatch?: { supported?: unknown } }
+        // 'ready' is a wallet that can become a batching account when its owner agrees; it asks them itself.
+        return able.atomic?.status === 'supported' || able.atomic?.status === 'ready' || able.atomicBatch?.supported === true
+      } catch {
+        return false
+      }
+    },
+    async sendBatch(calls, accepted): Promise<BatchLanding> {
+      // All or nothing is required, not preferred: a wallet that cannot promise it must refuse.
+      const { id } = await client.sendCalls({ account: address, chain, calls: calls.map(({ to, data }) => ({ to, data })), forceAtomic: true })
+      accepted()
+      try {
+        const landed = await client.waitForCallsStatus({ id, timeout: BATCH_WAIT_MS, pollingInterval: 1_500, throwOnFailure: false })
+        if (landed.status === 'success') return { kind: 'landed', logs: (landed.receipts ?? []).flatMap((receipt) => receipt.logs as unknown as Log[]) }
+        return landed.status === 'failure' ? { kind: 'failed' } : { kind: 'unknown' }
+      } catch {
+        // The wallet took the batch and then could not be asked about it. That is not a failure to send.
+        return { kind: 'unknown' }
+      }
+    },
+    sendOne(call) {
+      return client.sendTransaction({ account: address, chain, to: call.to, data: call.data, ...(call.gas === undefined ? {} : { gas: call.gas }) })
+    },
+  }
+}

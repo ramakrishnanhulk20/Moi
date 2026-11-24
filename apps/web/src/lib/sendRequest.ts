@@ -18,6 +18,8 @@ export type GiftCall = Readonly<{ to: Address; data: Hex; gas: bigint }>
 
 /** The server's priced, checked gift: what the money buys and the four calls that make it. */
 export type GiftBundle = Readonly<{
+  /** The chain time, in seconds, by which the purchase must land. After it the purchase undoes itself. */
+  deadline: bigint
   amountOut: bigint
   minOut: bigint
   amountPerSlot: bigint
@@ -95,13 +97,13 @@ export function readSendAnswer(reply: unknown): SendAnswer {
   }
   if (answer.kind !== 'bundle' || !Array.isArray(answer.calls) || answer.calls.length !== 4) return { kind: 'unreachable' }
   const calls = (answer.calls as unknown[]).map(readCall)
-  const amounts = [answer.amountOut, answer.minOut, answer.amountPerSlot, answer.total]
+  const amounts = [answer.amountOut, answer.minOut, answer.amountPerSlot, answer.total, answer.deadline]
   if (calls.some((call) => call === undefined) || amounts.some((amount) => typeof amount !== 'string' || !DIGITS.test(amount))) return { kind: 'unreachable' }
   if (typeof answer.slots !== 'number' || !Number.isInteger(answer.slots) || answer.slots < 1) return { kind: 'unreachable' }
-  const [amountOut, minOut, amountPerSlot, total] = (amounts as string[]).map((amount) => BigInt(amount)) as [bigint, bigint, bigint, bigint]
+  const [amountOut, minOut, amountPerSlot, total, deadline] = (amounts as string[]).map((amount) => BigInt(amount)) as [bigint, bigint, bigint, bigint, bigint]
   return {
     kind: 'bundle',
-    bundle: { amountOut, minOut, amountPerSlot, slots: answer.slots, total, calls: calls as unknown as GiftBundle['calls'] },
+    bundle: { deadline, amountOut, minOut, amountPerSlot, slots: answer.slots, total, calls: calls as unknown as GiftBundle['calls'] },
   }
 }
 

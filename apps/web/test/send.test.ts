@@ -133,7 +133,7 @@ describe('readSendAnswer', () => {
     const read = readSendAnswer(bundle)
     expect(read.kind).toBe('bundle')
     if (read.kind !== 'bundle') return
-    expect(read.bundle).toMatchObject({ amountOut: 7_185_800n, minOut: 6_826_510n, amountPerSlot: 7_185_800n, slots: 1, total: 7_185_800n })
+    expect(read.bundle).toMatchObject({ deadline: 2n, amountOut: 7_185_800n, minOut: 6_826_510n, amountPerSlot: 7_185_800n, slots: 1, total: 7_185_800n })
     expect(read.bundle.calls).toHaveLength(4)
     expect(read.bundle.calls[0]).toEqual({ to: STOCK, data: '0xabcdef', gas: 90_000n })
   })
@@ -151,6 +151,7 @@ describe('readSendAnswer', () => {
     ['a call to something that is not an address', { ...bundle, calls: [call, call, call, { ...call, to: 'vault' }] }],
     ['an amount that is not digits', { ...bundle, amountOut: '7.1858' }],
     ['a negative amount', { ...bundle, minOut: '-1' }],
+    ['no time limit for the purchase', { ...bundle, deadline: undefined }],
     ['slots of zero', { ...bundle, slots: 0 }],
     ['a refusal whose code is a sentence', { kind: 'refused', code: 'Insufficient liquidity' }],
   ])('answers unreachable for %s', (_, reply) => {
