@@ -2,7 +2,7 @@
 
 import gsap from 'gsap'
 import dynamic from 'next/dynamic'
-import { Component, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { Component, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { Certificate, type CertificateProps } from './Certificate.tsx'
 import { EnvelopeFallback } from './EnvelopeFallback.tsx'
 import type { GiftLayout, SceneMode } from './EnvelopeScene.tsx'
@@ -75,9 +75,12 @@ function GiftFrame({
   seconds,
   hover,
   tilt,
+  busy,
+  waiting,
   open,
   stillOpen,
   certificate,
+  behind,
   children,
 }: {
   mode: SceneMode
@@ -85,9 +88,14 @@ function GiftFrame({
   seconds: RefObject<number>
   hover: RefObject<number>
   tilt: boolean
+  /** 1 while something is on its way and the gift should fidget, else 0. */
+  busy: RefObject<number>
+  waiting: boolean
   open: boolean
   stillOpen: boolean
   certificate: CertificateProps
+  /** Drawn behind the envelope. */
+  behind?: ReactNode
   children?: ReactNode
 }) {
   const compact = useMediaQuery('(max-width: 1023px)')
@@ -156,14 +164,16 @@ function GiftFrame({
   }
 
   return (
-    <div className={`gift gift-${mode}`} ref={stage} data-open={open ? 'true' : 'false'}>
+    <div className={`gift gift-${mode}`} ref={stage} data-open={open ? 'true' : 'false'} data-waiting={waiting ? 'true' : 'false'}>
       <div className="gift-glow" aria-hidden="true" />
+      {behind}
       <div className="gift-canvas" aria-hidden="true">
         {sceneMounted ? (
           <SceneBoundary onFail={() => setFailed(true)}>
             <EnvelopeScene
               seconds={seconds}
               hover={hover}
+              busy={busy}
               layout={layout}
               mode={mode}
               tilt={tilt}
@@ -194,6 +204,7 @@ export function GiftStage({ certificate }: { certificate: CertificateProps }) {
   const stage = useRef<HTMLDivElement>(null)
   const seconds = useRef(0)
   const hover = useRef(0)
+  const busy = useRef(0)
   const tween = useRef<gsap.core.Tween | null>(null)
   const [open, setOpen] = useState(false)
 
@@ -218,7 +229,7 @@ export function GiftStage({ certificate }: { certificate: CertificateProps }) {
 
   // Where the gift cannot move there is nothing to open, so the still drawing is the open gift.
   return (
-    <GiftFrame mode="touch" stage={stage} seconds={seconds} hover={hover} tilt={cursor} open={open} stillOpen certificate={certificate}>
+    <GiftFrame mode="touch" stage={stage} seconds={seconds} hover={hover} busy={busy} waiting={false} tilt={cursor} open={open} stillOpen certificate={certificate}>
       <button
         type="button"
         className="gift-trigger"
@@ -249,6 +260,13 @@ export type ClaimGiftStep = 'sealed' | 'opening' | 'open'
 
 const CLAIM_SECONDS: Record<ClaimGiftStep, number> = { sealed: 0, opening: CLAIM.hold, open: CLAIM.end }
 
+// The gold flecks thrown out when a gift opens: each one's direction in degrees and how far it flies, as a share
+// of the box's height. Fixed numbers, so the burst looks scattered and is still the same on every device.
+const FLECKS: readonly (readonly [number, number])[] = [
+  [8, 34], [31, 46], [52, 30], [74, 42], [97, 36], [118, 48], [141, 31], [163, 44], [186, 35],
+  [208, 47], [229, 32], [251, 43], [273, 37], [296, 49], [318, 33], [339, 45],
+]
+
 /**
  * A gift page's envelope. It has no button of its own: the page moves it. It opens halfway while a claim is on
  * its way, so the wait has something honest to look at, and finishes only when the claim has landed.
@@ -257,8 +275,10 @@ export function ClaimGift({ step, certificate }: { step: ClaimGiftStep; certific
   const stage = useRef<HTMLDivElement>(null)
   const seconds = useRef(0)
   const hover = useRef(0)
+  const busy = useRef(0)
 
   useEffect(() => {
+    busy.current = step === 'opening' ? 1 : 0
     const target = CLAIM_SECONDS[step]
     const distance = Math.abs(target - seconds.current)
     const tween = gsap.to(seconds, {
@@ -271,5 +291,33 @@ export function ClaimGift({ step, certificate }: { step: ClaimGiftStep; certific
   }, [step])
 
   const open = step === 'open'
-  return <GiftFrame mode="claim" stage={stage} seconds={seconds} hover={hover} tilt={false} open={open} stillOpen={open} certificate={certificate} />
+  return (
+    <GiftFrame
+      mode="claim"
+      stage={stage}
+      seconds={seconds}
+      hover={hover}
+      busy={busy}
+      waiting={step === 'opening'}
+      tilt={false}
+      open={open}
+      stillOpen={open}
+      certificate={certificate}
+      behind={
+        <div className="gift-rings" aria-hidden="true">
+          <span />
+          <span />
+          <span />
+        </div>
+      }
+    >
+      {open ? (
+        <div className="gift-burst" aria-hidden="true">
+          {FLECKS.map(([turn, reach]) => (
+            <span key={turn} style={{ '--turn': `${turn}deg`, '--reach': `${reach}cqh` } as CSSProperties} />
+          ))}
+        </div>
+      ) : null}
+    </GiftFrame>
+  )
 }

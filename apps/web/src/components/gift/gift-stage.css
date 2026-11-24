@@ -198,6 +198,126 @@
   white-space: nowrap;
 }
 
+/* While a claim is on its way, gold rings travel out from the envelope, one after another, without end. They
+   say "working" from across the room, to someone who will never read the line of text beside them. */
+.gift-rings {
+  position: absolute;
+  top: calc(var(--rest-y) * 100%);
+  left: calc(var(--rest-x) * 100%);
+  opacity: 0;
+  transition: opacity 500ms ease;
+}
+
+.gift[data-waiting='true'] .gift-rings {
+  opacity: 1;
+}
+
+.gift-rings span {
+  position: absolute;
+  top: -46cqh;
+  left: -46cqh;
+  width: 92cqh;
+  height: 92cqh;
+  border: 2px solid var(--gold);
+  border-radius: 50%;
+  box-shadow: 0 0 28px rgba(242, 177, 61, 0.35);
+  opacity: 0;
+  animation: gift-ring 2.7s cubic-bezier(0.2, 0.6, 0.3, 1) infinite paused;
+}
+
+/* The light behind the envelope breathes in time with the rings. */
+.gift[data-waiting='true'] .gift-glow {
+  animation: gift-breathe 2.7s ease-in-out infinite;
+}
+
+@keyframes gift-breathe {
+  0%,
+  100% {
+    opacity: 0.75;
+    scale: 1;
+  }
+
+  50% {
+    opacity: 1;
+    scale: 1.35;
+  }
+}
+
+.gift[data-waiting='true'] .gift-rings span {
+  animation-play-state: running;
+}
+
+.gift-rings span:nth-child(2) {
+  animation-delay: 0.9s;
+}
+
+.gift-rings span:nth-child(3) {
+  animation-delay: 1.8s;
+}
+
+@keyframes gift-ring {
+  0% {
+    opacity: 0;
+    scale: 0.34;
+  }
+
+  15% {
+    opacity: 0.75;
+  }
+
+  100% {
+    opacity: 0;
+    scale: 1.12;
+  }
+}
+
+/* The moment a gift opens: gold flecks fly out from the envelope once and are gone. Each fleck carries its own
+   direction (--turn) and distance (--reach). */
+.gift-burst {
+  position: absolute;
+  z-index: 2;
+  top: calc(var(--rest-y) * 100%);
+  left: calc(var(--rest-x) * 100%);
+  pointer-events: none;
+}
+
+.gift-burst span {
+  position: absolute;
+  top: -5px;
+  left: -5px;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--gold);
+  opacity: 0;
+  rotate: var(--turn);
+  animation: gift-fleck 1100ms cubic-bezier(0.16, 1, 0.3, 1) 150ms both;
+}
+
+.gift-burst span:nth-child(odd) {
+  width: 6px;
+  height: 6px;
+  background: var(--ink);
+}
+
+@keyframes gift-fleck {
+  0% {
+    opacity: 0;
+    translate: 0 0;
+    scale: 0.4;
+  }
+
+  12% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0;
+    translate: 0 calc(var(--reach) * -1);
+    scale: 1;
+  }
+}
+
 /* A gift page's envelope: a box of its own, the envelope in the middle and the certificate filling the box. */
 .gift-claim {
   --rest-x: 0.5;
@@ -217,6 +337,15 @@
 
 /* Tablet and phone: the gift is a box of its own under the words, and the envelope sits low so the certificate
    has room to rise. */
+/* With reduced motion the scene is not drawn at all; these cover the browser that draws it but asks for calm. */
+@media (prefers-reduced-motion: reduce) {
+  .gift-rings span,
+  .gift-burst span,
+  .gift[data-waiting='true'] .gift-glow {
+    animation: none;
+  }
+}
+
 @media (max-width: 1023px) {
   .gift {
     --rest-x: 0.5;

@@ -6,7 +6,6 @@ import { PrivyProvider, getEmbeddedConnectedWallet, getIdentityToken, usePrivy, 
 import { Component, useMemo, useState, type ReactNode } from 'react'
 import { getAddress, type Address, type Hex } from 'viem'
 import { base, baseSepolia } from 'viem/chains'
-import type { ClaimGiftStep } from '@/components/gift/GiftStage.tsx'
 import { requestClaim, type ClaimAnswer } from '@/lib/claimRequest.ts'
 import { claimRefusal, type RefusalWords } from '@/lib/claimWords.ts'
 import { confirmClaim } from '@/lib/giftRead.ts'
@@ -56,15 +55,18 @@ type PanelProps = Readonly<{
   route: GiftRoute
   vault: Address
   claimKey: Hex
-  /** Moves the envelope: sealed, opening while the claim is on its way, sealed again if it is refused. */
-  onStep: (step: ClaimGiftStep) => void
+  /** Told where the claim is: on its way to the chain, being confirmed, or not in flight. */
+  onProgress: (progress: ClaimProgress) => void
   /** Called once the chain itself shows the gift in this person's wallet. */
   onMine: (hash: Hex, wallet: Address) => void
 }>
 
-type Phase = 'idle' | 'sending' | 'confirming' | 'unsure'
+/** Where a claim is, as the rest of the page needs to know it. */
+export type ClaimProgress = 'idle' | 'sending' | 'confirming'
 
-function ClaimSteps({ route, vault, claimKey, onStep, onMine }: PanelProps) {
+type Phase = ClaimProgress | 'unsure'
+
+function ClaimSteps({ route, vault, claimKey, onProgress, onMine }: PanelProps) {
   const { ready, authenticated, user, login, logout } = usePrivy()
   const { wallets } = useWallets()
   const { refreshUser } = useUser()
@@ -96,7 +98,7 @@ function ClaimSteps({ route, vault, claimKey, onStep, onMine }: PanelProps) {
     if (wallet === null) return
     setRefusal(null)
     setPhase('sending')
-    onStep('opening')
+    onProgress('sending')
     const recipient = getAddress(wallet.address)
     // The token is read right before each request: the server refuses one more than an hour old.
     const send = async (): Promise<ClaimAnswer> => {
@@ -115,17 +117,19 @@ function ClaimSteps({ route, vault, claimKey, onStep, onMine }: PanelProps) {
     }
     if (answer.kind === 'relayed') {
       setPhase('confirming')
+      onProgress('confirming')
       const landed = await confirmClaim(route, answer.hash, recipient)
       if (landed === 'landed') {
         onMine(answer.hash, recipient)
         return
       }
       setPhase('unsure')
+      onProgress('idle')
       return
     }
     setRefusal(answer.kind === 'refused' ? claimRefusal(answer.code) : LOST_TOUCH)
     setPhase('idle')
-    onStep('sealed')
+    onProgress('idle')
   }
 
   const who = user?.email?.address ?? user?.google?.email ?? 'your account'
@@ -144,14 +148,10 @@ function ClaimSteps({ route, vault, claimKey, onStep, onMine }: PanelProps) {
         <span>{DECLARATION_V1}</span>
       </label>
       <button type="button" className="btn btn-gold" disabled={!agreed || wallet === null || busy} onClick={() => void open()}>
-        {wallet === null ? 'Setting up your wallet' : phase === 'sending' ? 'Opening your gift' : phase === 'confirming' ? 'Checking the chain' : 'Open my gift'}
+        {wallet === null ? 'Setting up your wallet' : 'Open my gift'}
       </button>
       <div role="status">
-        {phase === 'sending' ? (
-          <p className="claim-status">Moi is sending your gift and paying the network fee. This can take up to two minutes. Keep this page open.</p>
-        ) : phase === 'confirming' ? (
-          <p className="claim-status">Sent. Waiting for the chain to show it.</p>
-        ) : phase === 'unsure' ? (
+        {phase === 'unsure' ? (
           <p className="desk-alert">
             Moi sent your gift, but this page could not see it on the chain yet. Wait a minute and reload: if the page says the gift has been opened, it is
             yours.

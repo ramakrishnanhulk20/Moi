@@ -87,6 +87,162 @@
   margin: 0;
 }
 
+/* Everything under the title on a gift's page. It lays out as if it were not there, and goes away whole while a
+   claim is on its way. */
+.desk-rest {
+  display: contents;
+}
+
+.desk-rest[hidden] {
+  display: none;
+}
+
+/* The wait, taking over the page while a gift is being opened. */
+.opening {
+  width: 100%;
+  max-width: 36em;
+}
+
+.opening-dots i {
+  display: inline-block;
+  width: 0.13em;
+  height: 0.13em;
+  margin-left: 0.09em;
+  border-radius: 50%;
+  background: var(--gold);
+  animation: opening-dot 1.2s ease-in-out infinite;
+}
+
+.opening-dots i:nth-child(2) {
+  animation-delay: 0.16s;
+}
+
+.opening-dots i:nth-child(3) {
+  animation-delay: 0.32s;
+}
+
+@keyframes opening-dot {
+  0%,
+  60%,
+  100% {
+    opacity: 0.3;
+    translate: 0 0;
+  }
+
+  30% {
+    opacity: 1;
+    translate: 0 -0.14em;
+  }
+}
+
+/* A bar with no end: it shows the page is alive without pretending to know how far along the claim is. */
+.opening-bar {
+  position: relative;
+  max-width: 28em;
+  height: 4px;
+  margin-top: 36px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgba(246, 239, 230, 0.12);
+}
+
+.opening-bar span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 38%;
+  border-radius: 2px;
+  background: var(--gold);
+  animation: opening-slide 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes opening-slide {
+  from {
+    translate: -100% 0;
+  }
+
+  to {
+    translate: 270% 0;
+  }
+}
+
+.opening-steps {
+  display: grid;
+  gap: 16px;
+  margin: 32px 0 0;
+  padding: 0;
+  font-size: 19px;
+  font-weight: 600;
+  list-style: none;
+}
+
+.opening-steps li {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  color: var(--ink-muted);
+  transition: color 300ms ease;
+}
+
+.opening-steps li::before {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--line);
+  border-radius: 50%;
+  content: '';
+}
+
+.opening-steps li[data-state='now'] {
+  color: var(--ink);
+}
+
+.opening-steps li[data-state='now']::before {
+  border-color: var(--gold) var(--gold) var(--gold) transparent;
+  animation: opening-spin 0.9s linear infinite;
+}
+
+.opening-steps li[data-state='done'] {
+  color: var(--ink);
+}
+
+.opening-steps li[data-state='done']::before {
+  border-color: var(--ok);
+  background: var(--ok);
+}
+
+@keyframes opening-spin {
+  to {
+    rotate: 360deg;
+  }
+}
+
+.opening-clock {
+  margin: 32px 0 0;
+  color: var(--ink-muted);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.opening-seconds {
+  margin-right: 12px;
+  color: var(--ink);
+  font: 600 15px / 1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .opening-dots i,
+  .opening-bar span,
+  .opening-steps li[data-state='now']::before {
+    animation: none;
+  }
+
+  .opening-bar span {
+    width: 100%;
+    opacity: 0.5;
+  }
+}
+
 /* "I have a link" */
 .open-form {
   display: flex;

@@ -15,6 +15,8 @@ import { declineRefusal, type RefusalWords } from '@/lib/claimWords.ts'
 import { readGiftSnapshot, type GiftReadResult, type GiftSnapshot } from '@/lib/giftRead.ts'
 import { giftStanding, sharesText, tokenLabel, type GiftStanding } from '@/lib/giftView.ts'
 import { VAULTS, shortAddress } from '@/lib/vaults.ts'
+import type { ClaimProgress } from './ClaimPanel.tsx'
+import { OpeningGift } from './OpeningGift.tsx'
 import './claim.css'
 
 // Sign-in is a large download, and it must not load while the link's key is still in the address bar. So it
@@ -146,7 +148,7 @@ export function GiftPage({ chainId, giftId }: { chainId: GiftLinkChainId; giftId
   const clean = useSyncExternalStore(watchClaimKeys, addressBarIsClean, () => false)
   const [read, setRead] = useState<GiftReadResult | null>(null)
   const [note, setNote] = useState<OpenedNote>({ kind: 'none' })
-  const [step, setStep] = useState<ClaimGiftStep>('sealed')
+  const [progress, setProgress] = useState<ClaimProgress>('idle')
   const [mine, setMine] = useState<Mine | null>(null)
   // Bumped to make the page look at the chain again at once, after a claim or a hand-back.
   const [looks, setLooks] = useState(0)
@@ -202,7 +204,7 @@ export function GiftPage({ chainId, giftId }: { chainId: GiftLinkChainId; giftId
   const onMine = useCallback(
     (hash: Hex, wallet: Address) => {
       setMine({ hash, wallet })
-      setStep('open')
+      setProgress('idle')
       // The gift is in their wallet, so the key has nothing left to open. It is erased from the tab.
       forgetClaimKey(route)
       lookAgain()
@@ -210,6 +212,16 @@ export function GiftPage({ chainId, giftId }: { chainId: GiftLinkChainId; giftId
     [route, lookAgain],
   )
 
+  // While a claim is on its way the wait takes over the page, so it is brought into view: on a phone the button
+  // that started it sits a screen below the top of the panel.
+  const busy = progress !== 'idle' && mine === null
+  useEffect(() => {
+    if (!busy) return
+    const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    document.getElementById('gift-title')?.closest('.desk')?.scrollIntoView({ block: 'start', behavior: calm ? 'auto' : 'smooth' })
+  }, [busy])
+
+  const step: ClaimGiftStep = mine !== null ? 'open' : busy ? 'opening' : 'sealed'
   const gift = <ClaimGift step={step} certificate={certificateOf(snapshot, chainId)} />
   const record = VAULTS.find((entry) => entry.chainId === chainId)
 
@@ -309,11 +321,17 @@ export function GiftPage({ chainId, giftId }: { chainId: GiftLinkChainId; giftId
 
   return (
     <Desk kicker={drop ? `A drop for ${held.slots.toLocaleString('en-US')} people` : 'A gift for you'} gift={gift}>
-      <h1 className="desk-title" id="gift-title">
-        {shares === null ? null : <strong>{shares} </strong>}
-        tokenized shares of {label}
-      </h1>
+      {busy ? (
+        <OpeningGift phase={progress === 'confirming' ? 'confirming' : 'sending'} />
+      ) : (
+        <h1 className="desk-title" id="gift-title">
+          {shares === null ? null : <strong>{shares} </strong>}
+          tokenized shares of {label}
+        </h1>
+      )}
 
+      {/* Hidden, not removed, while a claim is on its way: the sign-in panel inside is the one sending it. */}
+      <div className="desk-rest" hidden={busy}>
       {standing === 'not_open_yet' ? (
         <p className="desk-text">It is sealed until {whenText(held.opensAt)}. Come back then with the same link.</p>
       ) : drop ? (
@@ -369,8 +387,9 @@ export function GiftPage({ chainId, giftId }: { chainId: GiftLinkChainId; giftId
         opens the gift by {whenText(held.expiry)}, they return to the sender by themselves.
       </p>
 
-      {canOpen && clean ? <ClaimPanel route={route} vault={read.snapshot.vault} claimKey={key} onStep={setStep} onMine={onMine} /> : null}
-      {canOpen && !drop && step === 'sealed' ? <HandBack route={route} vault={read.snapshot.vault} claimKey={key} onSent={lookAgain} /> : null}
+      {canOpen && clean ? <ClaimPanel route={route} vault={read.snapshot.vault} claimKey={key} onProgress={setProgress} onMine={onMine} /> : null}
+      {canOpen && !drop ? <HandBack route={route} vault={read.snapshot.vault} claimKey={key} onSent={lookAgain} /> : null}
+      </div>
     </Desk>
   )
 }

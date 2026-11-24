@@ -78,6 +78,8 @@ type SceneProps = {
   seconds: RefObject<number>
   /** 1 while the pointer is over the gift, else 0. */
   hover: RefObject<number>
+  /** 1 while something is on its way and the gift should look alive, else 0. */
+  busy: RefObject<number>
   layout: GiftLayout
   mode: SceneMode
   /** Whether the gift turns to face the cursor. Off for touch screens, where there is no cursor to follow. */
@@ -118,7 +120,7 @@ function makeMaterials() {
 // Every frame retints them, so they live out here rather than in React's memo, which expects its values left alone.
 const materials = makeMaterials()
 
-function Gift({ seconds, hover, layout, mode, tilt, compact, certificate, layer, onFirstFrame }: SceneProps) {
+function Gift({ seconds, hover, busy, layout, mode, tilt, compact, certificate, layer, onFirstFrame }: SceneProps) {
   const root = useRef<THREE.Group>(null)
   const lean = useRef<THREE.Group>(null)
   const flap = useRef<THREE.Group>(null)
@@ -127,7 +129,7 @@ function Gift({ seconds, hover, layout, mode, tilt, compact, certificate, layer,
   const face = useRef<HTMLDivElement>(null)
   const frames = useRef(0)
   const pointer = useRef({ x: 0, y: 0 })
-  const eased = useRef({ x: 0, y: 0, hover: 0 })
+  const eased = useRef({ x: 0, y: 0, hover: 0, busy: 0 })
   const canvas = useThree((state) => state.gl.domElement)
 
   const flapGeometry = useMemo(() => {
@@ -238,7 +240,13 @@ function Gift({ seconds, hover, layout, mode, tilt, compact, certificate, layer,
     look.y += (pointer.current.x * MAX_TILT - look.y) * 0.08
     look.x += (pointer.current.y * MAX_TILT - look.x) * 0.08
     look.hover += (hover.current - look.hover) * 0.12
-    lean.current.rotation.set(REST_LEAN + look.x, THREE.MathUtils.lerp(REST_TURN, OPEN_TURN, flapT) + look.y, 0)
+    look.busy += (busy.current - look.busy) * 0.08
+    // While something is on its way the gift fidgets: it rocks a little from side to side and the certificate
+    // nudges at the mouth, so a wait reads as work going on and not as a page that has stopped.
+    const beat = state.clock.elapsedTime
+    const rock = Math.sin(beat * 4.2) * 0.035 * look.busy
+    const nudge = Math.sin(beat * 2.8) * 0.05 * look.busy
+    lean.current.rotation.set(REST_LEAN + look.x, THREE.MathUtils.lerp(REST_TURN, OPEN_TURN, flapT) + look.y, rock)
     root.current.scale.setScalar(1 + HOVER_GROW * look.hover * (1 - travelT))
     root.current.updateMatrixWorld(true)
 
@@ -254,7 +262,7 @@ function Gift({ seconds, hover, layout, mode, tilt, compact, certificate, layer,
     const pixelsPerUnit = size.width / viewport.width
     const topLimit = viewport.height / 2 - TOP_MARGIN_PX / pixelsPerUnit
     const rise = Math.min(RISE_TO, topLimit - CERT_H / 2 - restWorldY)
-    scratch.pocketPos.set(0, rise * riseT, 0.03).applyMatrix4(lean.current.matrixWorld)
+    scratch.pocketPos.set(0, rise * riseT + nudge, 0.03).applyMatrix4(lean.current.matrixWorld)
     scratch.leanInverse.copy(lean.current.quaternion).invert()
     scratch.localQuat.copy(scratch.slant).slerp(scratch.leanInverse, riseT)
     scratch.pocketQuat.copy(lean.current.quaternion).multiply(scratch.localQuat)
