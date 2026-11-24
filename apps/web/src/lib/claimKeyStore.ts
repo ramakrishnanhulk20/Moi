@@ -38,6 +38,11 @@ export function claimKeyFragmentFor(route: GiftRoute): string {
   return stored(slot(route)) ?? ''
 }
 
+/** True once no key is left in the address bar, so nothing that loads after this can read one from it. */
+export function addressBarIsClean(): boolean {
+  return window.location.hash === '' || window.location.hash === '#'
+}
+
 /** The key itself, or undefined when this tab holds none for the gift. */
 export function claimKeyFor(route: GiftRoute): Hex | undefined {
   return parseClaimKeyFragment(claimKeyFragmentFor(route))

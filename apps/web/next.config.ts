@@ -18,6 +18,17 @@ const config: NextConfig = {
   // A verification build must never write into the folder the dev server is using.
   distDir: process.env.NEXT_DIST_DIR ?? '.next',
   transpilePackages: ['@moi/base'],
+  // Privy's sign-in carries code for chains Moi does not use, behind optional packages that are not installed.
+  // The bundler still has to find something for each import, so each one resolves to a file with nothing in it.
+  turbopack: {
+    resolveAlias: {
+      '@solana/kit': './absent.cjs',
+      '@solana-program/system': './absent.cjs',
+      '@solana-program/token': './absent.cjs',
+      '@solana-program/memo': './absent.cjs',
+      '@farcaster/mini-app-solana': './absent.cjs',
+    },
+  },
   poweredByHeader: false,
   // Types are checked by `npm run typecheck` on the project's own TypeScript, the same one chains/base/core uses.
   typescript: { ignoreBuildErrors: true },

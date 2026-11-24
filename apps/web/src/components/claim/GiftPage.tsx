@@ -1,18 +1,32 @@
 'use client'
 
 import { parseClaimKeyFragment, type GiftLinkChainId, type GiftRoute } from '@moi/base/link'
+import dynamic from 'next/dynamic'
 import Link from 'next/link'
-import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { isAddressEqual } from 'viem'
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { isAddressEqual, type Address, type Hex } from 'viem'
 import { privateKeyToAddress } from 'viem/accounts'
 import type { CertificateProps } from '@/components/gift/Certificate.tsx'
-import { ClaimGift } from '@/components/gift/GiftStage.tsx'
+import { ClaimGift, type ClaimGiftStep } from '@/components/gift/GiftStage.tsx'
 import { VMark } from '@/components/gift/VMark.tsx'
-import { claimKeyFragmentFor, takeClaimKeyIn, watchClaimKeys } from '@/lib/claimKeyStore.ts'
+import { addressBarIsClean, claimKeyFragmentFor, forgetClaimKey, takeClaimKeyIn, watchClaimKeys } from '@/lib/claimKeyStore.ts'
+import { requestDecline } from '@/lib/claimRequest.ts'
+import { declineRefusal, type RefusalWords } from '@/lib/claimWords.ts'
 import { readGiftSnapshot, type GiftReadResult, type GiftSnapshot } from '@/lib/giftRead.ts'
 import { giftStanding, sharesText, tokenLabel, type GiftStanding } from '@/lib/giftView.ts'
 import { VAULTS, shortAddress } from '@/lib/vaults.ts'
 import './claim.css'
+
+// Sign-in is a large download, and it must not load while the link's key is still in the address bar. So it
+// arrives on its own, only on a gift that can be opened, after the key has been taken in.
+const ClaimPanel = dynamic(() => import('./ClaimPanel.tsx').then((module) => module.ClaimPanel), {
+  ssr: false,
+  loading: () => (
+    <p className="claim-status" role="status">
+      Getting sign-in ready.
+    </p>
+  ),
+})
 
 // A gift can be claimed, closed or run out while its page is open, so the page looks again this often.
 const LOOK_AGAIN_MS = 20_000
@@ -23,13 +37,11 @@ type KeyState = 'unknown' | 'none' | 'fits' | 'wrong'
 
 type OpenedNote = Readonly<{ kind: 'none' }> | Readonly<{ kind: 'text'; text: string; sealed: boolean }> | Readonly<{ kind: 'locked' }> | Readonly<{ kind: 'unreadable' }>
 
+/** A claim the chain itself has confirmed for the person on this page. */
+type Mine = Readonly<{ hash: Hex; wallet: Address }>
+
 function whenText(seconds: bigint): string {
   return new Intl.DateTimeFormat(undefined, WHEN).format(new Date(Number(seconds) * 1000))
-}
-
-function chainWords(chainId: number): string {
-  const vault = VAULTS.find((entry) => entry.chainId === chainId)
-  return vault === undefined ? 'the chain' : `${vault.chain} · ${vault.network}`
 }
 
 function certificateOf(snapshot: GiftSnapshot | undefined, chainId: number): CertificateProps {
@@ -67,9 +79,62 @@ function Desk({ kicker, gift, children }: { kicker: string; gift: ReactNode; chi
   )
 }
 
+/** The way out for someone who does not want a gift: it goes straight back to its sender. One friend's gift only. */
+function HandBack({ route, vault, claimKey, onSent }: { route: GiftRoute; vault: Address; claimKey: Hex; onSent: () => void }) {
+  const [stage, setStage] = useState<'closed' | 'asking' | 'sending' | 'sent'>('closed')
+  const [refusal, setRefusal] = useState<RefusalWords | null>(null)
+
+  const send = async () => {
+    setRefusal(null)
+    setStage('sending')
+    const answer = await requestDecline(claimKey, route, vault)
+    if (answer.kind === 'relayed') {
+      setStage('sent')
+      onSent()
+      return
+    }
+    setRefusal(
+      answer.kind === 'refused'
+        ? declineRefusal(answer.code)
+        : { text: 'This page lost touch with Moi before it heard back. Reload the page to see where the gift stands.', again: false },
+    )
+    setStage('closed')
+  }
+
+  if (stage === 'sent') {
+    return (
+      <p className="claim-status" role="status">
+        Done. The gift is on its way back to its sender.
+      </p>
+    )
+  }
+
+  return (
+    <div className="claim-back">
+      {stage === 'closed' ? (
+        <button type="button" className="claim-link" onClick={() => setStage('asking')}>
+          Do not want it? Hand it back
+        </button>
+      ) : (
+        <div className="claim-ask">
+          <p>Send this gift back to its sender? This cannot be undone.</p>
+          <button type="button" className="btn btn-small btn-line" disabled={stage === 'sending'} onClick={() => void send()}>
+            {stage === 'sending' ? 'Sending it back' : 'Yes, send it back'}
+          </button>
+          <button type="button" className="claim-link" disabled={stage === 'sending'} onClick={() => setStage('closed')}>
+            Keep it
+          </button>
+        </div>
+      )}
+      <div role="status">{refusal === null ? null : <p className="desk-alert">{refusal.text}</p>}</div>
+    </div>
+  )
+}
+
 /**
  * A gift's own page. It reads the gift from the chain, checks that the key in the link is the gift's key, opens
- * the sender's note with it, and says in plain words where the gift stands and what happens to it next.
+ * the sender's note with it, says in plain words where the gift stands, and lets the person it is for open it
+ * or hand it back.
  */
 export function GiftPage({ chainId, giftId }: { chainId: GiftLinkChainId; giftId: string }) {
   const route = useMemo<GiftRoute>(() => ({ chainId, giftId: BigInt(giftId) }), [chainId, giftId])
@@ -78,8 +143,13 @@ export function GiftPage({ chainId, giftId }: { chainId: GiftLinkChainId; giftId
     () => claimKeyFragmentFor(route),
     () => null,
   )
+  const clean = useSyncExternalStore(watchClaimKeys, addressBarIsClean, () => false)
   const [read, setRead] = useState<GiftReadResult | null>(null)
   const [note, setNote] = useState<OpenedNote>({ kind: 'none' })
+  const [step, setStep] = useState<ClaimGiftStep>('sealed')
+  const [mine, setMine] = useState<Mine | null>(null)
+  // Bumped to make the page look at the chain again at once, after a claim or a hand-back.
+  const [looks, setLooks] = useState(0)
 
   useEffect(() => {
     takeClaimKeyIn(route)
@@ -99,7 +169,9 @@ export function GiftPage({ chainId, giftId }: { chainId: GiftLinkChainId; giftId
       live = false
       window.clearInterval(timer)
     }
-  }, [route])
+  }, [route, looks])
+
+  const lookAgain = useCallback(() => setLooks((count) => count + 1), [])
 
   const snapshot = read?.kind === 'gift' ? read.snapshot : undefined
   const key = fragment === null || fragment === '' ? undefined : parseClaimKeyFragment(fragment)
@@ -127,7 +199,19 @@ export function GiftPage({ chainId, giftId }: { chainId: GiftLinkChainId; giftId
     }
   }, [sealedNote, vault, claimKey, key, chainId])
 
-  const gift = <ClaimGift step="sealed" certificate={certificateOf(snapshot, chainId)} />
+  const onMine = useCallback(
+    (hash: Hex, wallet: Address) => {
+      setMine({ hash, wallet })
+      setStep('open')
+      // The gift is in their wallet, so the key has nothing left to open. It is erased from the tab.
+      forgetClaimKey(route)
+      lookAgain()
+    },
+    [route, lookAgain],
+  )
+
+  const gift = <ClaimGift step={step} certificate={certificateOf(snapshot, chainId)} />
+  const record = VAULTS.find((entry) => entry.chainId === chainId)
 
   if (read === null) {
     return (
@@ -169,9 +253,42 @@ export function GiftPage({ chainId, giftId }: { chainId: GiftLinkChainId; giftId
     )
   }
 
-  const { gift: record, slotsLeft, sharesPerSlot, senderAllowed, token, chainNow } = read.snapshot
-  const standing = giftStanding(record, chainNow)
-  const drop = record.slots > 1
+  const { gift: held, slotsLeft, sharesPerSlot, senderAllowed, token, chainNow } = read.snapshot
+  const label = tokenLabel(token.name, token.symbol)
+  const shares = sharesPerSlot !== null && token.decimals !== null ? sharesText(sharesPerSlot, token.decimals) : null
+  const drop = held.slots > 1
+
+  if (mine !== null) {
+    return (
+      <Desk kicker="Your gift" gift={gift}>
+        <h1 className="desk-title" id="gift-title">
+          It&rsquo;s yours.
+        </h1>
+        <p className="desk-text" role="status">
+          {shares === null ? 'The' : `${shares}`} tokenized shares of {label} are in your wallet now. The chain has confirmed it.
+        </p>
+        <dl className="gift-facts">
+          <div>
+            <dt>Your wallet</dt>
+            <dd>{shortAddress(mine.wallet)}</dd>
+          </div>
+          {record === undefined ? null : (
+            <div>
+              <dt>The transfer</dt>
+              <dd>
+                <a className="claim-link" href={`${record.explorerTx}${mine.hash}`} target="_blank" rel="noreferrer">
+                  See it on the chain
+                </a>
+              </dd>
+            </div>
+          )}
+        </dl>
+        <p className="gift-terms">The wallet is the one behind your sign-in. Use the same email or Google account with Moi to reach it again.</p>
+      </Desk>
+    )
+  }
+
+  const standing = giftStanding(held, chainNow)
 
   if (standing !== 'ready' && standing !== 'not_open_yet') {
     const words = CLOSED_WORDS[standing]
@@ -188,21 +305,20 @@ export function GiftPage({ chainId, giftId }: { chainId: GiftLinkChainId; giftId
     )
   }
 
-  const label = tokenLabel(token.name, token.symbol)
-  const shares = sharesPerSlot !== null && token.decimals !== null ? sharesText(sharesPerSlot, token.decimals) : null
+  const canOpen = standing === 'ready' && keyState === 'fits' && key !== undefined && senderAllowed
 
   return (
-    <Desk kicker={drop ? `A drop for ${record.slots.toLocaleString('en-US')} people` : 'A gift for you'} gift={gift}>
+    <Desk kicker={drop ? `A drop for ${held.slots.toLocaleString('en-US')} people` : 'A gift for you'} gift={gift}>
       <h1 className="desk-title" id="gift-title">
         {shares === null ? null : <strong>{shares} </strong>}
         tokenized shares of {label}
       </h1>
 
       {standing === 'not_open_yet' ? (
-        <p className="desk-text">It is sealed until {whenText(record.opensAt)}. Come back then with the same link.</p>
+        <p className="desk-text">It is sealed until {whenText(held.opensAt)}. Come back then with the same link.</p>
       ) : drop ? (
         <p className="desk-text">
-          {slotsLeft.toLocaleString('en-US')} of {record.slots.toLocaleString('en-US')} still waiting. Each person who opens the link gets this many.
+          {slotsLeft.toLocaleString('en-US')} of {held.slots.toLocaleString('en-US')} still waiting. Each person who opens the link gets this many.
         </p>
       ) : null}
 
@@ -236,22 +352,25 @@ export function GiftPage({ chainId, giftId }: { chainId: GiftLinkChainId; giftId
       <dl className="gift-facts">
         <div>
           <dt>From</dt>
-          <dd>{shortAddress(record.sender)}</dd>
+          <dd>{shortAddress(held.sender)}</dd>
         </div>
         <div>
           <dt>Waits until</dt>
-          <dd>{whenText(record.expiry)}</dd>
+          <dd>{whenText(held.expiry)}</dd>
         </div>
         <div>
           <dt>Held on</dt>
-          <dd>{chainWords(chainId)}</dd>
+          <dd>{record === undefined ? 'the chain' : `${record.chain} · ${record.network}`}</dd>
         </div>
       </dl>
 
       <p className="gift-terms">
         Until it is opened, these shares sit in Moi&rsquo;s vault on the chain, and the sender can take them back. If nobody
-        opens the gift by {whenText(record.expiry)}, they return to the sender by themselves.
+        opens the gift by {whenText(held.expiry)}, they return to the sender by themselves.
       </p>
+
+      {canOpen && clean ? <ClaimPanel route={route} vault={read.snapshot.vault} claimKey={key} onStep={setStep} onMine={onMine} /> : null}
+      {canOpen && !drop && step === 'sealed' ? <HandBack route={route} vault={read.snapshot.vault} claimKey={key} onSent={lookAgain} /> : null}
     </Desk>
   )
 }

@@ -1,7 +1,7 @@
 import { giftVaultAbi } from '@moi/base/abi/giftVault'
 import type { GiftRoute } from '@moi/base/link'
 import { GiftState, type Gift } from '@moi/base/vault'
-import { createPublicClient, erc20Abi, http, type Address, type PublicClient } from 'viem'
+import { createPublicClient, erc20Abi, http, isAddressEqual, parseEventLogs, type Address, type Hex, type PublicClient } from 'viem'
 import { base, baseSepolia } from 'viem/chains'
 import { VAULTS } from './vaults.ts'
 
@@ -90,5 +90,28 @@ export async function readGiftSnapshot(route: GiftRoute): Promise<GiftReadResult
     }
   } catch {
     return { kind: 'unreachable' }
+  }
+}
+
+// How long the page waits for the chain to show a claim Moi says it sent. The server has already seen it mined,
+// so this only covers the browser's own node catching up.
+const CONFIRM_TIMEOUT_MS = 45_000
+
+/**
+ * Whether a claim really landed: the vault's GiftClaimed event for this gift and this wallet, in the mined
+ * transaction. "It's yours" is said on this and nothing weaker, such as a reply from a server.
+ */
+export async function confirmClaim(route: GiftRoute, hash: Hex, recipient: Address): Promise<'landed' | 'not_found' | 'unreachable'> {
+  const vault = vaultFor(route.chainId)
+  if (vault === undefined || !(route.chainId in NETWORKS)) return 'unreachable'
+  try {
+    const receipt = await clientFor(route.chainId).waitForTransactionReceipt({ hash, timeout: CONFIRM_TIMEOUT_MS, pollingInterval: 1_500 })
+    if (receipt.status !== 'success') return 'not_found'
+    const claimed = parseEventLogs({ abi: giftVaultAbi, eventName: 'GiftClaimed', logs: receipt.logs }).some(
+      (log) => isAddressEqual(log.address, vault) && log.args.giftId === route.giftId && isAddressEqual(log.args.recipient, recipient),
+    )
+    return claimed ? 'landed' : 'not_found'
+  } catch {
+    return 'unreachable'
   }
 }

@@ -195,6 +195,109 @@
   line-height: 1.55;
 }
 
+/* The last step: sign in, tick the declaration, open it. Or hand it back. */
+.claim {
+  display: grid;
+  justify-items: start;
+  gap: 14px;
+  max-width: 36em;
+  margin-top: 32px;
+}
+
+.claim-status {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.claim > .claim-status:first-child,
+.desk-copy > .claim-status {
+  margin-top: 32px;
+}
+
+.claim-who {
+  color: var(--ink);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.claim-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--gold);
+  text-underline-offset: 3px;
+  cursor: pointer;
+  transition: color 180ms ease;
+}
+
+.claim-link:hover {
+  color: var(--gold);
+}
+
+.claim-link:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* The declaration is read word for word, so it gets room and a box of its own, and the whole box ticks it. */
+.claim-declare {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 14px;
+  line-height: 1.5;
+  cursor: pointer;
+  transition: border-color 180ms ease;
+}
+
+.claim-declare:hover {
+  border-color: var(--ink-muted);
+}
+
+.claim-declare:has(input:checked) {
+  border-color: var(--gold);
+}
+
+.claim-declare input {
+  width: 20px;
+  height: 20px;
+  margin: 1px 0 0;
+  accent-color: var(--gold);
+  cursor: pointer;
+}
+
+.claim .desk-alert {
+  margin-top: 0;
+}
+
+.claim-back {
+  margin-top: 20px;
+  font-size: 14px;
+}
+
+.claim-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  max-width: 36em;
+}
+
+.claim-ask p {
+  flex: 1 1 100%;
+  margin: 0;
+  color: var(--ink);
+}
+
 /* Tablet and phone: the words first, the envelope under them. */
 @media (max-width: 1023px) {
   .desk {
