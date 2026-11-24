@@ -23,7 +23,10 @@ export function SiteFooter() {
                 <Link href="/open">Open a gift</Link>
               </li>
               <li>
-                <a href="#how">How it works</a>
+                <Link href="/sent">Your gifts</Link>
+              </li>
+              <li>
+                <Link href="/#how">How it works</Link>
               </li>
             </ul>
           </div>
@@ -34,10 +37,10 @@ export function SiteFooter() {
                 <Link href="/docs">Docs</Link>
               </li>
               <li>
-                <a href="#questions">Questions</a>
+                <Link href="/#questions">Questions</Link>
               </li>
               <li>
-                <a href="#safe">Safety</a>
+                <Link href="/#safe">Safety</Link>
               </li>
             </ul>
           </div>

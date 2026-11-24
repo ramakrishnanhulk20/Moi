@@ -1,0 +1,202 @@
+'use client'
+
+import { giftPath, type GiftRoute } from '@moi/base/link'
+import dynamic from 'next/dynamic'
+import Link from 'next/link'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import type { Address } from 'viem'
+import { requestDecline, signDecline } from '@/lib/claimRequest.ts'
+import { declineRefusal } from '@/lib/claimWords.ts'
+import { sharesText } from '@/lib/giftView.ts'
+import { waitMined } from '@/lib/sendChain.ts'
+import { linkFor } from '@/lib/sendPorts.ts'
+import { dollarsText } from '@/lib/sendTerms.ts'
+import { dropSent, type SentGift } from '@/lib/sentGifts.ts'
+import type { SentReading } from '@/lib/sentRead.ts'
+import { BACK_LOST_TOUCH, sentChip, TAKE_BACK_WORDS, type SentChip } from '@/lib/sentWords.ts'
+import { closeCall, declineCall, refundCall, takeBackWay, type WalletCall } from '@/lib/takeBack.ts'
+import { VAULTS } from '@/lib/vaults.ts'
+
+// The wallet part is a large download, and most visits to this page only read and copy.
+const SentWallet = dynamic(() => import('./SentWallet.tsx').then((module) => module.SentWallet), {
+  ssr: false,
+  loading: () => (
+    <p className="sent-said" role="status">
+      Getting wallets ready.
+    </p>
+  ),
+})
+
+const DAY = { day: 'numeric', month: 'long', year: 'numeric' } as const
+const UNCHECKED: SentChip = { text: 'Could not check', tone: 'over' }
+const nothingToWatch = () => () => undefined
+
+const dayText = (seconds: number | bigint) => new Intl.DateTimeFormat(undefined, DAY).format(new Date(Number(seconds) * 1000))
+
+type Back =
+  | Readonly<{ step: 'idle' }>
+  | Readonly<{ step: 'asking' }>
+  | Readonly<{ step: 'sending' }>
+  | Readonly<{ step: 'wallet'; call: WalletCall; must: Address | null; why: string | null }>
+  | Readonly<{ step: 'said'; text: string }>
+
+/**
+ * One gift this browser sent, as the vault holds it now: what it is, where it stands, its link while it can
+ * still be opened, and the way to take it back while that is still possible.
+ */
+export function SentRow({ sent, reading, chainNow, vault, onChanged }: { sent: SentGift; reading: SentReading | undefined; chainNow: bigint | undefined; vault: Address | undefined; onChanged: () => void }) {
+  const [back, setBack] = useState<Back>({ step: 'idle' })
+  const [copied, setCopied] = useState<'no' | 'yes' | 'by_hand'>('no')
+  const timer = useRef<number | null>(null)
+  const origin = useSyncExternalStore(
+    nothingToWatch,
+    () => window.location.origin,
+    () => '',
+  )
+  const route = useMemo<GiftRoute | null>(() => {
+    try {
+      const made = { chainId: sent.chainId, giftId: BigInt(sent.giftId) } as GiftRoute
+      giftPath(made)
+      return made
+    } catch {
+      return null
+    }
+  }, [sent.chainId, sent.giftId])
+
+  useEffect(
+    () => () => {
+      if (timer.current !== null) window.clearTimeout(timer.current)
+    },
+    [],
+  )
+
+  const record = VAULTS.find((entry) => entry.chainId === sent.chainId)
+  const chain = record?.chain ?? 'another chain'
+  // A gift on a test network says so: nobody should take a practice gift for one that holds real stock.
+  const where = record === undefined || record.live ? chain : `${record.chain}, ${record.network}`
+  // A record is believed only when the vault's gift has the same sender: an id alone could be someone else's gift.
+  const ours = reading !== undefined && reading.gift.sender.toLowerCase() === sent.sender.toLowerCase() ? reading : undefined
+  const chip = ours === undefined || chainNow === undefined ? UNCHECKED : sentChip(ours.gift, chainNow)
+  const way = ours === undefined || chainNow === undefined || vault === undefined || route === null ? null : takeBackWay(ours.gift, sent.claimKey !== null, chainNow)
+  const link = sent.claimKey === null || route === null || origin === '' ? null : linkFor(origin, route, sent.claimKey)
+  const open = ours !== undefined && chip.tone === 'waiting'
+  const shares = ours === undefined || ours.sharesPerSlot === null || ours.decimals === null ? null : sharesText(ours.sharesPerSlot, ours.decimals)
+
+  const copy = async () => {
+    if (link === null) return
+    try {
+      await navigator.clipboard.writeText(link)
+      setCopied('yes')
+      if (timer.current !== null) window.clearTimeout(timer.current)
+      timer.current = window.setTimeout(() => setCopied('no'), 2_000)
+    } catch {
+      // The browser would not copy, so the link is shown for the sender to copy by hand.
+      setCopied('by_hand')
+    }
+  }
+
+  const takeBack = async () => {
+    if (way === null || vault === undefined || route === null) return
+    if (way === 'close') return setBack({ step: 'wallet', call: closeCall(vault, route.giftId), must: sent.sender, why: null })
+    if (way === 'refund') return setBack({ step: 'wallet', call: refundCall(vault, route.giftId), must: null, why: null })
+    if (sent.claimKey === null) return
+    setBack({ step: 'sending' })
+    const answer = await requestDecline(sent.claimKey, route, vault)
+    if (answer.kind === 'relayed') {
+      await waitMined(sent.chainId, answer.hash)
+      setBack({ step: 'idle' })
+      onChanged()
+      return
+    }
+    if (answer.kind === 'refused' && answer.code === 'gas_not_sponsored') {
+      const signature = await signDecline(sent.claimKey, route, vault)
+      setBack({ step: 'wallet', call: declineCall(vault, route.giftId, signature), must: null, why: 'Moi does not pay the network fee for a gift this small. Your own wallet can take it back.' })
+      return
+    }
+    setBack({ step: 'said', text: answer.kind === 'refused' ? declineRefusal(answer.code).text : BACK_LOST_TOUCH.text })
+  }
+
+  return (
+    <li className="sent-row" data-tone={chip.tone}>
+      <span className="sent-ticker" aria-hidden="true">
+        {sent.ticker === '' ? '?' : sent.ticker}
+      </span>
+      <div className="sent-main">
+        <p className="sent-name">
+          {sent.name === '' ? 'A stock' : sent.name}
+          <span className="sent-chip" data-tone={chip.tone}>
+            {chip.text}
+          </span>
+        </p>
+        <p className="sent-facts">
+          {shares === null ? null : `${shares} shares${sent.people > 1 ? ' each' : ''} · `}
+          {dollarsText(BigInt(sent.usdcIn))} {sent.people === 1 ? 'for one friend' : `between ${sent.people.toLocaleString('en-US')} people`} · sent {dayText(sent.madeAt)} on {where}
+        </p>
+        {open && ours !== undefined ? <p className="sent-facts">Waits until {dayText(ours.gift.expiry)}. After that, what is left comes back to your wallet by itself.</p> : null}
+        {ours !== undefined && chip.tone === 'over' ? <p className="sent-facts">It comes back to the wallet that sent it by itself, within a day.</p> : null}
+        {reading === undefined || chainNow === undefined ? <p className="sent-facts">The chain did not answer for this one. Look again in a minute.</p> : null}
+
+        <div className="sent-actions">
+          {open && link !== null ? (
+            <button type="button" className="sent-link" onClick={() => void copy()}>
+              {copied === 'yes' ? 'Copied' : 'Copy the link'}
+            </button>
+          ) : null}
+          {route === null ? null : (
+            <Link className="sent-link" href={giftPath(route)}>
+              See its page
+            </Link>
+          )}
+          {way !== null && back.step === 'idle' ? (
+            <button type="button" className="sent-link" onClick={() => setBack({ step: 'asking' })}>
+              {TAKE_BACK_WORDS[way].offer}
+            </button>
+          ) : null}
+          {sent.final !== null ? (
+            <button type="button" className="sent-link" onClick={() => void dropSent(sent.chainId, sent.giftId)}>
+              Remove from this list
+            </button>
+          ) : null}
+        </div>
+
+        {copied === 'by_hand' && link !== null ? (
+          <p className="sent-byhand">
+            This browser would not copy it. Select it here: <code>{link}</code>
+          </p>
+        ) : null}
+        {open && sent.claimKey === null ? <p className="sent-facts">This browser no longer holds this gift&rsquo;s link.</p> : null}
+
+        {way !== null && (back.step === 'asking' || back.step === 'sending') ? (
+          <div className="sent-ask">
+            <p>{TAKE_BACK_WORDS[way].ask}</p>
+            <button type="button" className="btn btn-small btn-dark" disabled={back.step === 'sending'} onClick={() => void takeBack()}>
+              {back.step === 'sending' ? 'Taking it back' : TAKE_BACK_WORDS[way].yes}
+            </button>
+            <button type="button" className="sent-link" disabled={back.step === 'sending'} onClick={() => setBack({ step: 'idle' })}>
+              Leave it
+            </button>
+          </div>
+        ) : null}
+        {way !== null && back.step === 'wallet' ? (
+          <>
+            {back.why === null ? null : <p className="sent-facts">{back.why}</p>}
+            <SentWallet
+              chainId={sent.chainId}
+              chain={chain}
+              call={back.call}
+              must={back.must}
+              coin={record?.feeCoin ?? "the chain's coin"}
+              yes={TAKE_BACK_WORDS[way].yes}
+              onDone={() => {
+                setBack({ step: 'idle' })
+                onChanged()
+              }}
+              onCancel={() => setBack({ step: 'idle' })}
+            />
+          </>
+        ) : null}
+        <div role="status">{back.step === 'said' ? <p className="sent-alert">{back.text}</p> : null}</div>
+      </div>
+    </li>
+  )
+}

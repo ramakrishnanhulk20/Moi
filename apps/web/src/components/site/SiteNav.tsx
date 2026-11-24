@@ -16,7 +16,7 @@ export function SiteNav() {
           <Link href="/send">Send</Link>
         </li>
         <li>
-          <a href="#how">How it works</a>
+          <Link href="/#how">How it works</Link>
         </li>
         <li>
           <Link href="/docs">Help</Link>
