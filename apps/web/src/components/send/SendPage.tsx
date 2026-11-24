@@ -2,7 +2,8 @@
 
 import { DECLARATION_V1 } from '@moi/base/declaration'
 import dynamic from 'next/dynamic'
-import { useState } from 'react'
+import Link from 'next/link'
+import { useState, useSyncExternalStore } from 'react'
 import type { CertificateProps } from '@/components/gift/Certificate.tsx'
 import { ClaimGift } from '@/components/gift/GiftStage.tsx'
 import { VMark } from '@/components/gift/VMark.tsx'
@@ -10,6 +11,8 @@ import { GiftChoiceProvider, useGiftChoice } from '@/components/landing/GiftChoi
 import { sharesForUsdc, usdPrice } from '@/lib/giftFigures.ts'
 import { BASE_LIMITS, WAITS, checkTerms, dollarsText, usdcFromDollars } from '@/lib/sendTerms.ts'
 import { TERMS_WORDS } from '@/lib/sendWords.ts'
+import { listMaking, listSent, watchSentGifts } from '@/lib/sentGifts.ts'
+import type { SendPhase } from './SendWallet.tsx'
 import './send.css'
 
 // The wallet part is a large download, and nobody needs it until the gift itself is set up.
@@ -33,12 +36,24 @@ function Form() {
   const [note, setNote] = useState('')
   const [wait, setWait] = useState<number>(WAITS[1].seconds)
   const [agreed, setAgreed] = useState(false)
+  const [phase, setPhase] = useState<SendPhase>('idle')
+  // The exact share count the server priced, kept with the form it was priced for.
+  const [exact, setExact] = useState<Readonly<{ formKey: string; shares: string }> | null>(null)
+  // How many gifts this browser has on record. Zero on the server and until the page wakes up.
+  const onRecord = useSyncExternalStore(
+    watchSentGifts,
+    () => listSent().length + listMaking().length,
+    () => 0,
+  )
 
   const people = group ? Number(peopleTyped) : 1
   const terms = checkTerms(usdcFromDollars(typed), group && !/^[1-9][0-9]{0,2}$/.test(peopleTyped) ? 0 : people)
   const termsOk = terms.ok && !(group && people < 2)
   const priced = stock !== undefined && stock.priceUsd8 !== null
-  const shares = terms.ok && priced ? sharesForUsdc(terms.each, stock.priceUsd8) : null
+  const formKey = [stock?.id, typed, group ? peopleTyped : '1', note, wait, agreed].join('|')
+  const settled = exact !== null && exact.formKey === formKey ? exact.shares : null
+  const shares = settled ?? (terms.ok && priced ? sharesForUsdc(terms.each, stock.priceUsd8) : null)
+  const locked = phase !== 'idle'
 
   const certificate: CertificateProps =
     stock === undefined
@@ -58,7 +73,13 @@ function Form() {
           Send a stock
         </p>
         <h1 className="send-title">What are you giving?</h1>
+        {onRecord > 0 ? (
+          <p className="send-yours">
+            <Link href="/sent">Your gifts</Link>: the ones sent from this browser, with their links.
+          </p>
+        ) : null}
 
+        <div className="send-setup" inert={locked} data-locked={locked ? 'true' : undefined}>
         <section className="send-part" aria-labelledby="send-stock">
           <h2 className="send-label" id="send-stock">
             <span>1</span> The stock
@@ -183,12 +204,13 @@ function Form() {
           </fieldset>
           <p className="send-said">If nobody opens the gift in that time, the shares come back to the wallet that sent them.</p>
         </section>
+        </div>
 
         <section className="send-part" aria-labelledby="send-go">
           <h2 className="send-label" id="send-go">
             <span>6</span> Send it
           </h2>
-          <label className="send-declare">
+          <label className="send-declare" inert={locked} data-locked={locked ? 'true' : undefined}>
             <input type="checkbox" checked={agreed} onChange={(event) => setAgreed(event.target.checked)} />
             <span>{DECLARATION_V1}</span>
           </label>
@@ -199,13 +221,16 @@ function Form() {
             note={note}
             waitSeconds={wait}
             agreed={agreed}
+            formKey={formKey}
+            onPhase={setPhase}
+            onExact={setExact}
           />
         </section>
       </div>
 
       <aside className="send-preview" aria-label="What your friend will get">
         <div className="send-preview-gift">
-          <ClaimGift step="open" certificate={certificate} />
+          <ClaimGift step={phase === 'linked' ? 'sealed' : 'open'} certificate={certificate} />
         </div>
         <dl className="send-sums">
           <div>
@@ -214,14 +239,20 @@ function Form() {
           </div>
           <div>
             <dt>{group ? 'Each person gets' : 'Your friend gets'}</dt>
-            <dd>{shares === null || stock === undefined ? 'Shown once there is a price' : `About ${shares} shares of ${stock.name}`}</dd>
+            <dd>{shares === null || stock === undefined ? 'Shown once there is a price' : `${settled === null ? 'About' : 'Exactly'} ${shares} shares of ${stock.name}`}</dd>
           </div>
           <div>
             <dt>Fee to open</dt>
             <dd>{terms.ok && !terms.feePaid ? 'Paid by each person' : 'Paid by Moi'}</dd>
           </div>
         </dl>
-        <p className="send-preview-said">The share count is today&rsquo;s price. The exact count is set when the stock is bought.</p>
+        <p className="send-preview-said">
+          {phase === 'linked'
+            ? 'Sealed, and waiting for whoever holds the link.'
+            : settled === null
+              ? "The share count is today's price. The exact count is set when Moi checks the gift."
+              : 'This is the count the gift is set at. It holds until you send, or for a few minutes.'}
+        </p>
       </aside>
     </div>
   )

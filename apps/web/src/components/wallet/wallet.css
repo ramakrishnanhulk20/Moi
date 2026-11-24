@@ -1,0 +1,11 @@
+/* Said in place of the wallet part of a page when the browser will not let wallets load. Rose, the colder status family. */
+.wallet-alert {
+  max-width: 40em;
+  margin: 12px 0 0;
+  padding: 14px 16px;
+  border: 1px solid var(--error);
+  border-radius: 12px;
+  background: rgba(196, 106, 134, 0.08);
+  font-size: 15px;
+  line-height: 1.5;
+}
