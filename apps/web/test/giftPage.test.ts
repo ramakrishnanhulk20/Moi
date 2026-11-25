@@ -39,6 +39,31 @@ describe('readPastedLink', () => {
   })
 
   it.each([
+    ['a whole address', `https://moi.example/g/bnb/42#${FRAGMENT}`],
+    ['an address with no https', `moi.example/g/bnb/42#${FRAGMENT}`],
+    ['a path alone', `/g/bnb/42#${FRAGMENT}`],
+    ['an address with spaces round it', `   https://moi.example/g/bnb/42#${FRAGMENT}\n`],
+    ['a local address', `http://localhost:3010/g/bnb/42#${FRAGMENT}`],
+  ])('reads a BNB Chain link: %s', (_, pasted) => {
+    expect(readPastedLink(pasted)).toEqual({ kind: 'gift', href: `/g/bnb/42#${FRAGMENT}` })
+  })
+
+  it('reads a BNB Chain link with the key as 64 hex characters, and hands the key on as it was pasted', () => {
+    const hex = 'ab'.repeat(32)
+    expect(readPastedLink(`https://moi.example/g/bnb/42#${hex}`)).toEqual({ kind: 'gift', href: `/g/bnb/42#${hex}` })
+    expect(readPastedLink(`https://moi.example/g/bnb/42#0x${hex}`)).toEqual({ kind: 'gift', href: `/g/bnb/42#0x${hex}` })
+  })
+
+  it('answers a page on this site for a BNB Chain link whatever website it names', () => {
+    const read = readPastedLink(`https://elsewhere.example/g/bnb/42#${FRAGMENT}`)
+    expect(read.kind === 'gift' && read.href.startsWith('/g/bnb/')).toBe(true)
+  })
+
+  it('does not give a BNB Chain link a Base route', () => {
+    expect(readPastedLink(`https://moi.example/g/bnb/42#${FRAGMENT}`)).not.toHaveProperty('route')
+  })
+
+  it.each([
     ['nothing', '', 'empty'],
     ['spaces only', '   ', 'empty'],
     ['a sentence', 'here is your gift', 'not_a_link'],
@@ -51,6 +76,15 @@ describe('readPastedLink', () => {
     ['a key one character short', `https://moi.example/g/base/42#${FRAGMENT.slice(1)}`, 'bad_key'],
     ['a first link with its key cut off', 'https://moi.example/g/11', 'no_key'],
     ['a first link with a key that is not hex', `https://moi.example/g/11#${'zz'.repeat(32)}`, 'bad_key'],
+    ['a BNB Chain link with its key cut off', 'https://moi.example/g/bnb/42', 'no_key'],
+    ['a BNB Chain link with an empty key', 'https://moi.example/g/bnb/42#', 'no_key'],
+    ['a BNB Chain link with a key one character short', `https://moi.example/g/bnb/42#${FRAGMENT.slice(1)}`, 'bad_key'],
+    ['a BNB Chain link with a hex key one character short', `https://moi.example/g/bnb/42#${'ab'.repeat(32).slice(1)}`, 'bad_key'],
+    ['a BNB Chain link with a key that is not hex', `https://moi.example/g/bnb/42#${'zz'.repeat(32)}`, 'bad_key'],
+    ['a BNB Chain link with a gift number with a leading zero', `https://moi.example/g/bnb/042#${FRAGMENT}`, 'not_a_gift'],
+    ['a BNB Chain link with no gift number', `https://moi.example/g/bnb#${FRAGMENT}`, 'not_a_gift'],
+    ['a BNB Chain link with the chain word in capitals', `https://moi.example/g/BNB/42#${FRAGMENT}`, 'not_a_gift'],
+    ['a BNB Chain link with an extra segment', `https://moi.example/g/bnb/42/x#${FRAGMENT}`, 'not_a_gift'],
   ])('answers the problem for %s', (_, pasted, problem) => {
     expect(readPastedLink(pasted)).toEqual({ kind: 'problem', problem })
   })

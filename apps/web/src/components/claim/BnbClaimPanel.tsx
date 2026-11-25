@@ -54,7 +54,7 @@ class SignInFailSafe extends Component<{ children: ReactNode; fallback: ReactNod
 export type BnbReader = Parameters<typeof claimGift>[0]['publicClient']
 
 /** Where a claim is, as the rest of the page needs to know it. BNB Chain claims have one wait: Moi sending it. */
-export type FirstClaimProgress = 'idle' | 'sending'
+export type BnbClaimProgress = 'idle' | 'sending'
 
 type PanelProps = Readonly<{
   giftId: bigint
@@ -63,7 +63,7 @@ type PanelProps = Readonly<{
   /** The page's reader for BNB Chain, which claimGift uses to see the claim land. */
   publicClient: BnbReader
   /** Told when the claim is on its way, and when it stops without a gift. */
-  onProgress: (progress: FirstClaimProgress) => void
+  onProgress: (progress: BnbClaimProgress) => void
   /** Called once the chain itself shows the gift in this person's wallet. */
   onMine: (hash: Hex, wallet: Address) => void
 }>
@@ -148,11 +148,11 @@ function ClaimSteps({ giftId, vault, claimKey, publicClient, onProgress, onMine 
 }
 
 /**
- * The last step of a first-form gift's page: sign in, tick the declaration, open the gift. Sign-in is Privy's,
+ * The last step of a BNB Chain gift's page: sign in, tick the declaration, open the gift. Sign-in is Privy's,
  * and it is loaded only here, after the page has taken the link's key out of the address bar, because Privy
  * sends the page's address to its server when a Google sign-in starts. Moi's server pays the network fee.
  */
-export function FirstClaimPanel(props: PanelProps) {
+export function BnbClaimPanel(props: PanelProps) {
   const appId = process.env.NEXT_PUBLIC_PRIVY_APP_ID ?? ''
   const unavailable = (
     <p className="desk-alert" role="status">

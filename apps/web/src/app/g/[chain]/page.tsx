@@ -1,7 +1,7 @@
 import { parseFirstLinkPath } from '@moi/base/link'
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
-import { FirstGiftPage } from '@/components/claim/FirstGiftPage.tsx'
+import { BnbGiftPage } from '@/components/claim/BnbGiftPage.tsx'
 import { PageShell } from '@/components/site/PageShell.tsx'
 
 // A gift link is private to the people it was sent to, so no search engine should keep one. The title never
@@ -21,7 +21,7 @@ export default async function FirstGift({ params }: { params: Promise<{ chain: s
   if (id === undefined) notFound()
   return (
     <PageShell>
-      <FirstGiftPage giftId={id.toString()} />
+      <BnbGiftPage giftId={id.toString()} />
     </PageShell>
   )
 }

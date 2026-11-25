@@ -8,19 +8,19 @@ import { createPublicClient, http, type Address, type Hex } from 'viem'
 import { bsc } from 'viem/chains'
 import type { CertificateProps } from '@/components/gift/Certificate.tsx'
 import { ClaimGift, type ClaimGiftStep } from '@/components/gift/GiftStage.tsx'
-import { firstGiftStanding, type FirstGiftStanding } from '@/lib/firstGiftView.ts'
-import { firstAddressBarIsClean, firstKeyFor, forgetFirstKey, takeFirstKeyIn, watchFirstKeys } from '@/lib/firstLinkKey.ts'
+import { bnbGiftStanding, type BnbGiftStanding } from '@/lib/bnbGiftView.ts'
+import { bnbAddressBarIsClean, bnbKeyFor, forgetBnbKey, takeBnbKeyIn, watchBnbKeys } from '@/lib/bnbLinkKey.ts'
 import { vaultFor } from '@/lib/giftRead.ts'
 import { sharesText, tokenLabel } from '@/lib/giftView.ts'
 import { VAULTS, shortAddress } from '@/lib/vaults.ts'
+import type { BnbClaimProgress, BnbReader } from './BnbClaimPanel.tsx'
 import { Desk } from './Desk.tsx'
-import type { BnbReader, FirstClaimProgress } from './FirstClaimPanel.tsx'
 import { OpeningGift } from './OpeningGift.tsx'
 import './claim.css'
 
 // Sign-in is a large download, and it must not load while the link's key is still in the address bar. So it
 // arrives on its own, only on a gift that can be opened, after the key has been taken in.
-const FirstClaimPanel = dynamic(() => import('./FirstClaimPanel.tsx').then((module) => module.FirstClaimPanel), {
+const BnbClaimPanel = dynamic(() => import('./BnbClaimPanel.tsx').then((module) => module.BnbClaimPanel), {
   ssr: false,
   loading: () => (
     <p className="claim-status" role="status">
@@ -72,7 +72,7 @@ function certificateOf(gift: GiftView | undefined, readFailed: boolean): Certifi
 }
 
 // The words for a gift nobody can open right now, or that is not there.
-const CLOSED_WORDS: Record<Exclude<FirstGiftStanding, 'ready'> | 'missing', { title: string; text: string }> = {
+const CLOSED_WORDS: Record<Exclude<BnbGiftStanding, 'ready'> | 'missing', { title: string; text: string }> = {
   missing: { title: 'There is no gift here.', text: 'This link does not lead to a gift. Check that it was copied whole, or ask the sender for it again.' },
   claimed: { title: 'This gift has been opened.', text: 'Its shares have already gone to the person who opened it.' },
   refunded: { title: 'This gift went back to its sender.', text: 'Nobody opened it in time, and the sender took the shares back.' },
@@ -84,26 +84,27 @@ const CLOSED_WORDS: Record<Exclude<FirstGiftStanding, 'ready'> | 'missing', { ti
 }
 
 /**
- * A first-form gift's own page: a link of the shape /g/<number>#<key>, on BNB Chain. It reads the gift through
- * Moi's server, checks that the key in the link is the gift's key, opens the sender's note with it, says in plain
- * words where the gift stands, and lets the person it is for open it. Moi pays the network fee.
+ * A BNB Chain gift's own page: a link of the shape /g/bnb/<number>#<key>, or the first form /g/<number>#<key>
+ * that gifts made before links named their chain still wait behind. It reads the gift through Moi's server,
+ * checks that the key in the link is the gift's key, opens the sender's note with it, says in plain words where
+ * the gift stands, and lets the person it is for open it. Moi pays the network fee.
  */
-export function FirstGiftPage({ giftId }: { giftId: string }) {
+export function BnbGiftPage({ giftId }: { giftId: string }) {
   const id = useMemo(() => BigInt(giftId), [giftId])
   // '' means this tab holds no key for the gift; null means the page has not looked yet, as on the server.
   const held = useSyncExternalStore(
-    watchFirstKeys,
-    () => firstKeyFor(id) ?? '',
+    watchBnbKeys,
+    () => bnbKeyFor(id) ?? '',
     () => null,
   )
-  const clean = useSyncExternalStore(watchFirstKeys, firstAddressBarIsClean, () => false)
+  const clean = useSyncExternalStore(watchBnbKeys, bnbAddressBarIsClean, () => false)
   const [read, setRead] = useState<Read | null>(null)
-  const [progress, setProgress] = useState<FirstClaimProgress>('idle')
+  const [progress, setProgress] = useState<BnbClaimProgress>('idle')
   const [mine, setMine] = useState<Mine | null>(null)
   const key = held === null || held === '' ? undefined : held
 
   useEffect(() => {
-    takeFirstKeyIn(id)
+    takeBnbKeyIn(id)
   }, [id])
 
   useEffect(() => {
@@ -136,7 +137,7 @@ export function FirstGiftPage({ giftId }: { giftId: string }) {
       setMine({ hash, wallet })
       setProgress('idle')
       // The gift is in their wallet, so the key has nothing left to open. It is erased from the tab.
-      forgetFirstKey(id)
+      forgetBnbKey(id)
     },
     [id],
   )
@@ -257,7 +258,7 @@ export function FirstGiftPage({ giftId }: { giftId: string }) {
     )
   }
 
-  const standing = firstGiftStanding(view, read.chainNow)
+  const standing = bnbGiftStanding(view, read.chainNow)
 
   if (standing !== 'ready') {
     const words = CLOSED_WORDS[standing]
@@ -314,7 +315,7 @@ export function FirstGiftPage({ giftId }: { giftId: string }) {
         </p>
 
         {clean && vault !== undefined ? (
-          <FirstClaimPanel giftId={id} vault={vault} claimKey={key} publicClient={bnbReader} onProgress={setProgress} onMine={onMine} />
+          <BnbClaimPanel giftId={id} vault={vault} claimKey={key} publicClient={bnbReader} onProgress={setProgress} onMine={onMine} />
         ) : null}
       </div>
     </Desk>
