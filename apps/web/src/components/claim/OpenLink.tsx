@@ -8,11 +8,6 @@ import { giftCertificate } from '@/lib/giftFigures.ts'
 import { readPastedLink, type PastedLink } from '@/lib/giftLink.ts'
 import './claim.css'
 
-// Moi's first gifts, on BNB Chain, still open on the site that made them. This app opens them itself once the
-// BNB Chain flow has moved in; until then it sends their holder there, key and all, and the key stays in the
-// part of the address no server sees.
-const FIRST_LINKS_HOME = 'https://moi-gift.vercel.app'
-
 const PROBLEMS: Record<Extract<PastedLink, { kind: 'problem' }>['problem'], string> = {
   empty: 'Paste the link first.',
   not_a_link: 'That does not look like a link. Copy the whole link from the message it came in and paste it here.',
@@ -29,7 +24,9 @@ export function OpenLink() {
 
   const open = (pasted: string) => {
     const result = readPastedLink(pasted)
+    // Moi's first links, on BNB Chain, open on this site too. The key stays in the part of the address no server sees.
     if (result.kind === 'gift') router.push(result.href)
+    else if (result.kind === 'first') router.push(`/g/${result.giftId}#${result.key}`)
     else setRead(result)
   }
 
@@ -41,7 +38,8 @@ export function OpenLink() {
   // A pasted link that reads cleanly opens at once: nobody should have to find a button after pasting.
   const onPaste = (event: ClipboardEvent<HTMLInputElement>) => {
     const pasted = event.clipboardData.getData('text')
-    if (readPastedLink(pasted).kind !== 'gift') return
+    const kind = readPastedLink(pasted).kind
+    if (kind !== 'gift' && kind !== 'first') return
     event.preventDefault()
     setText(pasted.trim())
     open(pasted)
@@ -85,14 +83,6 @@ export function OpenLink() {
         </form>
         <div className="open-said" id="open-said" role="status">
           {read?.kind === 'problem' ? <p className="desk-alert">{PROBLEMS[read.problem]}</p> : null}
-          {read?.kind === 'first' ? (
-            <div className="desk-alert desk-alert-calm">
-              <p>This is one of Moi&rsquo;s first gifts, on BNB Chain. It opens on the site that made it.</p>
-              <a className="btn btn-small btn-gold" href={`${FIRST_LINKS_HOME}/g/${read.giftId}#${read.key}`} rel="noreferrer">
-                Open it there
-              </a>
-            </div>
-          ) : null}
         </div>
       </div>
       <div className="desk-gift">

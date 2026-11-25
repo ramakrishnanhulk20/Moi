@@ -3,12 +3,11 @@
 import { parseClaimKeyFragment, type GiftLinkChainId, type GiftRoute } from '@moi/base/link'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { isAddressEqual, type Address, type Hex } from 'viem'
 import { privateKeyToAddress } from 'viem/accounts'
 import type { CertificateProps } from '@/components/gift/Certificate.tsx'
 import { ClaimGift, type ClaimGiftStep } from '@/components/gift/GiftStage.tsx'
-import { VMark } from '@/components/gift/VMark.tsx'
 import { addressBarIsClean, claimKeyFragmentFor, forgetClaimKey, takeClaimKeyIn, watchClaimKeys } from '@/lib/claimKeyStore.ts'
 import { requestDecline } from '@/lib/claimRequest.ts'
 import { declineRefusal, type RefusalWords } from '@/lib/claimWords.ts'
@@ -16,6 +15,7 @@ import { readGiftSnapshot, type GiftReadResult, type GiftSnapshot } from '@/lib/
 import { giftStanding, sharesText, tokenLabel, type GiftStanding } from '@/lib/giftView.ts'
 import { VAULTS, shortAddress } from '@/lib/vaults.ts'
 import type { ClaimProgress } from './ClaimPanel.tsx'
+import { Desk } from './Desk.tsx'
 import { OpeningGift } from './OpeningGift.tsx'
 import './claim.css'
 
@@ -64,21 +64,6 @@ const CLOSED_WORDS: Record<Exclude<GiftStanding, 'ready' | 'not_open_yet'>, { ti
   declined: { title: 'This gift was handed back.', text: 'The person it was for chose not to take it, and the shares went back to the sender.' },
   closed: { title: 'This drop was closed.', text: 'The sender closed it, and the shares nobody had opened went back to them.' },
   refunded: { title: 'This gift went back to its sender.', text: 'Nobody opened it in time, so the shares returned to the wallet that sent them.' },
-}
-
-function Desk({ kicker, gift, children }: { kicker: string; gift: ReactNode; children: ReactNode }) {
-  return (
-    <section className="desk" aria-labelledby="gift-title">
-      <div className="desk-copy">
-        <p className="desk-kicker">
-          <VMark width={14} />
-          {kicker}
-        </p>
-        {children}
-      </div>
-      <div className="desk-gift">{gift}</div>
-    </section>
-  )
 }
 
 /** The way out for someone who does not want a gift: it goes straight back to its sender. One friend's gift only. */
