@@ -17,6 +17,8 @@ export type VaultRecord = Readonly<{
   feeCoin: string
   source: string
   live: boolean
+  /** The first block holding the vault's code. No event of the vault can be older, so a scan starts here. */
+  deployBlock: number
 }>
 
 /**
@@ -26,8 +28,9 @@ export type VaultRecord = Readonly<{
  */
 export function baseMainnetVault(record: unknown): VaultRecord | null {
   if (typeof record !== 'object' || record === null) return null
-  const { chainId, deployed, vault } = record as { chainId?: unknown; deployed?: unknown; vault?: unknown }
+  const { chainId, deployed, vault, deployBlock } = record as { chainId?: unknown; deployed?: unknown; vault?: unknown; deployBlock?: unknown }
   if (chainId !== 8453 || deployed !== true || typeof vault !== 'string' || !isAddress(vault)) return null
+  if (typeof deployBlock !== 'number' || !Number.isSafeInteger(deployBlock) || deployBlock <= 0) return null
   const address = getAddress(vault)
   return {
     chain: 'Base',
@@ -39,6 +42,7 @@ export function baseMainnetVault(record: unknown): VaultRecord | null {
     feeCoin: 'ETH',
     source: `https://repo.sourcify.dev/8453/${address}`,
     live: true,
+    deployBlock,
   }
 }
 
@@ -55,6 +59,11 @@ export const VAULTS: readonly VaultRecord[] = Object.freeze([
     feeCoin: 'BNB',
     source: 'https://repo.sourcify.dev/56/0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C',
     live: true,
+    // No deploy record holds this one. Found on 25 November 2026 by binary search of eth_getCode on endpoints
+    // that serve old state: code first appears at 126281406 and is absent at 126281405. That block's only
+    // contract creation is 0xf5ccb5f450f300faec85b7a7f3797efcb60b8fcb16a11df358835aac55cb8dcc, whose receipt
+    // names this vault, nextGiftId there is 1, and the vault's first GiftCreated (gift 1) is at 126283036.
+    deployBlock: 126_281_406,
   },
   {
     chain: 'Base',
@@ -66,6 +75,7 @@ export const VAULTS: readonly VaultRecord[] = Object.freeze([
     feeCoin: 'ETH',
     source: 'https://repo.sourcify.dev/84532/0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa',
     live: false,
+    deployBlock: 59_415_901,
   },
   ...(baseMainnet === null ? [] : [baseMainnet]),
 ])

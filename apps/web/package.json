@@ -13,6 +13,7 @@
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json",
     "prove:routes": "tsx scripts/prove-routes.ts",
+    "prove:count": "tsx scripts/prove-count.ts",
     "check:build": "node scripts/check-build.mjs"
   },
   "dependencies": {
