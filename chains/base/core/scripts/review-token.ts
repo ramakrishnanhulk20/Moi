@@ -4,8 +4,9 @@
 // by itself once the price feed catches up. Only this script lifts a full hold: it reads each token's
 // state at the latest block, prints it beside the last reviewed one and the hold it clears, and stores it as the
 // new reviewed snapshot in the production store. Run it only after reading what changed.
-// Without arguments it reviews MOISTc and MOISTBc on Base Sepolia (against the vault in the deploy record) and
-// the ten launch stocks on Base mainnet (no vault there yet). Narrow it with --chain base|base-sepolia and
+// Without arguments it reviews MOISTc and MOISTBc on Base Sepolia and the ten launch stocks on Base mainnet,
+// each against the vault its deploy record names (none on mainnet until that deploy). A review made for one
+// vault never passes for another, so the mainnet tokens are reviewed again once the vault exists. Narrow it with --chain base|base-sepolia and
 // --token <address>, for example: npm run review:token -w chains/base/core -- --token 0x...
 // Reads BASE_SEPOLIA_RPC, BASE_MAINNET_RPC and the store settings only; no key. Run: npm run review:token
 import { resolve } from 'node:path'
@@ -15,7 +16,7 @@ import { z } from 'zod'
 import { giftVaultAbi } from '../src/abi/giftVault.ts'
 import { BASE_MAINNET_CHAIN_ID } from '../src/aero.ts'
 import { assertChainId, makePublicClient, type Network } from '../src/chain.ts'
-import { loadSepoliaDeployment } from '../src/deployment.ts'
+import { loadMainnetDeployment, loadSepoliaDeployment } from '../src/deployment.ts'
 import { loadMainnetReadEnv, loadStoreEnv } from '../src/env.ts'
 import { LAUNCH_STOCKS } from '../src/stocks.ts'
 import { makeStore } from '../src/store.ts'
@@ -99,6 +100,7 @@ async function main(): Promise<void> {
   const mainnetEnv = loadMainnetReadEnv(source)
   const store = makeStore(loadStoreEnv(source))
   const deployment = loadSepoliaDeployment()
+  const mainnetVault = loadMainnetDeployment()?.vault ?? null
 
   const served: Target[] = [
     { network: 'base-sepolia', label: 'MOISTc', token: deployment.moistc },
@@ -118,7 +120,7 @@ async function main(): Promise<void> {
     const chainId = network === 'base' ? BASE_MAINNET_CHAIN_ID : SEPOLIA
     const client = makePublicClient(network, network === 'base' ? mainnetEnv.BASE_MAINNET_RPC : sepoliaRpc.data)
     await assertChainId(client, chainId)
-    const vault = network === 'base' ? null : deployment.vault
+    const vault = network === 'base' ? mainnetVault : deployment.vault
     const block = await client.getBlockNumber({ cacheTime: 0 })
     console.log(`\n${network} (chain ${chainId}), block ${block}, vault ${vault ?? 'none yet'}`)
     const deps: TokenWatchDeps = { client, chainId, vault, store }

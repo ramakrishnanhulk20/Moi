@@ -6,13 +6,20 @@
 // prod: a production build started with `next start` on this machine, off Vercel, where no country can be
 //   proven and every gated route must refuse. CRON_SECRET (16 characters or more) must be set to the same
 //   value for the server and for this script; the keeper then really runs once on Base Sepolia.
+// It reads the Base mainnet deploy record to know which answers to expect: before the vault exists a send
+// ends in vault_not_deployed and a mainnet claim is refused outright; once it exists a send comes back as four
+// calls, which are held against the request by the same check the send page runs before a wallet sees them.
 // Reads no key and prints no secret. Sends nothing on chain itself.
-// Not covered: Vercel's own proxy and country headers, a real sign-in, a real claim or decline.
+// Not covered: Vercel's own proxy and country headers, a real sign-in, a real claim or decline, and a wallet
+// signing the four calls.
 import { randomBytes } from 'node:crypto'
 import { zeroAddress } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { DECLARATION_V1_HASH } from '@moi/base/declaration'
+import { loadMainnetDeployment } from '@moi/base/deployment'
 import { LAUNCH_STOCKS } from '@moi/base/stocks'
+import { bundleFault } from '../src/lib/sendCheck.ts'
+import { readSendAnswer, signKeyProof } from '../src/lib/sendRequest.ts'
 
 const [base = 'http://localhost:3000', mode = 'dev'] = process.argv.slice(2)
 if (mode !== 'dev' && mode !== 'prod') throw new Error('usage: prove-routes.ts <base url> <dev|prod>')
@@ -85,6 +92,16 @@ const send = (over: object = {}) => ({
   ...over,
 })
 const WRONG_HASH = `0x${'11'.repeat(32)}`
+const mainnet = loadMainnetDeployment()
+const market = ['price_unavailable', 'pool_unfair', 'pricing_hold', 'quote_refused:impact_too_high', 'quote_refused:partial_fill', 'quote_refused:multiplier_change']
+
+// A send the server will price in full. Once the vault exists the server checks the key proof before anything
+// else, so each request carries a fresh key's real proof for this buyer and that vault.
+async function pricedSend(usdcIn: string) {
+  const key = generatePrivateKey()
+  const keyProof = mainnet === null ? signature : await signKeyProof(key, 8453, mainnet.vault, someone)
+  return { key, body: send({ usdcIn, claimKey: privateKeyToAccount(key).address, keyProof }) }
+}
 const ROUTES = ['/api/base/claim', '/api/base/decline', '/api/base/wallet-challenge', '/api/base/send']
 
 console.log(`\n${mode} site at ${base}`)
@@ -131,7 +148,8 @@ if (mode === 'dev') {
   await refuses('a wrong declaration', post('/api/base/claim', claim({ declarationHash: WRONG_HASH })), 403, 'declaration_required')
   await refuses('a token that is not a token', post('/api/base/claim', claim()), 401, 'sign_in_required')
   await refuses("a forged token, refused against Privy's real keys", post('/api/base/claim', claim({ identityToken: forgedToken })), 401, 'sign_in_required')
-  await refuses('mainnet, which this server does not serve yet', post('/api/base/claim', claim({ chainId: 8453 })), 400, 'bad_request')
+  if (mainnet === null) await refuses('mainnet, which this server does not serve yet', post('/api/base/claim', claim({ chainId: 8453 })), 400, 'bad_request')
+  else await refuses('mainnet, served now that its vault exists, as far as the sign-in', post('/api/base/claim', claim({ chainId: 8453 })), 401, 'sign_in_required')
 
   console.log('\n7. Wallet challenge')
   await refuses('a token that is not a token', post('/api/base/wallet-challenge', challenge()), 401, 'sign_in_required')
@@ -145,20 +163,47 @@ if (mode === 'dev') {
   await refuses('a wrong declaration', post('/api/base/send', send({ declarationHash: WRONG_HASH })), 403, 'declaration_required')
   // The ten launch stocks carry a recorded review, so a good request runs the whole simulated purchase. The
   // market decides between the full answer and a price or pool refusal; anything else is a failure.
-  const sent = await post('/api/base/send', send())
+  const asked = await pricedSend('20000000')
+  const sent = await post('/api/base/send', asked.body)
   const sentBody = sent.json as { kind?: unknown; code?: unknown } | null
-  const market = ['price_unavailable', 'pool_unfair', 'pricing_hold', 'quote_refused:impact_too_high', 'quote_refused:partial_fill', 'quote_refused:multiplier_change']
-  const full = sent.status === 503 && sentBody?.code === 'vault_not_deployed'
   const refusedByMarket = sent.status === 409 && typeof sentBody?.code === 'string' && market.includes(sentBody.code)
-  check(sentBody?.kind === 'refused' && (full || refusedByMarket), `a $20 ${stock.ticker} gift: HTTP ${sent.status} ${JSON.stringify(sent.json)} (expected 503 vault_not_deployed after a full simulation, or a market refusal)`)
+  if (mainnet === null) {
+    const full = sent.status === 503 && sentBody?.code === 'vault_not_deployed'
+    check(sentBody?.kind === 'refused' && (full || refusedByMarket), `a $20 ${stock.ticker} gift: HTTP ${sent.status} ${JSON.stringify(sent.json)} (expected 503 vault_not_deployed after a full simulation, or a market refusal)`)
+  } else if (refusedByMarket) {
+    check(true, `a $20 ${stock.ticker} gift: HTTP ${sent.status} ${JSON.stringify(sent.json)} (a market refusal, so no calls to check this time)`)
+  } else {
+    const answer = readSendAnswer(sent.json)
+    const fault =
+      answer.kind !== 'bundle'
+        ? 'not a bundle'
+        : bundleFault(answer.bundle, {
+            buyer: someone,
+            stock: stock.token,
+            usdcIn: 20_000_000n,
+            vault: mainnet.vault,
+            people: 1,
+            claimKeyAddress: asked.body.claimKey,
+            expiry: BigInt(asked.body.expiry),
+            note: '0x',
+            keyProof: asked.body.keyProof as `0x${string}`,
+          })
+    const holds = answer.kind === 'bundle' ? `${answer.bundle.total} units, least ${answer.bundle.minOut} of ${answer.bundle.amountOut} quoted` : ''
+    check(sent.status === 200 && fault === undefined, `a $20 ${stock.ticker} gift: HTTP ${sent.status}, four calls that ${fault === undefined ? `say exactly what was asked (the gift holds ${holds})` : `FAIL the page's check: ${fault}`}`)
+  }
 
   // Last on purpose: it uses up this machine's send allowance, so wait two minutes before running this again.
   console.log('\n10. The send ceiling through the route: 16 sends at once from this machine, 12 a minute allowed')
-  const burst = await Promise.all(Array.from({ length: 16 }, () => post('/api/base/send', send({ usdcIn: '1000000' }))))
-  const codes = burst.map((answer) => `${answer.status} ${(answer.json as { code?: unknown } | null)?.code}`)
+  const bodies = await Promise.all(Array.from({ length: 16 }, () => pricedSend('1000000')))
+  const burst = await Promise.all(bodies.map(({ body }) => post('/api/base/send', body)))
+  const codes = burst.map((answer) => {
+    const body = answer.json as { kind?: unknown; code?: unknown } | null
+    return body?.kind === 'bundle' ? `${answer.status} bundle` : `${answer.status} ${body?.code}`
+  })
   const limitedCount = codes.filter((code) => code === '429 rate_limited').length
   const tally = [...new Set(codes)].map((code) => `${codes.filter((c) => c === code).length} x ${code}`).join(', ')
-  check(limitedCount >= 4 && limitedCount <= 8 && burst.every((answer) => (answer.json as { kind?: unknown } | null)?.kind === 'refused'), `answers: ${tally}`)
+  const expected = (code: string) => code === '429 rate_limited' || (mainnet === null ? code === '503 vault_not_deployed' : code === '200 bundle') || market.some((refusal) => code === `409 ${refusal}`)
+  check(limitedCount >= 4 && limitedCount <= 8 && codes.every(expected), `answers: ${tally}`)
 } else {
   console.log('\n6. Off Vercel no country can be proven, so every gated route refuses, whatever header a caller writes')
   const spoof = { 'x-vercel-ip-country': 'IN', 'x-real-ip': '203.0.113.7', 'x-forwarded-for': '203.0.113.7' }

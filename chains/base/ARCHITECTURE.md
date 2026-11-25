@@ -343,7 +343,7 @@ The files a route calls are `send.ts`, `gate.ts`, `decline.ts`, `walletChallenge
 | Base Sepolia (84532) | GiftVault, source verified (Sourcify exact match) | [0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa](https://base-sepolia.blockscout.com/address/0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa) |
 | Base Sepolia | MOISTc, the stand-in stock token gifts are made in | [0xb2000000000000000000003885BfE5E8e724848a](https://base-sepolia.blockscout.com/address/0xb2000000000000000000003885BfE5E8e724848a) |
 | Base Sepolia | MOISTBc, the stand-in holder token for holders-only drops | [0xb2000000000000000000000Bc107232479fC4073](https://base-sepolia.blockscout.com/address/0xb2000000000000000000000Bc107232479fC4073) |
-| Base mainnet (8453) | GiftVault | Not deployed yet. `chains/base/contracts/script/DeployVaultBase.s.sol` deploys it and writes `chains/base/contracts/deployments/base-mainnet-vault.json`; until then that record says `"deployed": false` |
+| Base mainnet (8453) | GiftVault, source verified (Sourcify exact match). Deployed 25 November 2026 at block 61,980,240 by `DeployVaultBase.s.sol`, which wrote `chains/base/contracts/deployments/base-mainnet-vault.json` | [0xf97e6c5e16233092a566a619c5e74F2303139C74](https://basescan.org/address/0xf97e6c5e16233092a566a619c5e74F2303139C74) |
 | Base mainnet | The ten launch stocks, with their Aero pools and Chainlink feeds | `LAUNCH_STOCKS` in `chains/base/core/src/stocks.ts` |
 | Base mainnet | Aero's router (pinned) and USDC | `AERO_SWAP_ROUTER` and `BASE_USDC` in `chains/base/core/src/aero.ts` |
 

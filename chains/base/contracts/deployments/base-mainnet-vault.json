@@ -1,5 +1,37 @@
 {
-  "network": "base",
+  "approver": "0x7C08587822e001862E7Ac40101A5a2C46074b9da",
   "chainId": 8453,
-  "deployed": false
+  "deployBlock": 61980240,
+  "deploySteps": [
+    "d1 deploy GiftVault",
+    "d2 transferOwnership: offer the vault to the owner wallet"
+  ],
+  "deployTargets": [
+    "0xf97e6c5e16233092a566a619c5e74F2303139C74",
+    "0xf97e6c5e16233092a566a619c5e74F2303139C74"
+  ],
+  "deployTimestamp": 1795586423,
+  "deployed": true,
+  "deployer": "0x6bBB058Aacd776F7F073b1abEcE89720B8465A5E",
+  "network": "base",
+  "offeredOwner": "0x96E854aBDdc5C618ca843956d1303017b586aB75",
+  "relayer": "0x848f950e3a61c9504b1dFC623fd2cC8731Dfb283",
+  "serviceEnd": 1814399999,
+  "tokens": [
+    "0xb200000000000000000000C2e324d24d7eEcd1fb",
+    "0xb200000000000000000000d9192b6B456483C2E8",
+    "0xb2000000000000000000002D0BA3164cc74f58B7",
+    "0xb2000000000000000000008bC8786B856E61707C",
+    "0xB200000000000000000000Ab99cFa739E253872B",
+    "0xb2000000000000000000004884b426556b92883d",
+    "0xb20000000000000000000078ee7ce2fE4908108C",
+    "0xb200000000000000000000397293Cb8cda9a10c5",
+    "0xb2000000000000000000007b9fcbd005511aCBd5",
+    "0xb2000000000000000000001e800a7f5189430cD0"
+  ],
+  "vault": "0xf97e6c5e16233092a566a619c5e74F2303139C74",
+  "deployTxHashes": [
+    "0x7ac10a22e810c08e5643c55d5e7ce7f7b03952c7eadf17a198b3fa1daf15c7e9",
+    "0x20442d8e0283f38919a464dd02c7e9ba42ca46b1940aee9c17e1c215f6f55bba"
+  ]
 }
