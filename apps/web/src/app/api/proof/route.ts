@@ -11,7 +11,7 @@ export async function GET(): Promise<Response> {
     const count = await readProofCount(proofDeps())
     return new Response(toJson(count), {
       status: 200,
-      headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'public, max-age=30' },
+      headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'public, max-age=30, s-maxage=30' },
     })
   } catch (error) {
     if (error instanceof ProofUnavailable) return refusal(error.code)

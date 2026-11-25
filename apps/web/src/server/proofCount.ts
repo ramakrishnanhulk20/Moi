@@ -2,6 +2,7 @@ import 'server-only'
 import {
   createPublicClient,
   decodeEventLog,
+  erc20Abi,
   getAbiItem,
   getAddress,
   http,
@@ -9,10 +10,13 @@ import {
   numberToHex,
   toEventSelector,
   zeroAddress,
+  type Abi,
   type AbiEvent,
   type Address,
+  type ContractFunctionParameters,
   type Hash,
   type Hex,
+  type PublicClient,
 } from 'viem'
 import { bsc } from 'viem/chains'
 import { giftVaultAbi as baseVaultAbi } from '@moi/base/abi/giftVault'
@@ -25,7 +29,7 @@ import { DEFAULT_BSC_RPC_URL } from '@moi/bnb/chain'
 import { giftVaultAbi as bnbVaultAbi } from '@moi/bnb/generated/giftVaultAbi'
 import historyFile from '../../../../chains/bnb/deployments/claims-history.json' with { type: 'json' }
 import teamFile from '../../../../chains/team-wallets.json' with { type: 'json' }
-import { vaultOn } from '../lib/vaults.ts'
+import { VAULTS, vaultOn } from '../lib/vaults.ts'
 
 // The proof number (threat model C33): for each chain Moi is live on, the distinct recipients in the vault's own
 // GiftClaimed events, less the published team wallet list, kept up to date by an incremental scan whose cursor
@@ -94,6 +98,38 @@ export type ProofCount = {
 /** One counted claim. */
 export type Claim = Readonly<{ giftId: bigint; recipient: Address; txHash: Hash; block: bigint }>
 
+/** One stored claim as the proof page lists it, numbers as decimal strings. */
+export type ClaimRow = { giftId: string; recipient: Address; recipientIsTeam: boolean; sender: Address; senderIsTeam: boolean; txHash: Hash; block: string }
+
+/**
+ * One token a vault lists: what the vault holds of it (balanceOf the vault) against what its open gifts owe in
+ * it, both in raw units as decimal strings, read at the same block. covered is held >= owed.
+ */
+export type Reserve = { token: Address; symbol: string; decimals: number; held: string; owed: string; covered: boolean }
+
+export type ProofDetails = {
+  chains: Array<{
+    chainId: number
+    chain: string
+    vault: Address
+    /** Where a transaction on this chain is looked up: this, then its hash. */
+    explorer: string
+    /** The newest stored claims, newest first, at most MAX_CLAIM_ROWS. */
+    claims: ClaimRow[]
+    /** Every stored claim, those past the cap included. */
+    claimsTotal: number
+    reserves: Reserve[]
+    /** The one block every reserve was read at, a decimal string; '' when reservesError is true. */
+    reservesBlock: string
+    reservesError: boolean
+  }>
+  teamWallets: Array<{ address: Address; role: string; chains: string[] }>
+  asOf: number
+}
+
+/** One published team wallet: its address, what it is for, and the chains its entry names. */
+export type TeamWallet = Readonly<{ address: Address; role: string; chains: readonly string[] }>
+
 /** Thrown by a reader whose endpoint found too many events in a range to answer it. */
 export class ReplyTooLarge extends Error {
   constructor() {
@@ -129,6 +165,14 @@ export type ArchiveReader = Readonly<{ chainId: () => Promise<number>; nextGiftI
 /** The raw eth_getTransactionReceipt reply, null while the node does not know the transaction. */
 export type ReceiptReader = Readonly<{ chainId: () => Promise<number>; receipt: (hash: Hash) => Promise<unknown> }>
 
+/** The raw reads behind a vault's reserves, through the same endpoint as the chain's `reader`. */
+export type ReserveReader = Readonly<{
+  /** The vault's listedTokens() at a block. */
+  listedTokens: (blockNumber: bigint) => Promise<unknown>
+  /** For each token, in the order asked, all at one block: [balanceOf(vault), what open gifts owe in it, symbol, decimals]. */
+  tokens: (tokens: readonly Address[], blockNumber: bigint) => Promise<readonly unknown[]>
+}>
+
 /** Claims rebuilt once for a stretch no endpoint serves logs for: every gift up to throughGiftId, one claim each. */
 export type ClaimsHistory = Readonly<{ throughGiftId: bigint; scannedThroughBlock: bigint; claims: readonly Claim[] }>
 
@@ -149,6 +193,8 @@ export type ProofChain = Readonly<{
   archive?: ArchiveReader
   /** The official node, asked for each live claim's receipt before it counts, when logs come from a third party. */
   confirm?: ReceiptReader
+  /** Absent: the chain's reserves are reported as not read. */
+  reserves?: ReserveReader
 }>
 
 export type ProofDeps = Readonly<{
@@ -160,6 +206,9 @@ export type ProofDeps = Readonly<{
   now?: () => number
   log?: (line: Readonly<Record<string, string | number>>) => void
 }>
+
+/** What readProofDetails reads: the count's wiring, plus the published team list behind `team`. */
+export type DetailsDeps = ProofDeps & Readonly<{ teamList: readonly TeamWallet[] }>
 
 /** The Lua scripts, exported so the test fake can run the same logic under the same names. */
 export const PROOF_SCRIPTS = {
@@ -219,6 +268,13 @@ end
 return out`,
   recent: `#!lua flags=no-writes,allow-key-locking
 return redis.call('ZREVRANGE', KEYS[1], 0, tonumber(ARGV[1]) - 1, 'WITHSCORES')`,
+  // KEYS[1] is a chain's claims. How many there are, then the newest ARGV[1] with their blocks, in one script so
+  // the total and the rows describe the same moment.
+  claims: `#!lua flags=no-writes,allow-key-locking
+local out = { redis.call('ZCARD', KEYS[1]) }
+local newest = redis.call('ZREVRANGE', KEYS[1], 0, tonumber(ARGV[1]) - 1, 'WITHSCORES')
+for i = 1, #newest do out[#out + 1] = newest[i] end
+return out`,
 } as const
 
 const HASH = /^0x[0-9a-fA-F]{64}$/
@@ -229,11 +285,11 @@ const DAY = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/
 const CHAIN_NAMES: ReadonlySet<unknown> = new Set(['base', 'bnb'])
 
 /**
- * The wallets in a published team list, checksummed. One key holds the same address on every EVM chain, so a
- * listed wallet is left out on every chain, whatever chains its entry names. Throws on a missing date, an address
- * not written in checksum form, an empty role, an unknown chain, a repeated address, or more than 64 wallets.
+ * The entries of a published team list, addresses checksummed. One key holds the same address on every EVM chain,
+ * so a listed wallet is left out on every chain, whatever chains its entry names. Throws on a missing date, an
+ * address not written in checksum form, an empty role, an unknown chain, a repeated address, or more than 64 wallets.
  */
-export function parseTeamWallets(file: unknown): readonly Address[] {
+export function parseTeamList(file: unknown): readonly TeamWallet[] {
   if (typeof file !== 'object' || file === null) throw new TypeError('The team wallet list is not an object.')
   const { updated, wallets } = file as { updated?: unknown; wallets?: unknown }
   if (typeof updated !== 'string' || !DAY.test(updated)) throw new TypeError('The team wallet list has no updated date.')
@@ -241,6 +297,7 @@ export function parseTeamWallets(file: unknown): readonly Address[] {
     throw new TypeError(`The team wallet list must hold 1 to ${MAX_TEAM_WALLETS} wallets.`)
   }
   const seen = new Set<Address>()
+  const entries: TeamWallet[] = []
   for (const wallet of wallets) {
     const { address, role, chains } = (typeof wallet === 'object' && wallet !== null ? wallet : {}) as Record<string, unknown>
     if (typeof address !== 'string' || !isAddress(address) || getAddress(address) !== address) {
@@ -252,12 +309,21 @@ export function parseTeamWallets(file: unknown): readonly Address[] {
     }
     if (seen.has(address)) throw new TypeError('The team wallet list names an address twice.')
     seen.add(address)
+    entries.push(Object.freeze({ address, role, chains: Object.freeze([...(chains as string[])]) }))
   }
-  return Object.freeze([...seen])
+  return Object.freeze(entries)
 }
 
-/** The published team list, chains/team-wallets.json. */
-export const TEAM_WALLETS: readonly Address[] = parseTeamWallets(teamFile)
+/** The addresses of a published team list, checksummed, as parseTeamList reads them. */
+export function parseTeamWallets(file: unknown): readonly Address[] {
+  return Object.freeze(parseTeamList(file).map((wallet) => wallet.address))
+}
+
+/** The published team list, chains/team-wallets.json, with each wallet's role and chains. */
+export const TEAM_LIST: readonly TeamWallet[] = parseTeamList(teamFile)
+
+/** The addresses of TEAM_LIST. */
+export const TEAM_WALLETS: readonly Address[] = Object.freeze(TEAM_LIST.map((wallet) => wallet.address))
 
 function safeBlock(value: unknown): bigint | undefined {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? BigInt(value) : undefined
@@ -398,28 +464,44 @@ async function readSenders(store: Store, key: string, giftIds: readonly bigint[]
   return found
 }
 
-// Each claim with its gift's sender: read from the store's cache, else from the vault's getGift and cached with
-// the claim. undefined when everything is stored.
-async function storeClaims(deps: ProofDeps, chain: ProofChain, keys: ChainKeys, claims: readonly Claim[]): Promise<IncompleteReason | undefined> {
-  if (claims.length === 0) return undefined
-  const giftIds = [...new Set(claims.map((claim) => claim.giftId))]
+type Senders = Readonly<{ senders: Map<bigint, Address>; fetched: readonly bigint[] }>
+
+// Each gift's sender: from the store's cache, else from the vault's getGift. `fetched` names the gifts whose
+// sender came from the chain, so is not cached yet.
+async function sendersOf(deps: ProofDeps, chain: ProofChain, keys: ChainKeys, giftIds: readonly bigint[]): Promise<Senders | IncompleteReason> {
   const senders = await readSenders(deps.store, keys.senders, giftIds)
   if (senders === 'store_unavailable') return 'store_unavailable'
   const missing = giftIds.filter((id) => !senders.has(id))
-  if (missing.length > 0) {
-    let gifts: readonly unknown[]
-    try {
-      gifts = await chain.reader.gifts(missing)
-    } catch {
-      return 'chain_unavailable'
-    }
-    if (gifts.length !== missing.length) return 'chain_unavailable'
-    for (let i = 0; i < missing.length; i += 1) {
-      const sender = giftSender(gifts[i])
-      if (sender === undefined) return 'chain_unavailable'
-      senders.set(missing[i] as bigint, sender)
-    }
+  if (missing.length === 0) return { senders, fetched: [] }
+  let gifts: readonly unknown[]
+  try {
+    // C32: only the endpoint itself says which chain its answers come from.
+    if ((await chain.reader.chainId()) !== chain.chainId) return 'chain_unavailable'
+    gifts = await chain.reader.gifts(missing)
+  } catch {
+    return 'chain_unavailable'
   }
+  if (gifts.length !== missing.length) return 'chain_unavailable'
+  for (let i = 0; i < missing.length; i += 1) {
+    const sender = giftSender(gifts[i])
+    if (sender === undefined) return 'chain_unavailable'
+    senders.set(missing[i] as bigint, sender)
+  }
+  return { senders, fetched: missing }
+}
+
+// Each claim with its gift's sender, read from the store's cache, else from the vault's getGift and cached with
+// the claim. undefined when everything is stored.
+async function storeClaims(deps: ProofDeps, chain: ProofChain, keys: ChainKeys, claims: readonly Claim[]): Promise<IncompleteReason | undefined> {
+  if (claims.length === 0) return undefined
+  const found = await sendersOf(deps, chain, keys, [...new Set(claims.map((claim) => claim.giftId))])
+  if (typeof found === 'string') return found
+  return writeClaims(deps, keys, claims, found.senders)
+}
+
+// Writes each claim with its gift's sender, which `senders` must hold. Every write is idempotent, so a claim
+// stored before is stored again unchanged.
+async function writeClaims(deps: ProofDeps, keys: ChainKeys, claims: readonly Claim[], senders: ReadonlyMap<bigint, Address>): Promise<IncompleteReason | undefined> {
   for (let i = 0; i < claims.length; i += STORE_BATCH) {
     const batch = claims.slice(i, i + STORE_BATCH)
     const fromKeys = [...new Set(batch.map((claim) => keys.from(senders.get(claim.giftId) as Address)))]
@@ -590,16 +672,54 @@ function blockOf(value: unknown): bigint | null | undefined {
   return typeof value === 'string' && DECIMAL.test(value) ? BigInt(value) : undefined
 }
 
+/** How long an answer is reused for the same deps before the next call scans again. */
+export const PROOF_REUSE_MS = 15_000
+
+type SharedCount = { running?: Promise<ProofCount>; last?: Readonly<{ count: ProofCount; at: number }> }
+// Kept per deps object: the live wiring is built once per server instance, so every request there shares one
+// entry, while each test's own deps stays apart. A failed call is never kept.
+const sharedCounts = new WeakMap<ProofDeps, SharedCount>()
+
 /**
- * The proof number for every chain in `deps.chains`. Each call first advances each chain's scan from its stored
- * cursor (all chains at once, within `budgetMs`, default PROOF_BUDGET_MS), then answers from the store, so one
- * chain failing never hides another: its entry keeps the numbers last stored, with complete false and a reason.
- * A chunk's claims are stored before the cursor moves past it, and a failed chunk leaves the cursor where it was.
+ * The proof number for every chain in `deps.chains`. A call made while another with the same deps is running
+ * gets that call's promise, and an answer is reused for PROOF_REUSE_MS (by `deps.now`); otherwise the call first
+ * advances each chain's scan from its stored cursor (all chains at once, within `budgetMs`, default
+ * PROOF_BUDGET_MS), then answers from the store, so one chain failing never hides another: its entry keeps the
+ * numbers last stored, with complete false and a reason. A chunk's claims are stored before the cursor moves past
+ * it, and a failed chunk leaves the cursor where it was.
  * Team wallets are compared by checksummed address, the form every recipient is stored in.
- * Throws ProofUnavailable('store_unavailable') when the store does not answer, ProofUnavailable('chain_unavailable')
+ * Rejects with ProofUnavailable('store_unavailable') when the store does not answer, ProofUnavailable('chain_unavailable')
  * when no chain answered and no chain has anything stored, and TypeError for a budget outside 1 ms to 10 minutes.
  */
-export async function readProofCount(deps: ProofDeps): Promise<ProofCount> {
+export function readProofCount(deps: ProofDeps): Promise<ProofCount> {
+  const now = deps.now ?? Date.now
+  let shared = sharedCounts.get(deps)
+  if (shared === undefined) {
+    shared = {}
+    sharedCounts.set(deps, shared)
+  }
+  if (shared.running !== undefined) return shared.running
+  const last = shared.last
+  const age = last === undefined ? Number.NaN : now() - last.at
+  // A clock that moved backwards reads as stale, so the next call scans rather than keeping an answer indefinitely.
+  if (last !== undefined && age >= 0 && age < PROOF_REUSE_MS) return Promise.resolve(last.count)
+  const entry = shared
+  const running = countNow(deps)
+  entry.running = running
+  // Registered before any caller's own handler, so the entry is settled by the time a caller sees the answer.
+  running.then(
+    (count) => {
+      entry.running = undefined
+      entry.last = { count, at: now() }
+    },
+    () => {
+      entry.running = undefined
+    },
+  )
+  return running
+}
+
+async function countNow(deps: ProofDeps): Promise<ProofCount> {
   const budgetMs = deps.budgetMs ?? PROOF_BUDGET_MS
   if (!Number.isSafeInteger(budgetMs) || budgetMs < 1 || budgetMs > 600_000) throw new TypeError('budgetMs must be 1 to 600,000.')
   const now = deps.now ?? Date.now
@@ -664,15 +784,151 @@ export async function readRecentClaims(store: Store, chain: ProofChain, limit: n
   } catch {
     return 'store_unavailable'
   }
-  if (!Array.isArray(reply) || reply.length % 2 !== 0) return 'store_unavailable'
+  if (!Array.isArray(reply)) return 'store_unavailable'
+  return parseClaimPairs(reply)
+}
+
+// Claims as the claims set returns them: each member, then its block. Anything out of shape fails the whole read.
+function parseClaimPairs(pairs: readonly unknown[]): Claim[] | 'store_unavailable' {
+  if (pairs.length % 2 !== 0) return 'store_unavailable'
   const claims: Claim[] = []
-  for (let i = 0; i < reply.length; i += 2) {
-    const [giftId = '', recipient = '', txHash = ''] = String(reply[i]).split(':')
-    const block = blockOf(String(reply[i + 1]))
+  for (let i = 0; i < pairs.length; i += 2) {
+    const [giftId = '', recipient = '', txHash = ''] = String(pairs[i]).split(':')
+    const block = blockOf(String(pairs[i + 1]))
     if (!DECIMAL.test(giftId) || !isAddress(recipient) || !HASH.test(txHash) || typeof block !== 'bigint') return 'store_unavailable'
     claims.push({ giftId: BigInt(giftId), recipient: getAddress(recipient), txHash: txHash as Hash, block })
   }
   return claims
+}
+
+/** The most claims readProofDetails lists for one chain, newest first. */
+export const MAX_CLAIM_ROWS = 200
+// Both vault contracts refuse a longer token list (MAX_TOKENS in each GiftVault.sol), so a longer reply is not theirs.
+const MAX_LISTED_TOKENS = 32
+// C36: a symbol is text from a chain, shown as plain text, so it is capped and may hold no control, format or
+// unassigned character (Unicode category C), which covers direction overrides.
+const SYMBOL = /^[^\p{C}]{1,32}$/u
+
+type ClaimRows = Readonly<{ rows: ClaimRow[]; total: number }>
+
+// The newest stored claims with each gift's sender and the team flags. A sender the store has not cached is read
+// from the vault once, then cached with its claim by the same idempotent write the scan uses.
+async function claimRows(deps: ProofDeps, chain: ProofChain, team: ReadonlySet<Address>): Promise<ClaimRows> {
+  const keys = keysFor(deps.store, chain)
+  let reply: unknown
+  try {
+    reply = await deps.store.redis.eval(PROOF_SCRIPTS.claims, [keys.claims], [String(MAX_CLAIM_ROWS)])
+  } catch {
+    throw new ProofUnavailable('store_unavailable')
+  }
+  if (!Array.isArray(reply) || reply.length > 1 + 2 * MAX_CLAIM_ROWS) throw new ProofUnavailable('store_unavailable')
+  const total = countOf(reply[0])
+  const claims = parseClaimPairs(reply.slice(1))
+  if (total === undefined || claims === 'store_unavailable' || claims.length > total) throw new ProofUnavailable('store_unavailable')
+
+  const found = await sendersOf(deps, chain, keys, [...new Set(claims.map((claim) => claim.giftId))])
+  if (typeof found === 'string') throw new ProofUnavailable(found === 'store_unavailable' ? 'store_unavailable' : 'chain_unavailable')
+  if (found.fetched.length > 0) {
+    const fetched = new Set(found.fetched)
+    const cached = await writeClaims(deps, keys, claims.filter((claim) => fetched.has(claim.giftId)), found.senders)
+    // The senders read are right whether or not they were cached, so the rows still go out; the next call reads again.
+    if (cached !== undefined) deps.log?.({ event: 'proof_sender_cache_failed', chainId: chain.chainId })
+  }
+  const rows = claims.map((claim): ClaimRow => {
+    const sender = found.senders.get(claim.giftId) as Address
+    return {
+      giftId: claim.giftId.toString(),
+      recipient: claim.recipient,
+      recipientIsTeam: team.has(claim.recipient),
+      sender,
+      senderIsTeam: team.has(sender),
+      txHash: claim.txHash,
+      block: claim.block.toString(),
+    }
+  })
+  return { rows, total }
+}
+
+function parseTokenList(raw: unknown): Address[] {
+  if (!Array.isArray(raw) || raw.length > MAX_LISTED_TOKENS) throw new TypeError('The token list is out of shape.')
+  const tokens = raw.map((token: unknown) => {
+    if (typeof token !== 'string' || !isAddress(token, { strict: false })) throw new TypeError('A listed token is not an address.')
+    return getAddress(token)
+  })
+  if (new Set(tokens).size !== tokens.length || tokens.includes(zeroAddress)) throw new TypeError('The token list repeats a token or names none.')
+  return tokens
+}
+
+function parseReserve(token: Address, raw: unknown): Reserve {
+  if (!Array.isArray(raw) || raw.length !== 4) throw new TypeError('A token read is out of shape.')
+  const [held, owed, symbol, decimals] = raw as unknown[]
+  if (typeof held !== 'bigint' || held < 0n || typeof owed !== 'bigint' || owed < 0n) throw new TypeError('A balance is not a whole number.')
+  if (typeof symbol !== 'string' || !SYMBOL.test(symbol) || symbol.trim() === '') throw new TypeError('A token symbol is out of shape.')
+  if (typeof decimals !== 'number' || !Number.isSafeInteger(decimals) || decimals < 0 || decimals > 255) throw new TypeError('A token has no decimals.')
+  return { token, symbol, decimals, held: held.toString(), owed: owed.toString(), covered: held >= owed }
+}
+
+type ReserveRead = Readonly<{ reserves: Reserve[]; reservesBlock: string; reservesError: boolean }>
+
+// One chain's reserves, every read at one block. A failure or a reply out of shape marks this chain's reserves as
+// not read rather than showing part of them; other chains and every claim list are untouched.
+async function readReserves(deps: ProofDeps, chain: ProofChain): Promise<ReserveRead> {
+  try {
+    const reader = chain.reserves
+    if (reader === undefined) throw new Error('This chain has no reserve reader.')
+    if ((await chain.reader.chainId()) !== chain.chainId) throw new Error('The endpoint is on another chain.')
+    // As far behind the latest block as the scan stays, so an endpoint a block or two behind its peers still holds
+    // the state, and a short reorganisation never shows.
+    const block = (await chain.reader.latestBlock()) - chain.confirmations
+    const tokens = parseTokenList(await reader.listedTokens(block))
+    const state = tokens.length === 0 ? [] : await reader.tokens(tokens, block)
+    if (!Array.isArray(state) || state.length !== tokens.length) throw new TypeError('The token reads do not match the list.')
+    return { reserves: tokens.map((token, i) => parseReserve(token, state[i])), reservesBlock: block.toString(), reservesError: false }
+  } catch {
+    deps.log?.({ event: 'proof_reserves_unread', chainId: chain.chainId })
+    return { reserves: [], reservesBlock: '', reservesError: true }
+  }
+}
+
+// An explorer belongs to a network, not to one vault, so it is found by chain id.
+function explorerFor(chainId: number): string {
+  return VAULTS.find((vault) => vault.chainId === chainId)?.explorerTx ?? ''
+}
+
+/**
+ * Everything the proof page lists besides the count. For each chain in `deps.chains`, in order: its newest stored
+ * claims (at most MAX_CLAIM_ROWS, newest first) with team flags, how many claims are stored, the explorer base for
+ * its transactions, and the vault's reserves read at one block; then the published team list. Claims come from
+ * what the scan stored, never a new scan. Team flags compare checksummed addresses, the form the count uses.
+ * A chain whose reserves cannot be read has reservesError true and keeps its claims.
+ * Throws ProofUnavailable('store_unavailable') when the store does not answer or holds a claim out of shape,
+ * ProofUnavailable('chain_unavailable') when a sender the store has not cached cannot be read, and TypeError when
+ * `deps.teamList` and `deps.team` name different wallets.
+ */
+export async function readProofDetails(deps: DetailsDeps): Promise<ProofDetails> {
+  const now = deps.now ?? Date.now
+  const team = new Set(deps.team.map((address) => getAddress(address)))
+  const teamWallets = deps.teamList.map((wallet) => ({ address: getAddress(wallet.address), role: wallet.role, chains: [...wallet.chains] }))
+  const published = new Set(teamWallets.map((wallet) => wallet.address))
+  // C33: the list the page publishes must be the list the count leaves out, or the page says something untrue.
+  if (published.size !== teamWallets.length || published.size !== team.size || ![...team].every((address) => published.has(address))) {
+    throw new TypeError('The published team list and the wallets left out of the count differ.')
+  }
+  const chains = await Promise.all(
+    deps.chains.map(async (chain) => {
+      const [claims, reserves] = await Promise.all([claimRows(deps, chain, team), readReserves(deps, chain)])
+      return {
+        chainId: chain.chainId,
+        chain: chain.chain,
+        vault: chain.vault,
+        explorer: explorerFor(chain.chainId),
+        claims: claims.rows,
+        claimsTotal: claims.total,
+        ...reserves,
+      }
+    }),
+  )
+  return { chains, teamWallets, asOf: now() }
 }
 
 // The chain id each client answers with, asked once per client: an endpoint does not change chains between calls.
@@ -725,6 +981,19 @@ function logsFilter(filter: Parameters<ProofReader['logs']>[0]) {
   return { address: filter.address, topics: [filter.topic], fromBlock: numberToHex(filter.fromBlock), toBlock: numberToHex(filter.toBlock) }
 }
 
+// One multicall at one block. Per token, in order: the vault's balance of it, what open gifts owe in it, its
+// symbol and its decimals. One failing call fails the whole read, so a chain's reserves are never half shown.
+async function tokenState(client: Pick<PublicClient, 'multicall'>, vault: Address, vaultAbi: Abi, tokens: readonly Address[], blockNumber: bigint): Promise<readonly unknown[]> {
+  const contracts: ContractFunctionParameters[] = tokens.flatMap((token) => [
+    { address: token, abi: erc20Abi, functionName: 'balanceOf', args: [vault] },
+    { address: vault, abi: vaultAbi, functionName: 'liabilities', args: [token] },
+    { address: token, abi: erc20Abi, functionName: 'symbol' },
+    { address: token, abi: erc20Abi, functionName: 'decimals' },
+  ])
+  const results: readonly unknown[] = await client.multicall({ contracts, allowFailure: false, blockNumber })
+  return tokens.map((_token, i) => results.slice(4 * i, 4 * i + 4))
+}
+
 const baseClaimEvent = getAbiItem({ abi: baseVaultAbi, name: 'GiftClaimed' }) as AbiEvent
 const bnbClaimEvent = getAbiItem({ abi: bnbVaultAbi, name: 'GiftClaimed' }) as AbiEvent
 
@@ -754,6 +1023,11 @@ function baseChain(source: Record<string, string | undefined>): ProofChain | und
       latestBlock: () => client.getBlockNumber({ cacheTime: 0 }),
       logs: logsAcross(8453, endpoints),
       gifts: (giftIds) => Promise.all(giftIds.map((giftId) => client.readContract({ address: vault, abi: baseVaultAbi, functionName: 'getGift', args: [giftId] }))),
+    },
+    // What open gifts owe is the vault's own liabilities(token).
+    reserves: {
+      listedTokens: (blockNumber) => client.readContract({ address: vault, abi: baseVaultAbi, functionName: 'listedTokens', blockNumber }),
+      tokens: (tokens, blockNumber) => tokenState(client, vault, baseVaultAbi, tokens, blockNumber),
     },
   }
 }
@@ -804,6 +1078,13 @@ function bnbChain(source: Record<string, string | undefined>): ProofChain {
       chainId: once(() => official.getChainId()),
       receipt: (hash) => official.request({ method: 'eth_getTransactionReceipt', params: [hash] }),
     },
+    // The BNB vault keeps its own liabilities(token), the sum of open gift amounts per token (chains/bnb/contracts
+    // GiftVault.sol), raised by createGift and lowered by claim and refund. So what is owed is that view, the
+    // same as on Base, and no gift is read one by one.
+    reserves: {
+      listedTokens: (blockNumber) => client.readContract({ address: vault, abi: bnbVaultAbi, functionName: 'listedTokens', blockNumber }),
+      tokens: (tokens, blockNumber) => tokenState(client, vault, bnbVaultAbi, tokens, blockNumber),
+    },
   }
 }
 
@@ -811,16 +1092,22 @@ function log(line: Readonly<Record<string, string | number>>): void {
   console.log(JSON.stringify(line))
 }
 
-let built: ProofDeps | undefined
+let built: DetailsDeps | undefined
 
 /**
  * The live wiring, built once per server instance: the store, BNB Chain (events through BNB_LOGS_RPC, default
- * DEFAULT_BNB_LOGS_RPC, with the rebuilt claims history), then Base mainnet once its deploy record names a vault.
- * Throws naming a missing or malformed setting, never its value.
+ * DEFAULT_BNB_LOGS_RPC, with the rebuilt claims history), then Base mainnet once its deploy record names a vault,
+ * and the published team list. Throws naming a missing or malformed setting, never its value.
  */
-export function proofDeps(source: Record<string, string | undefined> = process.env): ProofDeps {
+export function proofDeps(source: Record<string, string | undefined> = process.env): DetailsDeps {
   if (built !== undefined) return built
   const base = baseChain(source)
-  built = { store: makeStore(loadStoreEnv(source)), chains: base === undefined ? [bnbChain(source)] : [bnbChain(source), base], team: TEAM_WALLETS, log }
+  built = {
+    store: makeStore(loadStoreEnv(source)),
+    chains: base === undefined ? [bnbChain(source)] : [bnbChain(source), base],
+    team: TEAM_WALLETS,
+    teamList: TEAM_LIST,
+    log,
+  }
   return built
 }

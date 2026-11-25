@@ -1,6 +1,7 @@
 // Not covered here: the Lua scripts themselves (the fake store below runs a copy of each in TypeScript; the live
 // run of `npm run prove:count` runs the real ones on Upstash), the live endpoints and their measured limits, the
-// viem wiring in proofDeps, and the route. These tests hold the scan and the count to their rules.
+// viem wiring in proofDeps (the reserve multicall included), and the two routes. These tests hold the scan, the
+// count and the details read to their rules.
 import { encodeAbiParameters, encodeEventTopics, getAbiItem, getAddress, numberToHex, zeroAddress, type AbiEvent, type Address, type Hash, type Hex } from 'viem'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { giftVaultAbi as baseVaultAbi } from '@moi/base/abi/giftVault'
@@ -10,6 +11,7 @@ import historyFile from '../../../chains/bnb/deployments/claims-history.json' wi
 import teamFile from '../../../chains/team-wallets.json' with { type: 'json' }
 import { vaultOn } from '../src/lib/vaults.ts'
 import {
+  MAX_CLAIM_ROWS,
   PROOF_SCRIPTS,
   ProofUnavailable,
   ReplyTooLarge,
@@ -17,9 +19,12 @@ import {
   parseClaimsHistory,
   parseTeamWallets,
   readProofCount,
+  readProofDetails,
   readRecentClaims,
+  type DetailsDeps,
   type ProofChain,
   type ProofDeps,
+  type ReserveReader,
 } from '../src/server/proofCount.ts'
 
 // The marker throws outside a React server build; vitest hoists this above the imports.
@@ -105,6 +110,10 @@ class FakeRedis {
     if (script === PROOF_SCRIPTS.recent) {
       const claims = [...(this.zsets.get(keys[0] as string) ?? new Map<string, number>()).entries()].sort((a, b) => b[1] - a[1])
       return claims.slice(0, Number(args[0])).flatMap(([member, score]) => [member, String(score)])
+    }
+    if (script === PROOF_SCRIPTS.claims) {
+      const claims = [...(this.zsets.get(keys[0] as string) ?? new Map<string, number>()).entries()].sort((a, b) => b[1] - a[1])
+      return [claims.length, ...claims.slice(0, Number(args[0])).flatMap(([member, score]) => [member, String(score)])]
     }
     if (script === PROOF_SCRIPTS.answer) {
       const chains = Number(args[0])
@@ -387,6 +396,27 @@ describe('readProofCount', () => {
     expect(unknown.chains[0]).toMatchObject({ claims: 1, scannedTo: '1185', complete: false, reason: 'chain_unavailable' })
   })
 
+  it('gives a second caller the running call, so two callers make one scan, and reuses the answer for 15 seconds', async () => {
+    const fake = fakeChain(1_200n)
+    fake.logs.push(claimLog('base', { giftId: 1n, recipient: ALICE, block: 1_010n, tx: 'a1' }))
+    const shared = deps([baseChain(fake)])
+    const first = readProofCount(shared)
+    const second = readProofCount(shared)
+    expect(second).toBe(first)
+    const count = await first
+    expect(fake.requests).toEqual([[1_000n, 1_099n], [1_100n, 1_190n]])
+
+    clock.t += 14_999
+    expect(await readProofCount(shared)).toBe(count)
+    expect(fake.requests).toHaveLength(2)
+
+    clock.t += 1
+    fake.latest = 1_300n
+    const later = await readProofCount(shared)
+    expect(fake.requests).toHaveLength(3)
+    expect(later.chains[0]).toMatchObject({ scannedTo: '1290', claims: 1 })
+  })
+
   it('throws when the store does not answer, and when no chain answers with nothing stored', async () => {
     redis.down = true
     await expect(readProofCount(deps([baseChain(fakeChain(1_200n))]))).rejects.toMatchObject({ code: 'store_unavailable' })
@@ -396,6 +426,136 @@ describe('readProofCount', () => {
     const failure = await readProofCount(deps([baseChain(down)])).catch((error: unknown) => error)
     expect(failure).toBeInstanceOf(ProofUnavailable)
     expect(failure).toMatchObject({ code: 'chain_unavailable' })
+  })
+})
+
+const TOKEN_A = at('a0')
+const TOKEN_B = at('b9')
+const TEAM_LIST = [
+  { address: TEAM, role: 'test wallet', chains: ['base'] },
+  { address: TEAM_SENDER, role: 'test sender', chains: ['bnb'] },
+]
+const txOf = (tx: string) => `0x${tx.padStart(64, '0')}`
+
+function detailsDeps(chains: ProofChain[], extra: Partial<DetailsDeps> = {}): DetailsDeps {
+  return { ...deps(chains), teamList: TEAM_LIST, ...extra }
+}
+
+type FakeToken = { token: Address; held: bigint; owed: bigint; symbol: string; decimals: number }
+
+// Hands the token list back in lowercase, so the read must checksum it before it compares or reports a token.
+function reservesOf(tokens: FakeToken[], blocks: bigint[] = []): ReserveReader {
+  return {
+    listedTokens: async (blockNumber) => {
+      blocks.push(blockNumber)
+      return tokens.map((t) => t.token.toLowerCase())
+    },
+    tokens: async (asked, blockNumber) => {
+      blocks.push(blockNumber)
+      return asked.map((token) => {
+        const t = tokens.find((entry) => entry.token === token)
+        return t === undefined ? [] : [t.held, t.owed, t.symbol, t.decimals]
+      })
+    },
+  }
+}
+
+describe('readProofDetails', () => {
+  it('lists stored claims newest first with team flags for recipient and sender, without scanning again', async () => {
+    const fake = fakeChain(1_200n)
+    fake.senders.set(2n, TEAM_SENDER)
+    fake.logs.push(
+      claimLog('bnb', { giftId: 1n, recipient: TEAM, block: 1_010n, tx: 'a1' }),
+      claimLog('bnb', { giftId: 2n, recipient: ALICE, block: 1_020n, tx: 'a2' }),
+      claimLog('bnb', { giftId: 3n, recipient: BOB, block: 1_030n, tx: 'b3' }),
+    )
+    const chain = bnbChain(fake)
+    await readProofCount(deps([chain]))
+    fake.requests.length = 0
+    fake.giftReads.length = 0
+
+    const team = [TEAM.toLowerCase(), TEAM_SENDER.toLowerCase()] as Address[]
+    const details = await readProofDetails(detailsDeps([chain], { team }))
+    expect(details.chains[0]).toMatchObject({ chainId: 56, chain: 'BNB Chain', vault: BNB_VAULT, explorer: 'https://bscscan.com/tx/', claimsTotal: 3 })
+    expect(details.chains[0]?.claims).toEqual([
+      { giftId: '3', recipient: BOB, recipientIsTeam: false, sender: OUTSIDER, senderIsTeam: false, txHash: txOf('b3'), block: '1030' },
+      { giftId: '2', recipient: ALICE, recipientIsTeam: false, sender: TEAM_SENDER, senderIsTeam: true, txHash: txOf('a2'), block: '1020' },
+      { giftId: '1', recipient: TEAM, recipientIsTeam: true, sender: OUTSIDER, senderIsTeam: false, txHash: txOf('a1'), block: '1010' },
+    ])
+    expect(details.teamWallets).toEqual(TEAM_LIST)
+    expect(fake.requests).toEqual([])
+    expect(fake.giftReads).toEqual([])
+    await expect(readProofDetails(detailsDeps([chain], { teamList: TEAM_LIST.slice(0, 1) }))).rejects.toThrow(TypeError)
+  })
+
+  it('reads a sender the store has not cached once, then caches it with its claim', async () => {
+    const fake = fakeChain(1_200n)
+    fake.senders.set(7n, TEAM_SENDER)
+    const at8453 = `moi:test:proof:{proof}:8453:${BASE_VAULT.toLowerCase()}`
+    redis.zsets.set(`${at8453}:claims`, new Map([[`7:${ALICE}:0x${'7'.repeat(64)}`, 1_050]]))
+
+    const first = await readProofDetails(detailsDeps([baseChain(fake)]))
+    const second = await readProofDetails(detailsDeps([baseChain(fake)]))
+    expect(fake.giftReads).toEqual([7n])
+    for (const details of [first, second]) expect(details.chains[0]?.claims).toMatchObject([{ giftId: '7', recipient: ALICE, sender: TEAM_SENDER, senderIsTeam: true }])
+    expect(redis.hashes.get(`${at8453}:senders`)?.get('7')).toBe(TEAM_SENDER)
+    expect(redis.sets.get(`${at8453}:from:${TEAM_SENDER.toLowerCase()}`)?.has(ALICE)).toBe(true)
+    expect(redis.zsets.get(`${at8453}:claims`)?.size).toBe(1)
+  })
+
+  it(`lists at most ${MAX_CLAIM_ROWS} claims, newest first, and still counts every stored claim`, async () => {
+    const fake = fakeChain(1_300n)
+    for (let i = 1; i <= 205; i += 1) fake.logs.push(claimLog('base', { giftId: BigInt(i), recipient: ALICE, block: 999n + BigInt(i), tx: i.toString(16) }))
+    const chain = baseChain(fake)
+    await readProofCount(deps([chain]))
+
+    const details = await readProofDetails(detailsDeps([chain]))
+    const rows = details.chains[0]?.claims ?? []
+    expect(details.chains[0]?.claimsTotal).toBe(205)
+    expect(rows).toHaveLength(MAX_CLAIM_ROWS)
+    expect([rows[0]?.giftId, rows.at(-1)?.giftId]).toEqual(['205', '6'])
+    expect(rows.every((row, i) => i === 0 || BigInt(row.block) < BigInt(rows[i - 1]?.block ?? 0))).toBe(true)
+  })
+
+  it('reads every listed token at one block, says which are covered and which are short, and refuses a symbol that reorders text', async () => {
+    const fake = fakeChain(1_200n)
+    const blocks: bigint[] = []
+    const tokens = [
+      { token: TOKEN_A, held: 500n, owed: 500n, symbol: 'NVDAb', decimals: 18 },
+      { token: TOKEN_B, held: 99n, owed: 100n, symbol: 'TSLAx', decimals: 6 },
+    ]
+    const details = await readProofDetails(detailsDeps([baseChain(fake, { reserves: reservesOf(tokens, blocks) })]))
+    expect(details.chains[0]).toMatchObject({ reservesBlock: '1190', reservesError: false })
+    expect(details.chains[0]?.reserves).toEqual([
+      { token: TOKEN_A, symbol: 'NVDAb', decimals: 18, held: '500', owed: '500', covered: true },
+      { token: TOKEN_B, symbol: 'TSLAx', decimals: 6, held: '99', owed: '100', covered: false },
+    ])
+    expect(blocks).toEqual([1_190n, 1_190n])
+
+    const reordering = { token: TOKEN_A, held: 500n, owed: 500n, symbol: '‮NVDAb', decimals: 18 }
+    const overridden = await readProofDetails(detailsDeps([baseChain(fake, { reserves: reservesOf([reordering]) })]))
+    expect(overridden.chains[0]).toMatchObject({ reserves: [], reservesBlock: '', reservesError: true })
+  })
+
+  it('marks one chain whose reserve read fails as not read, and keeps its claims and the other chain', async () => {
+    const base = fakeChain(1_200n)
+    const bnb = fakeChain(1_200n)
+    bnb.logs.push(claimLog('bnb', { giftId: 1n, recipient: BOB, block: 1_010n, tx: 'b1' }))
+    const failing: ReserveReader = {
+      listedTokens: async () => {
+        throw new Error('reserves down')
+      },
+      tokens: async () => [],
+    }
+    const chains = [bnbChain(bnb, { reserves: failing }), baseChain(base, { reserves: reservesOf([{ token: TOKEN_A, held: 1n, owed: 0n, symbol: 'NVDAb', decimals: 18 }]) })]
+    await readProofCount(deps(chains))
+
+    const lines: unknown[] = []
+    const details = await readProofDetails(detailsDeps(chains, { log: (line) => lines.push(line) }))
+    expect(details.chains[0]).toMatchObject({ chain: 'BNB Chain', reserves: [], reservesBlock: '', reservesError: true, claimsTotal: 1 })
+    expect(details.chains[0]?.claims).toMatchObject([{ giftId: '1', recipient: BOB }])
+    expect(details.chains[1]).toMatchObject({ chain: 'Base', reservesBlock: '1190', reservesError: false, reserves: [{ token: TOKEN_A, covered: true }] })
+    expect(lines).toEqual([{ event: 'proof_reserves_unread', chainId: 56 }])
   })
 })
 
