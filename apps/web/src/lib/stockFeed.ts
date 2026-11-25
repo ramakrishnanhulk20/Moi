@@ -19,6 +19,7 @@ export type StockChoice = Readonly<{
   name: string
   /** The stock token's address on its chain. */
   token: `0x${string}`
+  /** The price of one share in US dollars with 8 decimals, splits and reinvested dividends counted, or null when there is none to show. */
   priceUsd8: bigint | null
 }>
 

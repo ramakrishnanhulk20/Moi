@@ -9,12 +9,14 @@ const ok = (result: unknown) => ({ status: 'success' as const, result })
 const failed = { status: 'failure' as const, error: new Error('reverted') }
 const round = (answer: bigint, updatedAt: bigint) => ok([1n, answer, updatedAt, updatedAt, 1n])
 
-type Answers = { name: unknown; symbol: unknown; round: unknown; decimals: unknown }
+type Answers = { name: unknown; symbol: unknown; round: unknown; decimals: unknown; multiplier: unknown }
+const ONE = 10n ** 18n
 const good = (ticker: string): Answers => ({
   name: ok(`${ticker} Corporation`),
   symbol: ok(`${ticker}c`),
   round: round(13_682_356_323n, BLOCK.timestamp - 395n),
   decimals: ok(8),
+  multiplier: ok(ONE),
 })
 
 function reader(change: (ticker: string, answers: Answers) => Answers = (_t, a) => a, chainId = 8453) {
@@ -26,7 +28,7 @@ function reader(change: (ticker: string, answers: Answers) => Answers = (_t, a) 
       seen.push({ count: contracts.length, blockNumber, allowFailure, first: contracts[0] })
       return LAUNCH_STOCKS.flatMap((stock) => {
         const answers = change(stock.ticker, good(stock.ticker))
-        return [answers.name, answers.symbol, answers.round, answers.decimals]
+        return [answers.name, answers.symbol, answers.round, answers.decimals, answers.multiplier]
       }) as Awaited<ReturnType<StockListReader['multicall']>>
     },
   }
@@ -45,7 +47,7 @@ describe('listStocks', () => {
     const { client, seen } = reader()
     const result = await listStocks({ mainnetClient: client })
     expect(seen).toHaveLength(1)
-    expect(seen[0]).toMatchObject({ count: LAUNCH_STOCKS.length * 4, blockNumber: BLOCK.number, allowFailure: true })
+    expect(seen[0]).toMatchObject({ count: LAUNCH_STOCKS.length * 5, blockNumber: BLOCK.number, allowFailure: true })
     expect(seen[0]?.first).toMatchObject({ address: LAUNCH_STOCKS[0]?.token, functionName: 'name' })
     expect(result).toMatchObject({ kind: 'stocks', chainId: 8453, blockNumber: BLOCK.number, blockTimestamp: BLOCK.timestamp })
     if (result.kind !== 'stocks') throw new Error('refused')
@@ -77,6 +79,23 @@ describe('listStocks', () => {
     const stock = result.stocks.find((entry) => entry.ticker === 'NVDA')
     expect(stock).toMatchObject({ ticker: 'NVDA', name: 'NVDA Corporation', priceUsd8: null, updatedAt: null })
     expect(result.stocks.filter((entry) => entry.priceUsd8 !== null)).toHaveLength(LAUNCH_STOCKS.length - 1)
+  })
+
+  it('prices one share, not one token: the feed answer over the token\'s own multiplier, cut and never rounded up', async () => {
+    // An 8 for 1 split: one token is eight shares, so a share is an eighth of the token's price.
+    expect(await nvda({ round: round(59_752_104_936n, BLOCK.timestamp - 10n), multiplier: ok(8n * ONE) })).toMatchObject({ priceUsd8: '7469013117' })
+    // Reinvested dividends: a token is a little more than one share.
+    expect(await nvda({ round: round(35_268_831_198n, BLOCK.timestamp - 10n), multiplier: ok(1_000_500_389_301_980_219n) })).toMatchObject({ priceUsd8: '35251191878' })
+    expect(await nvda({ round: round(10n, BLOCK.timestamp - 10n), multiplier: ok(3n * ONE) })).toMatchObject({ priceUsd8: '3' })
+  })
+
+  it.each([
+    ['a multiplier call that failed', { multiplier: failed }],
+    ['a multiplier of zero', { multiplier: ok(0n) }],
+    ['a multiplier that is not a number', { multiplier: ok('8') }],
+    ['a multiplier so large the share price cuts to nothing', { round: round(5n, BLOCK.timestamp - 10n), multiplier: ok(6n * ONE) }],
+  ])('shows no price at all for %s', async (_, patch) => {
+    expect(await nvda(patch)).toMatchObject({ priceUsd8: null, updatedAt: null })
   })
 
   it('takes an answer written exactly at the block time', async () => {

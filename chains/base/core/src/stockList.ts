@@ -1,4 +1,5 @@
 import { erc20Abi, type Address } from 'viem'
+import { b20TokenAbi } from './abi/b20.ts'
 import { aggregatorV3Abi } from './abi/chainlink.ts'
 import { BASE_MAINNET_CHAIN_ID } from './aero.ts'
 import { LAUNCH_STOCKS, type Stock, type Ticker } from './stocks.ts'
@@ -10,7 +11,11 @@ export type ListedStock = Readonly<{
   name: string
   symbol: string
   token: Address
-  /** The feed's latest answer in US dollars with 8 decimals, as decimal digits. */
+  /**
+   * The price of one share in US dollars with 8 decimals, as decimal digits. The feed prices one whole token,
+   * and a token stands for more than one share after a split or reinvested dividends, so the feed's latest
+   * answer is divided by the token's own multiplier and cut, never rounded up.
+   */
   priceUsd8: string | null
   /** When the feed last wrote that answer, in seconds since 1970, as decimal digits. */
   updatedAt: string | null
@@ -34,7 +39,9 @@ const FEED_DECIMALS = 8
 const MAX_TEXT = 64
 // Printable ASCII only: a name or symbol is shown on a page, so nothing that could hide or reorder text.
 const SHOWABLE = /^[\x20-\x7e]+$/
-const CALLS_PER_STOCK = 4
+const CALLS_PER_STOCK = 5
+// The token's multiplier is a fixed-point number with this many decimals: 1e18 means one share a token.
+const MULTIPLIER_ONE = 10n ** 18n
 
 function calls(stock: Stock): Call[] {
   return [
@@ -42,6 +49,7 @@ function calls(stock: Stock): Call[] {
     { address: stock.token, abi: erc20Abi, functionName: 'symbol' },
     { address: stock.feed, abi: aggregatorV3Abi, functionName: 'latestRoundData' },
     { address: stock.feed, abi: aggregatorV3Abi, functionName: 'decimals' },
+    { address: stock.token, abi: b20TokenAbi, functionName: 'uiMultiplier' },
   ]
 }
 
@@ -51,23 +59,33 @@ function text(result: CallResult | undefined): string | undefined {
   return value.length > 0 && value.length <= MAX_TEXT && SHOWABLE.test(value) ? value : undefined
 }
 
-// A feed answer a page may show: 8 decimals, above zero, and written no later than the block it was read at.
-function price(round: CallResult | undefined, decimals: CallResult | undefined, blockTimestamp: bigint): { priceUsd8: string; updatedAt: string } | undefined {
+// A price a page may show: a feed answer in 8 decimals, above zero and written no later than the block it was
+// read at, over a multiplier the token itself reported. Without the multiplier there is no price at all: a
+// token's price shown as a share's would be wrong by the size of every split the stock has had.
+function price(
+  round: CallResult | undefined,
+  decimals: CallResult | undefined,
+  multiplier: CallResult | undefined,
+  blockTimestamp: bigint,
+): { priceUsd8: string; updatedAt: string } | undefined {
   if (round?.status !== 'success' || decimals?.status !== 'success' || decimals.result !== FEED_DECIMALS) return undefined
+  if (multiplier?.status !== 'success' || typeof multiplier.result !== 'bigint' || multiplier.result <= 0n) return undefined
   if (!Array.isArray(round.result)) return undefined
   const answer: unknown = round.result[1]
   const updatedAt: unknown = round.result[3]
   if (typeof answer !== 'bigint' || typeof updatedAt !== 'bigint') return undefined
   if (answer <= 0n || updatedAt <= 0n || updatedAt > blockTimestamp) return undefined
-  return { priceUsd8: answer.toString(), updatedAt: updatedAt.toString() }
+  const share = (answer * MULTIPLIER_ONE) / multiplier.result
+  return share > 0n ? { priceUsd8: share.toString(), updatedAt: updatedAt.toString() } : undefined
 }
 
 /**
- * The launch stocks with each token's own name and its feed's latest price on Base mainnet, for pages that show
- * a price (never for deciding a gift's value: the send and claim paths judge prices themselves, by the rules
- * of C24). Everything is read in one batch at one block, after the RPC has reported Base mainnet's chain id.
+ * The launch stocks with each token's own name and the latest price of one share on Base mainnet, for pages that
+ * show a price (never for deciding a gift's value: the send and claim paths judge prices themselves, by the
+ * rules of C24). Everything is read in one batch at one block, after the RPC has reported Base mainnet's chain id.
  * A stock whose name or symbol does not read as short printable text falls back to its ticker; a feed with no
- * usable answer leaves that stock's price null, so one bad feed never hides the other stocks.
+ * usable answer, or a token that does not report its multiplier, leaves that stock's price null, so one bad
+ * read never hides the other stocks.
  * 'upstream_error' when the chain cannot be read at all, or reports another chain id.
  * Not covered: how old an answer may be. `updatedAt` is handed over so the page can say when the price is from;
  * US stock feeds stand still outside market hours.
@@ -80,8 +98,8 @@ export async function listStocks(deps: Readonly<{ mainnetClient: StockListReader
     const results = await client.multicall({ contracts: LAUNCH_STOCKS.flatMap(calls), blockNumber: block.number, allowFailure: true })
     if (!Array.isArray(results) || results.length !== LAUNCH_STOCKS.length * CALLS_PER_STOCK) return { kind: 'refused', code: 'upstream_error' }
     const stocks = LAUNCH_STOCKS.map((stock, index): ListedStock => {
-      const [name, symbol, round, decimals] = results.slice(index * CALLS_PER_STOCK, (index + 1) * CALLS_PER_STOCK)
-      const quote = price(round, decimals, block.timestamp)
+      const [name, symbol, round, decimals, multiplier] = results.slice(index * CALLS_PER_STOCK, (index + 1) * CALLS_PER_STOCK)
+      const quote = price(round, decimals, multiplier, block.timestamp)
       return Object.freeze({
         ticker: stock.ticker,
         name: text(name) ?? stock.ticker,
