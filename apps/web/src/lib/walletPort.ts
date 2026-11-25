@@ -32,9 +32,19 @@ export async function openWallet(wallet: ConnectedWallet, chainId: number): Prom
     address,
     async canBatch() {
       try {
-        const able = (await client.getCapabilities({ account: address, chainId })) as { atomic?: { status?: unknown }; atomicBatch?: { supported?: unknown } }
+        const able = (await client.getCapabilities({ account: address, chainId })) as {
+          atomic?: { status?: unknown; supported?: unknown }
+          atomicBatch?: { supported?: unknown }
+        }
         // 'ready' is a wallet that can become a batching account when its owner agrees; it asks them itself.
-        return able.atomic?.status === 'supported' || able.atomic?.status === 'ready' || able.atomicBatch?.supported === true
+        // Wallets answer in three spellings: the standard's atomic.status, the older atomicBatch.supported, and
+        // atomic.supported, which Coinbase's own pages show for its passkey wallet.
+        return (
+          able.atomic?.status === 'supported' ||
+          able.atomic?.status === 'ready' ||
+          able.atomic?.supported === true ||
+          able.atomicBatch?.supported === true
+        )
       } catch {
         return false
       }
