@@ -1,6 +1,6 @@
 import 'server-only'
 import { bootCheck } from '@moi/base/boot'
-import { makePublicClient } from '@moi/base/chain'
+import { makeMainnetClient, makePublicClient } from '@moi/base/chain'
 import type { DeclineDeps } from '@moi/base/decline'
 import { loadMainnetDeployment, loadSepoliaDeployment, type MainnetDeployment } from '@moi/base/deployment'
 import { loadEnv, loadIdentityEnv, loadMainnetChainEnv, loadMainnetReadEnv, loadStoreEnv } from '@moi/base/env'
@@ -60,7 +60,7 @@ async function build(): Promise<ServerDeps> {
   const identityEnv = loadIdentityEnv(source)
   const { vault, deployBlock } = loadSepoliaDeployment()
   const sepolia = makePublicClient('base-sepolia', env.BASE_SEPOLIA_RPC)
-  const mainnetClient = makePublicClient('base', loadMainnetReadEnv(source).BASE_MAINNET_RPC)
+  const mainnetClient = makeMainnetClient(loadMainnetReadEnv(source))
   const store = makeStore(loadStoreEnv(source))
   const limiters = makeLimiters(store, blockedCallers)
   const privy = makePrivyVerifier(identityEnv)

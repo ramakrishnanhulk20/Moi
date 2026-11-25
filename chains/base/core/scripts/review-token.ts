@@ -15,7 +15,7 @@ import { formatUnits, getAddress, isAddress, isAddressEqual, type Address } from
 import { z } from 'zod'
 import { giftVaultAbi } from '../src/abi/giftVault.ts'
 import { BASE_MAINNET_CHAIN_ID } from '../src/aero.ts'
-import { assertChainId, makePublicClient, type Network } from '../src/chain.ts'
+import { assertChainId, makeMainnetClient, makePublicClient, type Network } from '../src/chain.ts'
 import { loadMainnetDeployment, loadSepoliaDeployment } from '../src/deployment.ts'
 import { loadMainnetReadEnv, loadStoreEnv } from '../src/env.ts'
 import { LAUNCH_STOCKS } from '../src/stocks.ts'
@@ -118,7 +118,7 @@ async function main(): Promise<void> {
     const mine = targets.filter((t) => t.network === network)
     if (mine.length === 0) continue
     const chainId = network === 'base' ? BASE_MAINNET_CHAIN_ID : SEPOLIA
-    const client = makePublicClient(network, network === 'base' ? mainnetEnv.BASE_MAINNET_RPC : sepoliaRpc.data)
+    const client = network === 'base' ? makeMainnetClient(mainnetEnv) : makePublicClient(network, sepoliaRpc.data)
     await assertChainId(client, chainId)
     const vault = network === 'base' ? mainnetVault : deployment.vault
     const block = await client.getBlockNumber({ cacheTime: 0 })

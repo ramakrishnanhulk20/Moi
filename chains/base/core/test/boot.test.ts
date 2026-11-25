@@ -28,6 +28,7 @@ const mainnetVault: MainnetDeployment = {
   deployBlock: 1n,
   tokens: [getAddress('0xb200000000000000000000C2e324d24d7eEcd1fb')],
 }
+const FALLBACK_URL = 'https://fallback.example-rpc.test/key-in-path'
 const mainnetEnv: Record<string, string | undefined> = { BASE_MAINNET_APPROVER_KEY: mainnetApproverKey, BASE_MAINNET_RELAYER_KEY: mainnetRelayerKey }
 
 const goodEnv: Record<string, string | undefined> = {
@@ -52,6 +53,8 @@ type Services = {
   mainnetOwner: unknown
   mainnetVaultReads: 'answer' | 'throw' | 'absent'
   mainnetEventLookup: 'answer' | 'throw' | 'absent'
+  mainnetSimulation: 'answer' | 'throw' | 'absent'
+  fallbackChainId: number
   calls: string[]
 }
 
@@ -67,6 +70,8 @@ function services(overrides: Partial<Services> = {}): Services {
     mainnetOwner: owner,
     mainnetVaultReads: 'answer',
     mainnetEventLookup: 'answer',
+    mainnetSimulation: 'answer',
+    fallbackChainId: 8453,
     calls: [],
     ...overrides,
   }
@@ -93,8 +98,20 @@ function connectors(s: Services): BootConnectors {
         return functionName === 'approver' ? s.approver : s.owner
       },
     }),
-    mainnet: () => ({
-      getChainId: async () => s.mainnetChainId,
+    mainnet: (rpcUrl, fallbackUrl) => ({
+      getChainId: async () => {
+        s.calls.push(`mainnet chain id ${rpcUrl === FALLBACK_URL ? 'fallback' : 'first'}${fallbackUrl === undefined ? '' : ' with fallback'}`)
+        return rpcUrl === FALLBACK_URL ? s.fallbackChainId : s.mainnetChainId
+      },
+      ...(s.mainnetSimulation === 'absent'
+        ? {}
+        : {
+            simulateCalls: async ({ calls }: { calls: readonly [{ to: Address; functionName: string }] }) => {
+              s.calls.push(`mainnet simulate ${calls[0].functionName} ${calls[0].to}${fallbackUrl === undefined ? '' : ' with fallback'}`)
+              if (s.mainnetSimulation === 'throw') throw new Error('405 https://mainnet.example-rpc.test/key-in-path')
+              return { results: [] }
+            },
+          }),
       ...(s.mainnetEventLookup === 'absent'
         ? {}
         : {
@@ -135,7 +152,7 @@ describe('bootCheck', () => {
     const s = services()
     expect(await check(goodEnv, s)).toEqual({ ok: true })
     expect(s.calls.sort()).toEqual(
-      ['privy keys a1a1a1a1a1a1a1a1a1a1a1a1b', 'ping', `sepolia approver ${vault}`, `sepolia owner ${vault}`].sort(),
+      ['privy keys a1a1a1a1a1a1a1a1a1a1a1a1b', 'ping', `sepolia approver ${vault}`, `sepolia owner ${vault}`, 'mainnet chain id first'].sort(),
     )
   })
 
@@ -236,7 +253,8 @@ describe('bootCheck once a Base mainnet vault is deployed', () => {
   })
 
   it('stops when the mainnet RPC will not look events up, and says what that breaks', async () => {
-    const said = 'BASE_MAINNET_RPC did not answer an event lookup (eth_getLogs), which valuing a gift at its claim needs. Use an RPC endpoint that serves it.'
+    const said =
+      'BASE_MAINNET_RPC did not answer an event lookup (eth_getLogs), which valuing a gift at its claim needs. Use an RPC endpoint that serves it, or set BASE_MAINNET_RPC_FALLBACK to one that does.'
     const refused = services({ mainnetEventLookup: 'throw' })
     expect(await problemsWithVault(fullEnv, refused)).toEqual([said])
     expect(refused.calls).toContain(`mainnet logs ${mainnetVault.vault} 1 1`)
@@ -245,6 +263,36 @@ describe('bootCheck once a Base mainnet vault is deployed', () => {
     const none = services({ mainnetEventLookup: 'throw' })
     expect(await check(goodEnv, none)).toEqual({ ok: true })
     expect(none.calls.some((call) => call.startsWith('mainnet logs'))).toBe(false)
+  })
+
+  it('stops when the mainnet RPC will not simulate, and says what that breaks', async () => {
+    const said =
+      'BASE_MAINNET_RPC did not answer a simulation (eth_simulateV1), which pricing a gift before it is sent needs. Use an RPC endpoint that serves it, or set BASE_MAINNET_RPC_FALLBACK to one that does.'
+    const refused = services({ mainnetSimulation: 'throw' })
+    expect(await problemsWithVault(fullEnv, refused)).toEqual([said])
+    expect(refused.calls).toContain(`mainnet simulate nextGiftId ${mainnetVault.vault}`)
+    expect(await problemsWithVault(fullEnv, services({ mainnetSimulation: 'absent' }))).toEqual([said])
+    const none = services({ mainnetSimulation: 'throw' })
+    expect(await check(goodEnv, none)).toEqual({ ok: true })
+    expect(none.calls.some((call) => call.startsWith('mainnet simulate'))).toBe(false)
+  })
+
+  it('with a fallback endpoint set, asks each endpoint for its chain id on its own and probes through the pair', async () => {
+    const s = services()
+    expect(await withVault({ ...fullEnv, BASE_MAINNET_RPC_FALLBACK: FALLBACK_URL }, s)).toEqual({ ok: true })
+    expect(s.calls).toContain('mainnet chain id first')
+    expect(s.calls).toContain('mainnet chain id fallback')
+    expect(s.calls).toContain(`mainnet simulate nextGiftId ${mainnetVault.vault} with fallback`)
+    // Without one, nothing is asked of a second endpoint.
+    const alone = services()
+    await withVault(fullEnv, alone)
+    expect(alone.calls).not.toContain('mainnet chain id fallback')
+  })
+
+  it('stops on a fallback endpoint that is another chain, or that is not an https address', async () => {
+    const wrong = services({ fallbackChainId: 84532 })
+    expect(await problemsWithVault({ ...fullEnv, BASE_MAINNET_RPC_FALLBACK: FALLBACK_URL }, wrong)).toEqual(['BASE_MAINNET_RPC_FALLBACK reports chain id 84532, expected 8453.'])
+    expect(await problemsWithVault({ ...fullEnv, BASE_MAINNET_RPC_FALLBACK: 'http://plain.example' })).toContain('Environment variables malformed BASE_MAINNET_RPC_FALLBACK.')
   })
 
   it('asks for the mainnet keys only once there is a vault', async () => {

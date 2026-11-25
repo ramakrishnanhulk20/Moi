@@ -1,7 +1,7 @@
 // Not covered here: reading the project .env file from disk, which the scripts do before calling loadEnv,
 // and whether the keys belong to the live approver and relayer (prove-core-sepolia checks that on chain).
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_RELAYER_DAILY_CAP_WEI, DEFAULT_RELAYER_MAX_FEE_PER_GAS_WEI, loadEnv } from '../src/env.ts'
+import { DEFAULT_RELAYER_DAILY_CAP_WEI, DEFAULT_RELAYER_MAX_FEE_PER_GAS_WEI, loadEnv, loadMainnetReadEnv } from '../src/env.ts'
 
 const approverKey = `0x${'1a'.repeat(32)}`
 const relayerKey = `0x${'2b'.repeat(32)}`
@@ -76,4 +76,29 @@ describe('loadEnv', () => {
       )
     },
   )
+})
+
+describe('loadMainnetReadEnv and its fallback endpoint', () => {
+  const RPC = 'https://mainnet.example-rpc.test/key-in-path'
+
+  it('loads the endpoint alone, and treats a blank fallback as none', () => {
+    expect(loadMainnetReadEnv({ BASE_MAINNET_RPC: RPC })).toEqual({ BASE_MAINNET_RPC: RPC })
+    expect(loadMainnetReadEnv({ BASE_MAINNET_RPC: RPC, BASE_MAINNET_RPC_FALLBACK: '' })).toEqual({ BASE_MAINNET_RPC: RPC })
+  })
+
+  it('loads a fallback endpoint beside it', () => {
+    const second = 'https://second.example-rpc.test/'
+    expect(loadMainnetReadEnv({ BASE_MAINNET_RPC: RPC, BASE_MAINNET_RPC_FALLBACK: second })).toEqual({ BASE_MAINNET_RPC: RPC, BASE_MAINNET_RPC_FALLBACK: second })
+  })
+
+  it('names a fallback that is not an https address, and never prints either address', () => {
+    let message = ''
+    try {
+      loadMainnetReadEnv({ BASE_MAINNET_RPC: RPC, BASE_MAINNET_RPC_FALLBACK: 'http://plain.example/secret' })
+    } catch (error) {
+      message = error instanceof Error ? error.message : ''
+    }
+    expect(message).toBe('Environment variables malformed BASE_MAINNET_RPC_FALLBACK.')
+    expect(() => loadMainnetReadEnv({ BASE_MAINNET_RPC_FALLBACK: RPC })).toThrow('Environment variables missing BASE_MAINNET_RPC.')
+  })
 })

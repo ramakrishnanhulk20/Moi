@@ -34,7 +34,7 @@ import { z } from 'zod'
 import { giftVaultAbi } from '../src/abi/giftVault.ts'
 import { BASE_MAINNET_CHAIN_ID } from '../src/aero.ts'
 import { bootCheck } from '../src/boot.ts'
-import { assertChainId, chainFor, makePublicClient } from '../src/chain.ts'
+import { assertChainId, chainFor, makeMainnetClient, makePublicClient } from '../src/chain.ts'
 import { DECLARATION_V1_HASH, declarationHash } from '../src/declaration.ts'
 import { loadSepoliaDeployment } from '../src/deployment.ts'
 import { moiDomain, moiTypes } from '../src/eip712.ts'
@@ -158,7 +158,7 @@ async function main(): Promise<void> {
 
   const { vault, moistc: token, deployBlock } = loadSepoliaDeployment()
   const sepolia = makePublicClient('base-sepolia', env.BASE_SEPOLIA_RPC)
-  const mainnet = makePublicClient('base', mainnetEnv.BASE_MAINNET_RPC)
+  const mainnet = makeMainnetClient(mainnetEnv)
   await Promise.all([assertChainId(sepolia, SEPOLIA), assertChainId(mainnet, BASE_MAINNET_CHAIN_ID)])
   const domain = moiDomain(SEPOLIA, vault)
   const deployer = privateKeyToAccount(deployerKey.data as Hex)

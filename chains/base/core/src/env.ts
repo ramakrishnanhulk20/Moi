@@ -99,21 +99,37 @@ export function loadMainnetChainEnv(source: Record<string, string | undefined> =
   })
 }
 
-const mainnetReadSchema = z.object({ BASE_MAINNET_RPC: httpsUrl })
+// Blank is the same as unset, so an empty line in a settings file does not read as a malformed address.
+const optionalHttpsUrl = z
+  .string()
+  .optional()
+  .transform((value) => (value === '' ? undefined : value))
+  .pipe(httpsUrl.optional())
 
-export type MainnetReadEnv = Readonly<{ BASE_MAINNET_RPC: string }>
+const mainnetReadSchema = z.object({ BASE_MAINNET_RPC: httpsUrl, BASE_MAINNET_RPC_FALLBACK: optionalHttpsUrl })
+
+export type MainnetReadEnv = Readonly<{
+  BASE_MAINNET_RPC: string
+  /** A second Base mainnet endpoint, asked when the first refuses or fails a request. Optional. */
+  BASE_MAINNET_RPC_FALLBACK?: string
+}>
 
 const mainnetReadNames = Object.keys(mainnetReadSchema.shape) as Array<keyof MainnetReadEnv>
+const optionalMainnetReadNames: ReadonlySet<string> = new Set(['BASE_MAINNET_RPC_FALLBACK'])
 
 /**
- * Reads and checks the one setting the Base mainnet price and quote reads need. Kept apart from loadEnv so
- * a read-only job never has to load a private key. Throws naming the variable, never its value, because an
- * RPC URL can carry a provider key.
+ * Reads and checks the settings the Base mainnet price and quote reads need: the RPC endpoint, and an optional
+ * second one to fall back on. No single free endpoint serves every request the server makes (one refuses event
+ * lookups, another refuses simulations), so the pair covers what either alone would not. Kept apart from
+ * loadEnv so a read-only job never has to load a private key. Throws naming the variable, never its value,
+ * because an RPC URL can carry a provider key.
  */
 export function loadMainnetReadEnv(source: Record<string, string | undefined> = process.env): MainnetReadEnv {
-  const parsed = mainnetReadSchema.safeParse({ BASE_MAINNET_RPC: source.BASE_MAINNET_RPC })
-  if (!parsed.success) throw envError(mainnetReadNames, parsed.error.issues, source)
-  return Object.freeze({ BASE_MAINNET_RPC: parsed.data.BASE_MAINNET_RPC })
+  const picked = Object.fromEntries(mainnetReadNames.map((name) => [name, source[name]]))
+  const parsed = mainnetReadSchema.safeParse(picked)
+  if (!parsed.success) throw envError(mainnetReadNames, parsed.error.issues, source, optionalMainnetReadNames)
+  const fallback = parsed.data.BASE_MAINNET_RPC_FALLBACK
+  return Object.freeze({ BASE_MAINNET_RPC: parsed.data.BASE_MAINNET_RPC, ...(fallback === undefined ? {} : { BASE_MAINNET_RPC_FALLBACK: fallback }) })
 }
 
 const storeSchema = z.object({

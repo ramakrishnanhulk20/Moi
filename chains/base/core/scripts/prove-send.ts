@@ -24,7 +24,7 @@ import { z } from 'zod'
 import { erc20Abi } from '../src/abi/erc20.ts'
 import { BASE_MAINNET_CHAIN_ID } from '../src/aero.ts'
 import { BUILDER_CODE, carriesBuilderCode, DATA_SUFFIX } from '../src/builderCode.ts'
-import { assertChainId, makePublicClient } from '../src/chain.ts'
+import { assertChainId, makeMainnetClient, makePublicClient } from '../src/chain.ts'
 import { clientAddressKeys } from '../src/clientAddress.ts'
 import { DECLARATION_V1_HASH } from '../src/declaration.ts'
 import { loadSepoliaDeployment } from '../src/deployment.ts'
@@ -88,7 +88,7 @@ async function main(): Promise<void> {
 
   const deployment = loadSepoliaDeployment()
   const sepolia = makePublicClient('base-sepolia', sepoliaRpc.data)
-  const mainnet = makePublicClient('base', mainnetEnv.BASE_MAINNET_RPC)
+  const mainnet = makeMainnetClient(mainnetEnv)
   await assertChainId(sepolia, BASE_SEPOLIA_CHAIN_ID)
   await assertChainId(mainnet, BASE_MAINNET_CHAIN_ID)
   console.log(`prove-send: store prefix ${prefix} (deleted at the end). Simulations only; nothing is sent on chain.`)

@@ -1,5 +1,5 @@
 import 'server-only'
-import { makePublicClient } from '@moi/base/chain'
+import { makeMainnetClient } from '@moi/base/chain'
 import { loadMainnetReadEnv } from '@moi/base/env'
 import { listStocks, type StockList, type StockListReader } from '@moi/base/stockList'
 
@@ -20,7 +20,7 @@ export function cachedStocks(now: number = Date.now()): Promise<StockList> {
   if (cached !== undefined && now - cached.at < STOCKS_FRESH_MS) return cached.value
   // viem's client is a superset of the few calls listStocks makes; its generic multicall types do not line up
   // with that narrow shape, so the client is handed over as the reader it is.
-  reader ??= makePublicClient('base', loadMainnetReadEnv(process.env).BASE_MAINNET_RPC) as unknown as StockListReader
+  reader ??= makeMainnetClient(loadMainnetReadEnv(process.env)) as unknown as StockListReader
   const entry = { at: now, value: listStocks({ mainnetClient: reader }) }
   cached = entry
   void entry.value.then((list) => {

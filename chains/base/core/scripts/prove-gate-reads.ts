@@ -24,7 +24,7 @@ import { z } from 'zod'
 import { giftVaultAbi } from '../src/abi/giftVault.ts'
 import { BASE_MAINNET_CHAIN_ID } from '../src/aero.ts'
 import { decideApproval, type ApprovalDecision } from '../src/approver.ts'
-import { assertChainId, chainFor, makePublicClient } from '../src/chain.ts'
+import { assertChainId, chainFor, makeMainnetClient, makePublicClient } from '../src/chain.ts'
 import { loadSepoliaDeployment, sepoliaRecordPath } from '../src/deployment.ts'
 import { moiDomain, moiTypes } from '../src/eip712.ts'
 import { loadEnv, loadMainnetReadEnv, loadStoreEnv } from '../src/env.ts'
@@ -92,7 +92,7 @@ async function main(): Promise<void> {
   const { vault, moistc } = loadSepoliaDeployment()
   const { moistbc } = SEPOLIA_TEST_TOKENS
 
-  const mainnet = makePublicClient('base', mainnetEnv.BASE_MAINNET_RPC)
+  const mainnet = makeMainnetClient(mainnetEnv)
   const client = makePublicClient('base-sepolia', env.BASE_SEPOLIA_RPC)
   await Promise.all([assertChainId(mainnet, BASE_MAINNET_CHAIN_ID), assertChainId(client, BASE_SEPOLIA_CHAIN_ID)])
 

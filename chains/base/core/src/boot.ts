@@ -3,7 +3,7 @@ import { isAddress, isAddressEqual, type Address } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { giftVaultAbi } from './abi/giftVault.ts'
 import { BASE_MAINNET_CHAIN_ID } from './aero.ts'
-import { makePublicClient } from './chain.ts'
+import { makeMainnetClient, makePublicClient } from './chain.ts'
 import { loadMainnetDeployment, loadSepoliaDeployment, type MainnetDeployment } from './deployment.ts'
 import {
   loadEnv,
@@ -30,6 +30,10 @@ type EventReader = Readonly<{
   getLogs: (args: { address: Address; fromBlock: bigint; toBlock: bigint }) => Promise<unknown>
 }>
 
+type Simulator = Readonly<{
+  simulateCalls: (args: { calls: readonly [{ to: Address; abi: typeof giftVaultAbi; functionName: 'nextGiftId' }] }) => Promise<unknown>
+}>
+
 type VaultReader = Readonly<{
   getChainId: () => Promise<number>
   readContract: (args: {
@@ -44,8 +48,11 @@ export type BootConnectors = Readonly<{
   privy: (env: IdentityEnv) => { loadKeys: () => Promise<unknown> }
   store: (env: StoreEnv) => { ping: () => Promise<unknown> }
   sepolia: (rpcUrl: string) => VaultReader
-  /** The vault reads and the event lookup are asked for only once a mainnet vault is deployed. */
-  mainnet: (rpcUrl: string) => Pick<VaultReader, 'getChainId'> & Partial<Pick<VaultReader, 'readContract'> & EventReader>
+  /**
+   * One Base mainnet endpoint, or with `fallbackUrl` the pair the server reads through. The vault reads, the
+   * event lookup and the simulation are asked for only once a mainnet vault is deployed.
+   */
+  mainnet: (rpcUrl: string, fallbackUrl?: string) => Pick<VaultReader, 'getChainId'> & Partial<Pick<VaultReader, 'readContract'> & EventReader & Simulator>
 }>
 
 export const defaultConnectors: BootConnectors = Object.freeze({
@@ -57,7 +64,10 @@ export const defaultConnectors: BootConnectors = Object.freeze({
     return redis
   },
   sepolia: (rpcUrl: string) => makePublicClient('base-sepolia', rpcUrl) as unknown as VaultReader,
-  mainnet: (rpcUrl: string) => makePublicClient('base', rpcUrl) as unknown as VaultReader & EventReader,
+  mainnet: (rpcUrl: string, fallbackUrl?: string) =>
+    makeMainnetClient({ BASE_MAINNET_RPC: rpcUrl, ...(fallbackUrl === undefined ? {} : { BASE_MAINNET_RPC_FALLBACK: fallbackUrl }) }) as unknown as VaultReader &
+      EventReader &
+      Simulator,
 })
 
 /**
@@ -71,10 +81,12 @@ export const defaultConnectors: BootConnectors = Object.freeze({
  * - Privy's signing keys for our app id load, which shows the id names a real Privy app and Privy can be
  *   reached;
  * - the store answers PING;
- * - each RPC reports its expected chain id: 84532 for Base Sepolia, 8453 for Base mainnet;
+ * - each RPC reports its expected chain id: 84532 for Base Sepolia, 8453 for Base mainnet, and the mainnet
+ *   fallback endpoint, when one is set, is asked on its own;
  * - the Base Sepolia vault's approver is our approver key, and its owner is neither key the server holds;
- * - once `mainnet` names a deployed Base mainnet vault: the mainnet RPC answers an event lookup (eth_getLogs),
- *   which valuing a gift at its claim needs and some public nodes refuse; that vault's approver is our mainnet
+ * - once `mainnet` names a deployed Base mainnet vault: the mainnet RPC, with its fallback, answers an event
+ *   lookup (eth_getLogs), which valuing a gift at its claim needs, and a simulation (eth_simulateV1), which
+ *   pricing a gift before it is sent needs; each is refused by some free endpoint; that vault's approver is our mainnet
  *   approver key, its owner is neither mainnet key the server holds, and our mainnet relayer key is the relayer
  *   the deploy named.
  * Each outside check fails after BOOT_CHECK_TIMEOUT_MS.
@@ -188,23 +200,36 @@ async function checkMainnet(
   deployment: MainnetDeployment | null,
   keys: MainnetChainEnv | undefined,
 ): Promise<string[]> {
-  let client: ReturnType<BootConnectors['mainnet']>
-  try {
-    client = connectors.mainnet(env.BASE_MAINNET_RPC)
-    const chainId = await withTimeout(client.getChainId())
-    if (chainId !== BASE_MAINNET_CHAIN_ID) return [`BASE_MAINNET_RPC reports chain id ${chainId}, expected ${BASE_MAINNET_CHAIN_ID}.`]
-  } catch {
-    return ['BASE_MAINNET_RPC did not answer for its chain id.']
+  // Each endpoint is asked on its own: through the pair, a fallback on another chain would hide behind the first.
+  const endpoints: Array<readonly [string, string]> = [['BASE_MAINNET_RPC', env.BASE_MAINNET_RPC]]
+  if (env.BASE_MAINNET_RPC_FALLBACK !== undefined) endpoints.push(['BASE_MAINNET_RPC_FALLBACK', env.BASE_MAINNET_RPC_FALLBACK])
+  for (const [name, url] of endpoints) {
+    try {
+      const chainId = await withTimeout(connectors.mainnet(url).getChainId())
+      if (chainId !== BASE_MAINNET_CHAIN_ID) return [`${name} reports chain id ${chainId}, expected ${BASE_MAINNET_CHAIN_ID}.`]
+    } catch {
+      return [`${name} did not answer for its chain id.`]
+    }
   }
   if (deployment === null) return []
+  const client = connectors.mainnet(env.BASE_MAINNET_RPC, env.BASE_MAINNET_RPC_FALLBACK)
   const problems: string[] = []
+  const remedy = 'Use an RPC endpoint that serves it, or set BASE_MAINNET_RPC_FALLBACK to one that does.'
   // A claim is valued at the block its gift was created in, and that block is confirmed by the vault's own
   // event there. A node that will not look events up fails every mainnet claim, so the server says so now.
   try {
     if (client.getLogs === undefined) throw new Error('no event lookup')
     await withTimeout(client.getLogs({ address: deployment.vault, fromBlock: deployment.deployBlock, toBlock: deployment.deployBlock }))
   } catch {
-    problems.push('BASE_MAINNET_RPC did not answer an event lookup (eth_getLogs), which valuing a gift at its claim needs. Use an RPC endpoint that serves it.')
+    problems.push(`BASE_MAINNET_RPC did not answer an event lookup (eth_getLogs), which valuing a gift at its claim needs. ${remedy}`)
+  }
+  // A gift is tried out whole, purchase and all, before a sender is handed anything to sign. A node that will
+  // not simulate fails every send.
+  try {
+    if (client.simulateCalls === undefined) throw new Error('no simulation')
+    await withTimeout(client.simulateCalls({ calls: [{ to: deployment.vault, abi: giftVaultAbi, functionName: 'nextGiftId' }] }))
+  } catch {
+    problems.push(`BASE_MAINNET_RPC did not answer a simulation (eth_simulateV1), which pricing a gift before it is sent needs. ${remedy}`)
   }
   // Its keys failed to load and are already named among the problems.
   if (keys === undefined) return problems

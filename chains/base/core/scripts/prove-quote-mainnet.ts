@@ -16,7 +16,7 @@ import { BASE_MAINNET_CHAIN_ID, verifyStock } from '../src/aero.ts'
 import { b20TokenAbi } from '../src/abi/b20.ts'
 import { tokenAllows } from '../src/b20.ts'
 import { BUILDER_CODE, carriesBuilderCode, DATA_SUFFIX } from '../src/builderCode.ts'
-import { assertChainId, makePublicClient } from '../src/chain.ts'
+import { assertChainId, makeMainnetClient, makePublicClient } from '../src/chain.ts'
 import { loadMainnetReadEnv } from '../src/env.ts'
 import {
   judgeGiftPrice,
@@ -198,7 +198,7 @@ async function proveQuote(client: Client, stock: Stock, usdcIn: bigint): Promise
 
 async function main(): Promise<void> {
   const env = loadMainnetReadEnv(readProjectEnv())
-  const client = makePublicClient('base', env.BASE_MAINNET_RPC)
+  const client = makeMainnetClient(env)
   await assertChainId(client, BASE_MAINNET_CHAIN_ID)
   const head = await client.getBlockNumber({ cacheTime: 0 })
   console.log(
