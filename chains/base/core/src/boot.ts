@@ -26,6 +26,10 @@ export type BootResult = { ok: true } | { ok: false; problems: string[] }
 /** Each outside check gives up after this long and counts as failed. */
 export const BOOT_CHECK_TIMEOUT_MS = 10_000
 
+type EventReader = Readonly<{
+  getLogs: (args: { address: Address; fromBlock: bigint; toBlock: bigint }) => Promise<unknown>
+}>
+
 type VaultReader = Readonly<{
   getChainId: () => Promise<number>
   readContract: (args: {
@@ -40,8 +44,8 @@ export type BootConnectors = Readonly<{
   privy: (env: IdentityEnv) => { loadKeys: () => Promise<unknown> }
   store: (env: StoreEnv) => { ping: () => Promise<unknown> }
   sepolia: (rpcUrl: string) => VaultReader
-  /** The vault reads are asked for only once a mainnet vault is deployed. */
-  mainnet: (rpcUrl: string) => Pick<VaultReader, 'getChainId'> & Partial<Pick<VaultReader, 'readContract'>>
+  /** The vault reads and the event lookup are asked for only once a mainnet vault is deployed. */
+  mainnet: (rpcUrl: string) => Pick<VaultReader, 'getChainId'> & Partial<Pick<VaultReader, 'readContract'> & EventReader>
 }>
 
 export const defaultConnectors: BootConnectors = Object.freeze({
@@ -53,7 +57,7 @@ export const defaultConnectors: BootConnectors = Object.freeze({
     return redis
   },
   sepolia: (rpcUrl: string) => makePublicClient('base-sepolia', rpcUrl) as unknown as VaultReader,
-  mainnet: (rpcUrl: string) => makePublicClient('base', rpcUrl) as unknown as VaultReader,
+  mainnet: (rpcUrl: string) => makePublicClient('base', rpcUrl) as unknown as VaultReader & EventReader,
 })
 
 /**
@@ -69,8 +73,10 @@ export const defaultConnectors: BootConnectors = Object.freeze({
  * - the store answers PING;
  * - each RPC reports its expected chain id: 84532 for Base Sepolia, 8453 for Base mainnet;
  * - the Base Sepolia vault's approver is our approver key, and its owner is neither key the server holds;
- * - once `mainnet` names a deployed Base mainnet vault: that vault's approver is our mainnet approver key, its
- *   owner is neither mainnet key the server holds, and our mainnet relayer key is the relayer the deploy named.
+ * - once `mainnet` names a deployed Base mainnet vault: the mainnet RPC answers an event lookup (eth_getLogs),
+ *   which valuing a gift at its claim needs and some public nodes refuse; that vault's approver is our mainnet
+ *   approver key, its owner is neither mainnet key the server holds, and our mainnet relayer key is the relayer
+ *   the deploy named.
  * Each outside check fails after BOOT_CHECK_TIMEOUT_MS.
  * Not covered: that the Privy app has identity tokens switched on, which only a real sign-in shows; that the
  * vault's owner is the wallet meant to own it, which the server cannot know; and the relayer's balance.
@@ -190,13 +196,22 @@ async function checkMainnet(
   } catch {
     return ['BASE_MAINNET_RPC did not answer for its chain id.']
   }
-  // No vault yet, or its keys failed to load and are already named among the problems.
-  if (deployment === null || keys === undefined) return []
+  if (deployment === null) return []
+  const problems: string[] = []
+  // A claim is valued at the block its gift was created in, and that block is confirmed by the vault's own
+  // event there. A node that will not look events up fails every mainnet claim, so the server says so now.
+  try {
+    if (client.getLogs === undefined) throw new Error('no event lookup')
+    await withTimeout(client.getLogs({ address: deployment.vault, fromBlock: deployment.deployBlock, toBlock: deployment.deployBlock }))
+  } catch {
+    problems.push('BASE_MAINNET_RPC did not answer an event lookup (eth_getLogs), which valuing a gift at its claim needs. Use an RPC endpoint that serves it.')
+  }
+  // Its keys failed to load and are already named among the problems.
+  if (keys === undefined) return problems
   const ours = {
     approver: privateKeyToAccount(keys.BASE_MAINNET_APPROVER_KEY).address,
     relayer: privateKeyToAccount(keys.BASE_MAINNET_RELAYER_KEY).address,
   }
-  const problems: string[] = []
   if (!isAddressEqual(ours.relayer, deployment.relayer)) {
     problems.push(`BASE_MAINNET_RELAYER_KEY (${ours.relayer}) is not the relayer the mainnet deploy named (${deployment.relayer}).`)
   }

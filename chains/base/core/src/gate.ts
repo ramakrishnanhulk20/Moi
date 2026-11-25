@@ -19,6 +19,7 @@ import { clientAddressKeys, type ClientAddressKeys } from './clientAddress.ts'
 import { countryDecision, readPlatformCountry } from './country.ts'
 import { DECLARATION_V1_HASH } from './declaration.ts'
 import { claimDigest, moiDomain, recoverStrict } from './eip712.ts'
+import { failureKind } from './failure.ts'
 import { checkSignIn, MAX_IDENTITY_TOKEN_LENGTH, tokenLooksValid, type SignInVerifier } from './identity.ts'
 import { checkLimits, type Limiter, type Limiters } from './ratelimit.ts'
 import {
@@ -307,8 +308,9 @@ export async function handleClaimRequest(deps: GateDeps, input: unknown, meta: G
   let result: GateResult
   try {
     result = await runChecks(deps, input, meta, trail)
-  } catch {
-    trail.detail = 'unexpected_failure'
+  } catch (error) {
+    // The kind of failure only, for whoever reads the log: never its message, which can carry an RPC address.
+    trail.detail = `unexpected_failure: ${failureKind(error)}`
     result = { kind: 'refused', code: trail.onThrow }
   }
   const reply = publicResult(result, trail)

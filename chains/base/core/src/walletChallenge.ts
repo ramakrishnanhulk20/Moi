@@ -1,6 +1,7 @@
 import { getAddress, isAddress, isAddressEqual, maxUint256, zeroAddress, type Address } from 'viem'
 import { z } from 'zod'
 import { countryDecision, readPlatformCountry } from './country.ts'
+import { failureKind } from './failure.ts'
 import { ALREADY_COUNTED, clientKeysOf, isPublicCode, type GateChainId, type GateDeps, type GateNetwork } from './gate.ts'
 import { checkSignIn, MAX_IDENTITY_TOKEN_LENGTH, tokenLooksValid } from './identity.ts'
 import { checkLimits } from './ratelimit.ts'
@@ -87,8 +88,9 @@ export async function handleWalletChallengeRequest(
   let result: WalletChallengeResult
   try {
     result = await runChecks(deps, input, meta, keys?.aggregate, trail)
-  } catch {
-    trail.detail = 'unexpected_failure'
+  } catch (error) {
+    // The kind of failure only, for whoever reads the log: never its message, which can carry an RPC address.
+    trail.detail = `unexpected_failure: ${failureKind(error)}`
     result = { kind: 'refused', code: trail.onThrow }
   }
   // Rebuilt field by field, so nothing a module added to its answer reaches the caller.

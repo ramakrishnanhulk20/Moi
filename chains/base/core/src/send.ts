@@ -23,6 +23,7 @@ import { clientAddressKeys, type ClientAddressKeys } from './clientAddress.ts'
 import { countryDecision, readPlatformCountry } from './country.ts'
 import { DECLARATION_V1_HASH } from './declaration.ts'
 import { keyProofDigest, moiDomain, recoverStrict } from './eip712.ts'
+import { failureKind } from './failure.ts'
 import { isGateToken } from './gateTokens.ts'
 import {
   POOL_GAP_LIMIT_BPS,
@@ -289,8 +290,9 @@ export async function prepareGift(deps: SendDeps, input: unknown, meta: SendMeta
   let result: SendResult
   try {
     result = await prepare(deps, input, meta, trail)
-  } catch {
-    trail.detail = 'unexpected_failure'
+  } catch (error) {
+    // The kind of failure only, for whoever reads the log: never its message, which can carry an RPC address.
+    trail.detail = `unexpected_failure: ${failureKind(error)}`
     result = { kind: 'refuse', code: 'upstream_error' }
   }
   const event = result.kind === 'bundle' ? 'send_bundled' : result.code === 'vault_not_deployed' ? 'send_no_vault' : 'send_refused'

@@ -1318,7 +1318,7 @@ describe('handleClaimRequest: the store and the relayer', () => {
     })
     expect(result).toEqual(refusedWith('blocked_place'))
     expect(w.logs).toEqual([
-      { event: 'claim_refused', code: 'blocked_place', detail: 'unexpected_failure', clientKey: CLIENT_IP, chainId: SEPOLIA, giftId: '12' },
+      { event: 'claim_refused', code: 'blocked_place', detail: 'unexpected_failure: TypeError', clientKey: CLIENT_IP, chainId: SEPOLIA, giftId: '12' },
     ])
   })
 })

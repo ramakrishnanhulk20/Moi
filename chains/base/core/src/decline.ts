@@ -4,6 +4,7 @@ import type { MainnetReader } from './aero.ts'
 import { assertChainId } from './chain.ts'
 import { clientAddressKeys } from './clientAddress.ts'
 import { declineDigest, moiDomain, recoverStrict } from './eip712.ts'
+import { failureKind } from './failure.ts'
 import { isPublicCode, type GateChainId, type GateNetwork } from './gate.ts'
 import { checkLimits, type Limiters } from './ratelimit.ts'
 import { relayDecline, withRelayerLock, type RelayerDeps, type RelayRefusalCode } from './relayer.ts'
@@ -98,8 +99,9 @@ export async function handleDeclineRequest(deps: DeclineDeps, input: unknown, me
   let result: DeclineResult
   try {
     result = await runChecks(deps, input, trail)
-  } catch {
-    trail.detail = 'unexpected_failure'
+  } catch (error) {
+    // The kind of failure only, for whoever reads the log: never its message, which can carry an RPC address.
+    trail.detail = `unexpected_failure: ${failureKind(error)}`
     result = { kind: 'refused', code: trail.onThrow }
   }
   const reply = publicResult(result, trail)

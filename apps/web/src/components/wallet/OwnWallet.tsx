@@ -18,6 +18,8 @@ const SETTINGS: PrivyClientConfig = {
     accentColor: '#F2B13D',
     logo: '/v-mark.svg',
     walletChainType: 'ethereum-only',
+    // Wallets are the only way in here, so they are what the list opens on. Privy warns on every render otherwise.
+    showWalletLoginFirst: true,
   },
 }
 

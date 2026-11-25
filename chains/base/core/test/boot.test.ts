@@ -51,6 +51,7 @@ type Services = {
   mainnetApprover: unknown
   mainnetOwner: unknown
   mainnetVaultReads: 'answer' | 'throw' | 'absent'
+  mainnetEventLookup: 'answer' | 'throw' | 'absent'
   calls: string[]
 }
 
@@ -65,6 +66,7 @@ function services(overrides: Partial<Services> = {}): Services {
     mainnetApprover,
     mainnetOwner: owner,
     mainnetVaultReads: 'answer',
+    mainnetEventLookup: 'answer',
     calls: [],
     ...overrides,
   }
@@ -93,6 +95,15 @@ function connectors(s: Services): BootConnectors {
     }),
     mainnet: () => ({
       getChainId: async () => s.mainnetChainId,
+      ...(s.mainnetEventLookup === 'absent'
+        ? {}
+        : {
+            getLogs: async ({ address, fromBlock, toBlock }: { address: Address; fromBlock: bigint; toBlock: bigint }) => {
+              s.calls.push(`mainnet logs ${address} ${fromBlock} ${toBlock}`)
+              if (s.mainnetEventLookup === 'throw') throw new Error('429 https://mainnet.example-rpc.test/key-in-path')
+              return []
+            },
+          }),
       ...(s.mainnetVaultReads === 'absent'
         ? {}
         : {
@@ -224,6 +235,18 @@ describe('bootCheck once a Base mainnet vault is deployed', () => {
     expect(s.calls).toContain(`mainnet owner ${mainnetVault.vault}`)
   })
 
+  it('stops when the mainnet RPC will not look events up, and says what that breaks', async () => {
+    const said = 'BASE_MAINNET_RPC did not answer an event lookup (eth_getLogs), which valuing a gift at its claim needs. Use an RPC endpoint that serves it.'
+    const refused = services({ mainnetEventLookup: 'throw' })
+    expect(await problemsWithVault(fullEnv, refused)).toEqual([said])
+    expect(refused.calls).toContain(`mainnet logs ${mainnetVault.vault} 1 1`)
+    expect(await problemsWithVault(fullEnv, services({ mainnetEventLookup: 'absent' }))).toEqual([said])
+    // It is asked of the vault's own deploy block, and never before there is a vault.
+    const none = services({ mainnetEventLookup: 'throw' })
+    expect(await check(goodEnv, none)).toEqual({ ok: true })
+    expect(none.calls.some((call) => call.startsWith('mainnet logs'))).toBe(false)
+  })
+
   it('asks for the mainnet keys only once there is a vault', async () => {
     expect(await check(goodEnv)).toEqual({ ok: true })
     const problems = await problemsWithVault(goodEnv)
@@ -233,7 +256,7 @@ describe('bootCheck once a Base mainnet vault is deployed', () => {
   it('does not read the vault with keys that did not load', async () => {
     const s = services()
     await problemsWithVault({ ...fullEnv, BASE_MAINNET_RELAYER_KEY: '0x1234' }, s)
-    expect(s.calls.some((call) => call.startsWith('mainnet'))).toBe(false)
+    expect(s.calls.some((call) => call.startsWith('mainnet approver') || call.startsWith('mainnet owner'))).toBe(false)
   })
 
   it('refuses one key doing two jobs, on mainnet or across the two networks', async () => {
