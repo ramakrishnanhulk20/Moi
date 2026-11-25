@@ -2,17 +2,17 @@ import { erc20Abi, formatUnits, getAddress, isAddress, zeroAddress, type Address
 import { privateKeyToAccount } from "viem/accounts";
 import { bsc } from "viem/chains";
 import { z } from "zod";
-import { parseAmount } from "../amounts.js";
-import { SLIPPAGE_BPS } from "../buy.js";
-import { assertChain, CHAIN_ID, readTokenInfo, USDT } from "../chain.js";
-import { checkApproveTx, EXPECTED_ROUTER } from "../checks.js";
-import { buildApproveVaultTx, buildCreateGiftTx, defaultExpiry, MAX_GIFT_USD, readGiftIdFromReceipt, type UnsignedTx } from "../create.js";
-import { giftVaultAbi } from "../generated/giftVaultAbi.js";
-import { buildLink, MAX_NOTE_PLAINTEXT_BYTES, newClaimKey, parseClaimKey, parseGiftId, sealNote, signKeyProof } from "../gift.js";
-import type { QuoteErrorCode } from "../quote.js";
-import { readGift, readListedTokens } from "../vault.js";
-import { canonicalOrigin, PAYMENT_SIGNATURE_HEADER, WRAP_ASSETS, type WrapErrorCode } from "../wrap.js";
-import { buildPayment, decodePaymentRequired, PaymentRequestError, permit2ApprovalTx, pickRequirement, WRAP_FEE_CEILING_USD, type WalletSigner } from "./x402.js";
+import { parseAmount } from "../amounts.ts";
+import { SLIPPAGE_BPS } from "../buy.ts";
+import { assertChain, CHAIN_ID, readTokenInfo, USDT } from "../chain.ts";
+import { checkApproveTx, EXPECTED_ROUTER } from "../checks.ts";
+import { buildApproveVaultTx, buildCreateGiftTx, defaultExpiry, MAX_GIFT_USD, readGiftIdFromReceipt, type UnsignedTx } from "../create.ts";
+import { giftVaultAbi } from "../generated/giftVaultAbi.ts";
+import { buildLink, MAX_NOTE_PLAINTEXT_BYTES, newClaimKey, parseClaimKey, parseGiftId, sealNote, signKeyProof } from "../gift.ts";
+import type { QuoteErrorCode } from "../quote.ts";
+import { readGift, readListedTokens } from "../vault.ts";
+import { canonicalOrigin, PAYMENT_SIGNATURE_HEADER, WRAP_ASSETS, type WrapErrorCode } from "../wrap.ts";
+import { buildPayment, decodePaymentRequired, PaymentRequestError, permit2ApprovalTx, pickRequirement, WRAP_FEE_CEILING_USD, type WalletSigner } from "./x402.ts";
 
 /** What every browser flow needs to reach Moi's own API: the page's fetch and Moi's origin. */
 export type MoiApi = { fetch: typeof fetch; origin: string };

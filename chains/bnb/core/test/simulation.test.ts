@@ -2,8 +2,8 @@
 // simulation and inclusion. The fixture is a real recorded response; this file proves how we read it.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { NVDAB, USDT } from "../src/chain.js";
-import { checkSwapSimulation } from "../src/checks.js";
+import { NVDAB, USDT } from "../src/chain.ts";
+import { checkSwapSimulation } from "../src/checks.ts";
 
 type Change = { contractAddress: string; tokenType: string; change: string; owner: string };
 type Sim = { status: string; failReason: string | null; balanceChanges: Change[]; allowanceChanges: Record<string, string>[] };

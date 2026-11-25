@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { parseLink } from "@moi/bnb/src/gift.js";
-import { GiftError } from "./errors.js";
+import { parseLink } from "@moi/bnb/src/gift.ts";
+import { GiftError } from "./errors.ts";
 
 // A link file is one short line; anything far bigger is not ours and is left alone.
 const MAX_LINK_FILE_BYTES = 4_096;

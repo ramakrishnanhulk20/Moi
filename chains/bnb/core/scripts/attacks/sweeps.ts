@@ -2,10 +2,10 @@
 // what left the server, and what the store kept.
 import { createHash } from "node:crypto";
 import { getAddress, slice, toFunctionSelector } from "viem";
-import { giftVaultAbi } from "../../src/generated/giftVaultAbi.js";
-import type { Fork } from "./fork.js";
-import { JUDGE_CODE, type Server } from "./server.js";
-import { verdict, type Attack } from "./verdict.js";
+import { giftVaultAbi } from "../../src/generated/giftVaultAbi.ts";
+import type { Fork } from "./fork.ts";
+import { JUDGE_CODE, type Server } from "./server.ts";
+import { verdict, type Attack } from "./verdict.ts";
 
 const claimFunction = giftVaultAbi.find((item) => item.type === "function" && item.name === "claim");
 if (claimFunction === undefined) throw new Error("The generated GiftVault ABI has no claim function.");

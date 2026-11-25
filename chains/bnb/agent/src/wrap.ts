@@ -1,13 +1,13 @@
-import { parseAmount } from "@moi/bnb/src/amounts.js";
-import { parseGiftId } from "@moi/bnb/src/gift.js";
-import { readGift } from "@moi/bnb/src/vault.js";
-import { WRAP_ASSETS, type WrapAsset } from "@moi/bnb/src/wrap.js";
+import { parseAmount } from "@moi/bnb/src/amounts.ts";
+import { parseGiftId } from "@moi/bnb/src/gift.ts";
+import { readGift } from "@moi/bnb/src/vault.ts";
+import { WRAP_ASSETS, type WrapAsset } from "@moi/bnb/src/wrap.ts";
 import { formatUnits, type Hex } from "viem";
 import { z } from "zod";
-import { sameAddress, sleep } from "./checks.js";
-import { GiftCancelled, GiftError, WrapStillSettling } from "./errors.js";
-import type { GiftDeps } from "./gift.js";
-import { clearUnwrappedMarker } from "./linkfile.js";
+import { sameAddress, sleep } from "./checks.ts";
+import { GiftCancelled, GiftError, WrapStillSettling } from "./errors.ts";
+import type { GiftDeps } from "./gift.ts";
+import { clearUnwrappedMarker } from "./linkfile.ts";
 
 /** What the wrap step needs: no link directory and never the claim key. */
 export type WrapDeps = Pick<GiftDeps, "baw" | "client" | "pinned" | "fetchImpl" | "confirm" | "log">;

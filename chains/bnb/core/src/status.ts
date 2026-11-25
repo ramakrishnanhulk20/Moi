@@ -1,8 +1,8 @@
 import { formatUnits, parseAbi, type Address, type Hex, type PublicClient } from "viem";
-import { readTokenInfo, UI_MULTIPLIER_ONE } from "./chain.js";
-import { parseGiftId } from "./gift.js";
-import { clipText } from "./stocks.js";
-import { readGift, readSenderIsCompliant, type GiftState } from "./vault.js";
+import { readTokenInfo, UI_MULTIPLIER_ONE } from "./chain.ts";
+import { parseGiftId } from "./gift.ts";
+import { clipText } from "./stocks.ts";
+import { readGift, readSenderIsCompliant, type GiftState } from "./vault.ts";
 
 export type GiftStatusErrorCode = "bad_gift_id" | "not_found" | "chain_unavailable";
 

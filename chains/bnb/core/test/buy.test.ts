@@ -4,10 +4,10 @@ import { readFileSync } from "node:fs";
 import { createPublicClient, custom, encodeAbiParameters, maxUint256, toFunctionSelector, type PublicClient } from "viem";
 import { bsc } from "viem/chains";
 import { describe, expect, it } from "vitest";
-import { BuyRefusedError, planBuy } from "../src/buy.js";
-import { NVDAB } from "../src/chain.js";
-import { EXPECTED_ROUTER } from "../src/checks.js";
-import type { ApiPath, Web3Api } from "../src/web3api.js";
+import { BuyRefusedError, planBuy } from "../src/buy.ts";
+import { NVDAB } from "../src/chain.ts";
+import { EXPECTED_ROUTER } from "../src/checks.ts";
+import type { ApiPath, Web3Api } from "../src/web3api.ts";
 
 const fx = JSON.parse(readFileSync(new URL("./fixtures/plan-buy.json", import.meta.url), "utf8"));
 const ONE = 10n ** 18n;

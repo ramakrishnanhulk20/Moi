@@ -8,10 +8,10 @@ export {
   permit2ApprovalTx,
   pickRequirement,
   WRAP_FEE_CEILING_USD,
-} from "./x402.js";
-export type { BuiltPayment, PaymentRequired, Permit2Approval, WalletSigner } from "./x402.js";
+} from "./x402.ts";
+export type { BuiltPayment, PaymentRequired, Permit2Approval, WalletSigner } from "./x402.ts";
 
-export { callMoi, errorCodeOf, moiErrorText, recoverPendingGift, sendGift, SendGiftError, wrapGift } from "./send.js";
+export { callMoi, errorCodeOf, moiErrorText, recoverPendingGift, sendGift, SendGiftError, wrapGift } from "./send.ts";
 export type {
   MoiApi,
   MoiReply,
@@ -23,9 +23,9 @@ export type {
   WrapFee,
   WrapGiftDeps,
   WrapStep,
-} from "./send.js";
+} from "./send.ts";
 
-export { claimGift, ClaimFlowError, confirmClaimed, loadGift, readLinkFromLocation } from "./claim.js";
-export type { ClaimFlowErrorCode, GiftView, LoadedGift } from "./claim.js";
+export { claimGift, ClaimFlowError, confirmClaimed, loadGift, readLinkFromLocation } from "./claim.ts";
+export type { ClaimFlowErrorCode, GiftView, LoadedGift } from "./claim.ts";
 
-export { claimJudgeGift } from "./judge.js";
+export { claimJudgeGift } from "./judge.ts";

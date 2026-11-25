@@ -3,6 +3,10 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "exports": {
+    "./*": "./src/*.ts",
+    "./src/*": "./src/*"
+  },
   "engines": {
     "node": ">=22.0.0"
   },

@@ -1,8 +1,8 @@
 import { getAddress, recoverTypedDataAddress, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
 import { z } from "zod";
-import { CHAIN_ID } from "./chain.js";
-import { checkEligibility } from "./eligibility.js";
-import { CLAIM_TYPES, claimDomain, parseGiftId } from "./gift.js";
+import { CHAIN_ID } from "./chain.ts";
+import { checkEligibility } from "./eligibility.ts";
+import { CLAIM_TYPES, claimDomain, parseGiftId } from "./gift.ts";
 import {
   ClaimRefusedError,
   DailyCapReachedError,
@@ -10,10 +10,10 @@ import {
   RelayerBusyError,
   RelayerInputError,
   type createRelayer,
-} from "./relayer.js";
-import { StoreError, type KvStore } from "./store.js";
-import { readGift, readSenderIsCompliant, type VaultErrorName } from "./vault.js";
-import { isWrapped } from "./wrap.js";
+} from "./relayer.ts";
+import { StoreError, type KvStore } from "./store.ts";
+import { readGift, readSenderIsCompliant, type VaultErrorName } from "./vault.ts";
+import { isWrapped } from "./wrap.ts";
 
 /** Every error a claim request can get back. Short, fixed, and never built from upstream text (C19). */
 export type ClaimErrorCode =

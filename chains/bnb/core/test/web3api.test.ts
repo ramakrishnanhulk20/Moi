@@ -2,7 +2,7 @@
 // send and how we read answers, not that Binance accepts it. The slice run proves that.
 import { createHmac } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildPreHash, buildQuery, createWeb3Api, signPreHash, Web3ApiError, type CallRecord } from "../src/web3api.js";
+import { buildPreHash, buildQuery, createWeb3Api, signPreHash, Web3ApiError, type CallRecord } from "../src/web3api.ts";
 
 const DOC_TIME = "2026-05-11T10:08:57.715Z";
 const API_KEY = "fake-api-key-0001";

@@ -1,6 +1,6 @@
 import { getAddress } from "viem";
 import { describe, expect, it } from "vitest";
-import { keys } from "../src/store.js";
+import { keys } from "../src/store.ts";
 
 const vault = "0x808e0000000000000000000000000000000c975c";
 const relayer = "0x93596EBf4e4B3ACEAb8Af2B4FeA6157e3F7fb7A9";

@@ -1,11 +1,11 @@
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { giftVaultAbi } from "@moi/bnb/src/generated/giftVaultAbi.js";
-import { buildLink, claimKeyMatches, parseClaimKey } from "@moi/bnb/src/gift.js";
-import { readGift } from "@moi/bnb/src/vault.js";
+import { giftVaultAbi } from "@moi/bnb/src/generated/giftVaultAbi.ts";
+import { buildLink, claimKeyMatches, parseClaimKey } from "@moi/bnb/src/gift.ts";
+import { readGift } from "@moi/bnb/src/vault.ts";
 import { getAddress, type Address, type Hex, type PublicClient } from "viem";
-import type { GiftDeps } from "./gift.js";
-import { saveNewLink, unwrappedMarker } from "./linkfile.js";
+import type { GiftDeps } from "./gift.ts";
+import { saveNewLink, unwrappedMarker } from "./linkfile.ts";
 
 /** First line of a key file whose createGift has been sent for approval but may not exist yet. */
 export const PENDING_MARKER = "# not created yet: approve this gift in the Binance App, then run `npm run moi -- status`";

@@ -10,12 +10,12 @@ import {
   type PublicClient,
 } from "viem";
 import { z } from "zod";
-import { parseAmount } from "./amounts.js";
-import { assertChain, B402_PERMIT2_SPENDER } from "./chain.js";
-import { parseGiftId } from "./gift.js";
-import { keys, type KvStore, type StoreKey } from "./store.js";
-import { readGift } from "./vault.js";
-import type { Web3Api } from "./web3api.js";
+import { parseAmount } from "./amounts.ts";
+import { assertChain, B402_PERMIT2_SPENDER } from "./chain.ts";
+import { parseGiftId } from "./gift.ts";
+import { keys, type KvStore, type StoreKey } from "./store.ts";
+import { readGift } from "./vault.ts";
+import type { Web3Api } from "./web3api.ts";
 
 /** A stablecoin a gift's wrapping fee can be paid in. `name` is the EIP-712 name b402 lists it under. */
 export type WrapAsset = { symbol: string; address: Address; decimals: number; name: string };

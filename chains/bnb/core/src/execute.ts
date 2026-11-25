@@ -1,10 +1,10 @@
 import { formatUnits, getAddress, type Account, type Address, type Hex, type PublicClient, type WalletClient } from "viem";
 import { bsc } from "viem/chains";
-import { BuyRefusedError, planBuy, simulate, SLIPPAGE_PERCENT, type BuyPlan, type SimulationResult } from "./buy.js";
-import { balanceOf, rawToShares, readTokenInfo, USDT, type TokenInfo } from "./chain.js";
-import { checkSwapSimulation, DEFAULT_PRICE_BAND_BPS, type CheckResult } from "./checks.js";
-import { gasLimitFor } from "./gas.js";
-import type { Web3Api } from "./web3api.js";
+import { BuyRefusedError, planBuy, simulate, SLIPPAGE_PERCENT, type BuyPlan, type SimulationResult } from "./buy.ts";
+import { balanceOf, rawToShares, readTokenInfo, USDT, type TokenInfo } from "./chain.ts";
+import { checkSwapSimulation, DEFAULT_PRICE_BAND_BPS, type CheckResult } from "./checks.ts";
+import { gasLimitFor } from "./gas.ts";
+import type { Web3Api } from "./web3api.ts";
 
 export const MIN_BNB_FOR_BUY = 2_000_000_000_000_000n; // 0.002 BNB covers both transactions many times over at BSC prices
 export const MAX_BUY_GAS_PRICE_WEI = 3_000_000_000n; // 3 gwei; BSC runs near 0.06 gwei, so anything above this is a bad node or a bad day

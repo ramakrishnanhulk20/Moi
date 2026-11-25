@@ -3,7 +3,7 @@
 // the sealed note (gift.test.ts).
 import { getAddress, type Address, type PublicClient } from "viem";
 import { describe, expect, it } from "vitest";
-import { handleGiftStatus, sharesText } from "../src/status.js";
+import { handleGiftStatus, sharesText } from "../src/status.ts";
 
 const VAULT = getAddress("0x5fbdb2315678afecb367f032d93f642f64180aa3");
 const NVDAB = getAddress("0x02fca66c1d1afb4e2a7884261eb00f63598a7436");

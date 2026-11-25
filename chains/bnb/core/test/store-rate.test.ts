@@ -1,7 +1,7 @@
 // Covers the rate-limit key builder and one counter on the memory store. Not covered here: how
 // http.ts picks windows and limits (http.test.ts), and counting on a real Upstash database.
 import { describe, expect, it } from "vitest";
-import { createMemoryStore, keys } from "../src/store.js";
+import { createMemoryStore, keys } from "../src/store.ts";
 
 const ZERO = "0x0000000000000000000000000000000000000000";
 const HASH = `0x${"ab".repeat(32)}`;

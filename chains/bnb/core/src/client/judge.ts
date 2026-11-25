@@ -1,10 +1,10 @@
 import { getAddress, recoverMessageAddress, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
 import { z } from "zod";
-import { parseGiftId } from "../gift.js";
-import { judgeWalletMessage } from "../judge-message.js";
-import type { JudgeClaimErrorCode } from "../judge.js";
-import { ClaimFlowError, confirmClaimed } from "./claim.js";
-import { callMoi, errorCodeOf, moiErrorText, type MoiApi, type MoiReply } from "./send.js";
+import { parseGiftId } from "../gift.ts";
+import { judgeWalletMessage } from "../judge-message.ts";
+import type { JudgeClaimErrorCode } from "../judge.ts";
+import { ClaimFlowError, confirmClaimed } from "./claim.ts";
+import { callMoi, errorCodeOf, moiErrorText, type MoiApi, type MoiReply } from "./send.ts";
 
 // The relayer simulates and broadcasts before the server answers.
 const JUDGE_TIMEOUT_MS = 60_000;

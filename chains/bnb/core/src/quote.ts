@@ -1,13 +1,13 @@
 import { getAddress, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
 import { z } from "zod";
-import { parseAmount } from "./amounts.js";
-import { BuyRefusedError, planBuy, simulate, type SimulationResult } from "./buy.js";
-import { readTokenInfo, USDT } from "./chain.js";
-import { checkSwapSimulation } from "./checks.js";
-import { buildApproveVaultTx, MAX_GIFT_USD, MIN_GIFT_USD } from "./create.js";
-import { checkEligibility } from "./eligibility.js";
-import { readListedTokens } from "./vault.js";
-import { Web3ApiError, type Web3Api } from "./web3api.js";
+import { parseAmount } from "./amounts.ts";
+import { BuyRefusedError, planBuy, simulate, type SimulationResult } from "./buy.ts";
+import { readTokenInfo, USDT } from "./chain.ts";
+import { checkSwapSimulation } from "./checks.ts";
+import { buildApproveVaultTx, MAX_GIFT_USD, MIN_GIFT_USD } from "./create.ts";
+import { checkEligibility } from "./eligibility.ts";
+import { readListedTokens } from "./vault.ts";
+import { Web3ApiError, type Web3Api } from "./web3api.ts";
 
 /** Every error a quote request can get back. Short, fixed, and never built from upstream text (C19). */
 export type QuoteErrorCode =

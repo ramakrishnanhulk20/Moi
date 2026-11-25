@@ -22,12 +22,12 @@ import {
   type WalletClient,
 } from "viem";
 import { z } from "zod";
-import { CHAIN_ID } from "./chain.js";
-import { gasLimitFor } from "./gas.js";
-import { giftVaultAbi } from "./generated/giftVaultAbi.js";
-import { parseGiftId } from "./gift.js";
-import { isSharedStore, keys, StoreError, type KvStore, type StoreKey } from "./store.js";
-import { decodeVaultError, readGift, type VaultErrorName } from "./vault.js";
+import { CHAIN_ID } from "./chain.ts";
+import { gasLimitFor } from "./gas.ts";
+import { giftVaultAbi } from "./generated/giftVaultAbi.ts";
+import { parseGiftId } from "./gift.ts";
+import { isSharedStore, keys, StoreError, type KvStore, type StoreKey } from "./store.ts";
+import { decodeVaultError, readGift, type VaultErrorName } from "./vault.ts";
 
 /** A claim measured about 117,000 gas; 300,000 leaves room for the 30 percent pad and a token upgrade. */
 export const DEFAULT_CLAIM_GAS_CAP = 300_000n;

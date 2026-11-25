@@ -1,7 +1,7 @@
 import { formatUnits, getAddress, type Address } from "viem";
 import { z } from "zod";
-import { BawError, type BawRunner } from "./baw.js";
-import { WRAP_FEE_CEILING_USD } from "./pinned.js";
+import { BawError, type BawRunner } from "./baw.ts";
+import { WRAP_FEE_CEILING_USD } from "./pinned.ts";
 
 export type PreflightResult = {
   /** The wallet's BNB Smart Chain address, or null when it could not be read. */

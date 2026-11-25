@@ -13,9 +13,9 @@ import {
   type TypedDataDefinition,
 } from "viem";
 import { z } from "zod";
-import { parseAmount } from "../amounts.js";
-import { assertChain, B402_PERMIT2_SPENDER, CHAIN_ID } from "../chain.js";
-import { WRAP_ASSETS, WRAP_NETWORK, type PaymentRequirementsV2 } from "../wrap.js";
+import { parseAmount } from "../amounts.ts";
+import { assertChain, B402_PERMIT2_SPENDER, CHAIN_ID } from "../chain.ts";
+import { WRAP_ASSETS, WRAP_NETWORK, type PaymentRequirementsV2 } from "../wrap.ts";
 
 /** The canonical Permit2 contract, the same address on every EVM chain (b402 Permit2 signing guide). */
 export const PERMIT2_ADDRESS: Address = getAddress("0x000000000022D473030F116dDEE9F6B43aC78BA3");

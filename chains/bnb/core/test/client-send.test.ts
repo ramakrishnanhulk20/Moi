@@ -22,15 +22,15 @@ import {
 } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it } from "vitest";
-import { USDT as USDT_TEXT } from "../src/chain.js";
-import { EXPECTED_ROUTER } from "../src/checks.js";
-import { recoverPendingGift, sendGift, SendGiftError, wrapGift, type PendingGift, type SendGiftDeps, type SendStep, type WrapStep } from "../src/client/send.js";
-import { PERMIT2_ADDRESS, type WalletSigner } from "../src/client/x402.js";
-import { giftVaultAbi } from "../src/generated/giftVaultAbi.js";
-import { claimKeyMatches, openNote, parseLink, registerDigest } from "../src/gift.js";
-import { createMemoryStore } from "../src/store.js";
-import type { Web3Api } from "../src/web3api.js";
-import { handleWrap, PAYMENT_SIGNATURE_HEADER, WRAP_ASSETS } from "../src/wrap.js";
+import { USDT as USDT_TEXT } from "../src/chain.ts";
+import { EXPECTED_ROUTER } from "../src/checks.ts";
+import { recoverPendingGift, sendGift, SendGiftError, wrapGift, type PendingGift, type SendGiftDeps, type SendStep, type WrapStep } from "../src/client/send.ts";
+import { PERMIT2_ADDRESS, type WalletSigner } from "../src/client/x402.ts";
+import { giftVaultAbi } from "../src/generated/giftVaultAbi.ts";
+import { claimKeyMatches, openNote, parseLink, registerDigest } from "../src/gift.ts";
+import { createMemoryStore } from "../src/store.ts";
+import type { Web3Api } from "../src/web3api.ts";
+import { handleWrap, PAYMENT_SIGNATURE_HEADER, WRAP_ASSETS } from "../src/wrap.ts";
 
 const ORIGIN = "https://moi.example";
 const VAULT = getAddress("0x5fbdb2315678afecb367f032d93f642f64180aa3");

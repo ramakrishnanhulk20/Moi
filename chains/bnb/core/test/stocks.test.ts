@@ -3,8 +3,8 @@
 // prove.fork.test.ts read the real vault list), and how a page renders the text it gets.
 import { getAddress, type Address, type PublicClient } from "viem";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createStocksCache, getGiftableStocks, handleStocks } from "../src/stocks.js";
-import { Web3ApiError, type ApiPath, type Web3Api } from "../src/web3api.js";
+import { createStocksCache, getGiftableStocks, handleStocks } from "../src/stocks.ts";
+import { Web3ApiError, type ApiPath, type Web3Api } from "../src/web3api.ts";
 
 const VAULT = getAddress("0x5fbdb2315678afecb367f032d93f642f64180aa3");
 const NVDAB = getAddress("0x02fca66c1d1afb4e2a7884261eb00f63598a7436");

@@ -1,8 +1,8 @@
 import { getAddress, parseAbi, type Address, type PublicClient } from "viem";
 import { z } from "zod";
-import { CHAIN_ID, readTokenInfo, UI_MULTIPLIER_ONE } from "./chain.js";
-import { readListedTokens } from "./vault.js";
-import type { Web3Api } from "./web3api.js";
+import { CHAIN_ID, readTokenInfo, UI_MULTIPLIER_ONE } from "./chain.ts";
+import { readListedTokens } from "./vault.ts";
+import type { Web3Api } from "./web3api.ts";
 
 /**
  * One stock a sender can gift. Every address, decimals and multiplier is read from chain; price,

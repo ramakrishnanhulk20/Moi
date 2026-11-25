@@ -7,11 +7,11 @@ import { createHash, createHmac, hkdfSync } from "node:crypto";
 import { bytesToHex, getAddress, recoverTypedDataAddress, type Hex, type PublicClient } from "viem";
 import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CLAIM_TYPES, claimDomain } from "../src/gift.js";
-import { canonicalClientIp, deriveClientHashKey, deriveJudgeKey, handleJudgeClaim, hashClientId, JudgeConfigError, judgeWalletMessage, parseJudgePool } from "../src/judge.js";
-import { PrivyTokenError, type verifyPrivyAccessToken } from "../src/privy.js";
-import { ClaimRefusedError, DailyCapReachedError, GasPriceTooHighError, RelayerBusyError, RelayerInputError, type createRelayer } from "../src/relayer.js";
-import { createMemoryStore, keys, StoreError, type KvStore } from "../src/store.js";
+import { CLAIM_TYPES, claimDomain } from "../src/gift.ts";
+import { canonicalClientIp, deriveClientHashKey, deriveJudgeKey, handleJudgeClaim, hashClientId, JudgeConfigError, judgeWalletMessage, parseJudgePool } from "../src/judge.ts";
+import { PrivyTokenError, type verifyPrivyAccessToken } from "../src/privy.ts";
+import { ClaimRefusedError, DailyCapReachedError, GasPriceTooHighError, RelayerBusyError, RelayerInputError, type createRelayer } from "../src/relayer.ts";
+import { createMemoryStore, keys, StoreError, type KvStore } from "../src/store.ts";
 
 const SEED = `0x${"5a".repeat(32)}` as const;
 const SECP256K1_N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;

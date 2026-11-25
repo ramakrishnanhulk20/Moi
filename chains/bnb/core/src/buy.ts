@@ -1,8 +1,8 @@
 import { getAddress, type PublicClient } from "viem";
 import { z } from "zod";
-import { allowance, CHAIN_ID, publicClient, readTokenInfo, USDT } from "./chain.js";
-import { checkApproveTx, checkPriceBand, checkSwapTx, DEFAULT_PRICE_BAND_BPS, EXPECTED_ROUTER, type CheckResult } from "./checks.js";
-import type { Web3Api } from "./web3api.js";
+import { allowance, CHAIN_ID, publicClient, readTokenInfo, USDT } from "./chain.ts";
+import { checkApproveTx, checkPriceBand, checkSwapTx, DEFAULT_PRICE_BAND_BPS, EXPECTED_ROUTER, type CheckResult } from "./checks.ts";
+import type { Web3Api } from "./web3api.ts";
 
 const CHAIN = String(CHAIN_ID);
 export const SLIPPAGE_PERCENT = "1";

@@ -1,10 +1,13 @@
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getAddress, zeroAddress, type Address } from "viem";
 import { z } from "zod";
-import { JUDGE_CODE_TEXT } from "./judge.js";
-import { canonicalOrigin, canonicalPayTo, checkWrapPriceUsd } from "./wrap.js";
+import { JUDGE_CODE_TEXT } from "./judge.ts";
+import { canonicalOrigin, canonicalPayTo, checkWrapPriceUsd } from "./wrap.ts";
 
-const ROOT_ENV_FILE = fileURLToPath(new URL("../../../../.env", import.meta.url));
+// Built from path parts on purpose. Written as one relative URL beside import.meta.url, a bundler reads it as a
+// file the code needs and copies the .env, keys included, into its build output.
+const ROOT_ENV_FILE = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..", ".env");
 const DEFAULT_BSC_RPC_URL = "https://bsc-dataseed.bnbchain.org";
 const DEFAULT_RELAYER_MAX_GAS_PRICE_WEI = 3_000_000_000n;
 // 0.002 BNB, about 330 claims a day at today's 0.05 gwei.

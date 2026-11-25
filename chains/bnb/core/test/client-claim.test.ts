@@ -14,9 +14,9 @@ import {
 } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it } from "vitest";
-import { claimGift, ClaimFlowError, loadGift, readLinkFromLocation } from "../src/client/claim.js";
-import { giftVaultAbi } from "../src/generated/giftVaultAbi.js";
-import { buildLink, claimDigest, newClaimKey, sealNote } from "../src/gift.js";
+import { claimGift, ClaimFlowError, loadGift, readLinkFromLocation } from "../src/client/claim.ts";
+import { giftVaultAbi } from "../src/generated/giftVaultAbi.ts";
+import { buildLink, claimDigest, newClaimKey, sealNote } from "../src/gift.ts";
 
 const ORIGIN = "https://moi.example";
 const VAULT = getAddress("0x5fbdb2315678afecb367f032d93f642f64180aa3");

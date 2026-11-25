@@ -2,12 +2,12 @@
 import { createWalletClient, encodeFunctionData, http, maxUint256, parseAbi, parseUnits } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { bsc } from "viem/chains";
-import { EXPECTED_ROUTER } from "../../src/checks.js";
-import { createStocksCache } from "../../src/stocks.js";
-import { Web3ApiError } from "../../src/web3api.js";
-import { NVDAB, TSLAB, USDT, type Fork } from "./fork.js";
-import { FIXTURE, type Server } from "./server.js";
-import { freshAddress, verdict, type Attack } from "./verdict.js";
+import { EXPECTED_ROUTER } from "../../src/checks.ts";
+import { createStocksCache } from "../../src/stocks.ts";
+import { Web3ApiError } from "../../src/web3api.ts";
+import { NVDAB, TSLAB, USDT, type Fork } from "./fork.ts";
+import { FIXTURE, type Server } from "./server.ts";
+import { freshAddress, verdict, type Attack } from "./verdict.ts";
 
 const approveAbi = parseAbi(["function approve(address spender, uint256 amount) returns (bool)"]);
 const ONE_USDT = parseUnits("1", 18);

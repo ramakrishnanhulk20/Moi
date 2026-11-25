@@ -1,7 +1,7 @@
 // Not covered here: reading the real repo-root .env (loadEnv). Tests never open it; the
 // slice run exercises that path. Only parseEnv, which loadEnv delegates to, is tested.
 import { describe, expect, it } from "vitest";
-import { EnvError, parseEnv } from "../src/env.js";
+import { EnvError, parseEnv } from "../src/env.ts";
 
 const KEY_A = `0x${"11".repeat(32)}`;
 const KEY_B = `0x${"22".repeat(32)}`;

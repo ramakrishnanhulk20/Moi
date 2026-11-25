@@ -7,14 +7,14 @@
 // Not covered here: the contract attacks on the live vault (chains/bnb/contracts/test/attacks), Privy's
 // own token check (a fake verifier reads the token as the user id; privy.test.ts covers the real one),
 // b402's own signature checks (a fake facilitator, as in claim.fork.test.ts), and the website's pages.
-import { claimAttacks, clockAttacks, NOTE_TEXT, type ClaimGifts } from "./claims.js";
-import { startFork, type Fork } from "./fork.js";
-import { judgeAttacks } from "./judges.js";
-import { quoteAttacks } from "./quotes.js";
-import { startServer } from "./server.js";
-import { sweepAttacks } from "./sweeps.js";
-import type { Verdict } from "./verdict.js";
-import { wrapAttacks, type WrapGifts } from "./wraps.js";
+import { claimAttacks, clockAttacks, NOTE_TEXT, type ClaimGifts } from "./claims.ts";
+import { startFork, type Fork } from "./fork.ts";
+import { judgeAttacks } from "./judges.ts";
+import { quoteAttacks } from "./quotes.ts";
+import { startServer } from "./server.ts";
+import { sweepAttacks } from "./sweeps.ts";
+import type { Verdict } from "./verdict.ts";
+import { wrapAttacks, type WrapGifts } from "./wraps.ts";
 
 // Every printed line passes through here, so a key can never reach the output even inside an
 // error message.

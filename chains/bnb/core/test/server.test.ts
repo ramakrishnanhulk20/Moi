@@ -7,11 +7,11 @@
 import { getAddress, type PublicClient } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { EnvError, parseServerEnv } from "../src/env.js";
-import { route, type ServerDeps } from "../src/http.js";
-import type { verifyPrivyAccessToken } from "../src/privy.js";
-import { BootError, createServerDeps } from "../src/server-deps.js";
-import { isSharedStore } from "../src/store.js";
+import { EnvError, parseServerEnv } from "../src/env.ts";
+import { route, type ServerDeps } from "../src/http.ts";
+import type { verifyPrivyAccessToken } from "../src/privy.ts";
+import { BootError, createServerDeps } from "../src/server-deps.ts";
+import { isSharedStore } from "../src/store.ts";
 
 const RELAYER_KEY = `0x${"22".repeat(32)}`;
 const RELAYER = privateKeyToAccount(RELAYER_KEY as `0x${string}`).address;

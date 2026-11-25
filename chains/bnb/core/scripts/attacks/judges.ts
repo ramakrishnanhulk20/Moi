@@ -2,10 +2,10 @@
 // the fork whose claim keys come from this run's judge seed, as the live pool's come from Ram's.
 import type { Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import { judgeWalletMessage } from "../../src/judge-message.js";
-import type { Fork } from "./fork.js";
-import { JUDGE_CODE, type Server } from "./server.js";
-import { verdict, type Attack } from "./verdict.js";
+import { judgeWalletMessage } from "../../src/judge-message.ts";
+import type { Fork } from "./fork.ts";
+import { JUDGE_CODE, type Server } from "./server.ts";
+import { verdict, type Attack } from "./verdict.ts";
 
 const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 

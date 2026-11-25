@@ -2,9 +2,9 @@
 // prints these fields (the live `npm run moi -- status` run checks the signed-out case only; the
 // left-quota and dated expiresAt shapes were read from the 1.10.0 bundle, not seen live).
 import { describe, expect, it } from "vitest";
-import { BawError } from "../src/baw.js";
-import { preflight } from "../src/preflight.js";
-import { ADDRESSES, bawDate, fakeBaw, leftQuota, settings, STATUS_CONNECTED, WALLET } from "./fakes.js";
+import { BawError } from "../src/baw.ts";
+import { preflight } from "../src/preflight.ts";
+import { ADDRESSES, bawDate, fakeBaw, leftQuota, settings, STATUS_CONNECTED, WALLET } from "./fakes.ts";
 
 function wallet(settingsReply: unknown, quotaReply: unknown = leftQuota()) {
   return fakeBaw({

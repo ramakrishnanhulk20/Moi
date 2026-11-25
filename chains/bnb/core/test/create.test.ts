@@ -22,9 +22,9 @@ import {
   defaultExpiry,
   MAX_GIFT_USD,
   readGiftIdFromReceipt,
-} from "../src/create.js";
-import { giftVaultAbi } from "../src/generated/giftVaultAbi.js";
-import { claimDomain, newClaimKey, REGISTER_TYPES, signKeyProof } from "../src/gift.js";
+} from "../src/create.ts";
+import { giftVaultAbi } from "../src/generated/giftVaultAbi.ts";
+import { claimDomain, newClaimKey, REGISTER_TYPES, signKeyProof } from "../src/gift.ts";
 
 const VAULT = getAddress("0x5fbdb2315678afecb367f032d93f642f64180aa3");
 const OTHER = getAddress("0xe7f1725e7734ce288f8367e1bb143e90bb3f0512");

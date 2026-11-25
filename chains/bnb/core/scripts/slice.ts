@@ -4,12 +4,12 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { createWalletClient, formatUnits, http, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { bsc } from "viem/chains";
-import { parseAmount } from "../src/amounts.js";
-import { BuyRefusedError, planBuy, simulate } from "../src/buy.js";
-import { balanceOf, NVDAB, publicClient, readTokenInfo, RPC_TIMEOUT_MS, USDT, useRpcUrl, type TokenInfo } from "../src/chain.js";
-import { EnvError, loadEnv } from "../src/env.js";
-import { clean, executeBuy, fmt, fmtShares, planLines, simulationLines, swapSimulationCheck } from "../src/execute.js";
-import { createWeb3Api, Web3ApiError, type CallRecord } from "../src/web3api.js";
+import { parseAmount } from "../src/amounts.ts";
+import { BuyRefusedError, planBuy, simulate } from "../src/buy.ts";
+import { balanceOf, NVDAB, publicClient, readTokenInfo, RPC_TIMEOUT_MS, USDT, useRpcUrl, type TokenInfo } from "../src/chain.ts";
+import { EnvError, loadEnv } from "../src/env.ts";
+import { clean, executeBuy, fmt, fmtShares, planLines, simulationLines, swapSimulationCheck } from "../src/execute.ts";
+import { createWeb3Api, Web3ApiError, type CallRecord } from "../src/web3api.ts";
 
 const BUY_USDT = "1";
 const CALL_LOG = new URL("../../../../scratchpad/wo1/api-calls.jsonl", import.meta.url);

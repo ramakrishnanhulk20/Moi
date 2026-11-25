@@ -2,8 +2,8 @@
 // does inside the router. Those are pinned by a reviewed constant and confirmed by simulation.
 import { encodeFunctionData, maxUint256, parseAbi } from "viem";
 import { describe, expect, it } from "vitest";
-import { USDT } from "../src/chain.js";
-import { checkApproveTx, checkSwapTx, EXPECTED_ROUTER } from "../src/checks.js";
+import { USDT } from "../src/chain.ts";
+import { checkApproveTx, checkSwapTx, EXPECTED_ROUTER } from "../src/checks.ts";
 
 const approveAbi = parseAbi(["function approve(address spender, uint256 amount) returns (bool)"]);
 const ONE = 10n ** 18n;

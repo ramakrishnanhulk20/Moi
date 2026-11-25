@@ -13,13 +13,13 @@ import {
 } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it } from "vitest";
-import { claimJudgeGift } from "../src/client/judge.js";
-import { giftVaultAbi } from "../src/generated/giftVaultAbi.js";
-import { judgeWalletMessage as movedMessage } from "../src/judge-message.js";
-import { deriveJudgeKey, handleJudgeClaim, judgeWalletMessage as serverMessage } from "../src/judge.js";
-import { PrivyTokenError, type verifyPrivyAccessToken } from "../src/privy.js";
-import type { createRelayer } from "../src/relayer.js";
-import { createMemoryStore } from "../src/store.js";
+import { claimJudgeGift } from "../src/client/judge.ts";
+import { giftVaultAbi } from "../src/generated/giftVaultAbi.ts";
+import { judgeWalletMessage as movedMessage } from "../src/judge-message.ts";
+import { deriveJudgeKey, handleJudgeClaim, judgeWalletMessage as serverMessage } from "../src/judge.ts";
+import { PrivyTokenError, type verifyPrivyAccessToken } from "../src/privy.ts";
+import type { createRelayer } from "../src/relayer.ts";
+import { createMemoryStore } from "../src/store.ts";
 
 const ORIGIN = "https://moi.example";
 const VAULT = getAddress("0x5fbdb2315678afecb367f032d93f642f64180aa3");

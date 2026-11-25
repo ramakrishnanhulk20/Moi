@@ -5,24 +5,24 @@
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { USDT } from "@moi/bnb/src/chain.js";
-import { buildApproveVaultTx, buildCreateGiftTx, defaultExpiry } from "@moi/bnb/src/create.js";
-import { giftVaultAbi } from "@moi/bnb/src/generated/giftVaultAbi.js";
-import { claimKeyMatches, parseLink, signKeyProof } from "@moi/bnb/src/gift.js";
-import { WRAP_ASSETS } from "@moi/bnb/src/wrap.js";
+import { USDT } from "@moi/bnb/src/chain.ts";
+import { buildApproveVaultTx, buildCreateGiftTx, defaultExpiry } from "@moi/bnb/src/create.ts";
+import { giftVaultAbi } from "@moi/bnb/src/generated/giftVaultAbi.ts";
+import { claimKeyMatches, parseLink, signKeyProof } from "@moi/bnb/src/gift.ts";
+import { WRAP_ASSETS } from "@moi/bnb/src/wrap.ts";
 import { encodeAbiParameters, encodeEventTopics, getAddress, type Address, type Hex, type PublicClient } from "viem";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { GiftCancelled, GiftError, GiftNotWrapped, sendGift, type GiftDeps } from "../src/gift.js";
-import { unwrappedMarker } from "../src/linkfile.js";
-import { resolvePendingGifts } from "../src/pending.js";
-import { wrapSavedGift } from "../src/wrap.js";
-import type { Pinned } from "../src/pinned.js";
-import { ADDRESSES, bawDate, fakeBaw, leftQuota, settings, STATUS_CONNECTED, WALLET } from "./fakes.js";
+import { GiftCancelled, GiftError, GiftNotWrapped, sendGift, type GiftDeps } from "../src/gift.ts";
+import { unwrappedMarker } from "../src/linkfile.ts";
+import { resolvePendingGifts } from "../src/pending.ts";
+import { wrapSavedGift } from "../src/wrap.ts";
+import type { Pinned } from "../src/pinned.ts";
+import { ADDRESSES, bawDate, fakeBaw, leftQuota, settings, STATUS_CONNECTED, WALLET } from "./fakes.ts";
 
 const captured = vi.hoisted(() => ({}) as { key?: { privateKey: `0x${string}`; address: `0x${string}` }; sealed?: `0x${string}` });
 
-vi.mock("@moi/bnb/src/gift.js", async (importOriginal) => {
-  const real = await importOriginal<typeof import("@moi/bnb/src/gift.js")>();
+vi.mock("@moi/bnb/src/gift.ts", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@moi/bnb/src/gift.ts")>();
   return {
     ...real,
     newClaimKey: () => {

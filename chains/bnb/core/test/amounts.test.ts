@@ -1,7 +1,7 @@
 // Not covered here: where `decimals` comes from. The caller must read it from the token
 // contract (chain.ts readTokenInfo); this file only proves the string to integer step.
 import { describe, expect, it } from "vitest";
-import { parseAmount } from "../src/amounts.js";
+import { parseAmount } from "../src/amounts.ts";
 
 describe("parseAmount", () => {
   it("parses whole and fractional amounts exactly", () => {

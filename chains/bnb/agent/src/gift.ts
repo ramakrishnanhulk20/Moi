@@ -1,5 +1,5 @@
-import { parseAmount } from "@moi/bnb/src/amounts.js";
-import { balanceOf, rawToShares, readTokenInfo } from "@moi/bnb/src/chain.js";
+import { parseAmount } from "@moi/bnb/src/amounts.ts";
+import { balanceOf, rawToShares, readTokenInfo } from "@moi/bnb/src/chain.ts";
 import {
   buildApproveVaultTx,
   buildCreateGiftTx,
@@ -7,21 +7,21 @@ import {
   MAX_GIFT_USD,
   readGiftIdFromReceipt,
   type UnsignedTx,
-} from "@moi/bnb/src/create.js";
-import { buildLink, MAX_NOTE_PLAINTEXT_BYTES, newClaimKey, sealNote, signKeyProof } from "@moi/bnb/src/gift.js";
-import { readGift, readListedTokens } from "@moi/bnb/src/vault.js";
+} from "@moi/bnb/src/create.ts";
+import { buildLink, MAX_NOTE_PLAINTEXT_BYTES, newClaimKey, sealNote, signKeyProof } from "@moi/bnb/src/gift.ts";
+import { readGift, readListedTokens } from "@moi/bnb/src/vault.ts";
 import { formatUnits, getAddress, type Address, type Hex, type PublicClient, type TransactionReceipt } from "viem";
 import { z } from "zod";
-import type { BawRunner } from "./baw.js";
-import { sameAddress, shown, sleep } from "./checks.js";
-import { GiftCancelled, GiftError, GiftNotWrapped } from "./errors.js";
-import { rewritePrivate, saveNewLink, unwrappedMarker } from "./linkfile.js";
-import { removePendingKey, savePendingKey } from "./pending.js";
-import type { Pinned } from "./pinned.js";
-import { preflight } from "./preflight.js";
-import { wrapGift } from "./wrap.js";
+import type { BawRunner } from "./baw.ts";
+import { sameAddress, shown, sleep } from "./checks.ts";
+import { GiftCancelled, GiftError, GiftNotWrapped } from "./errors.ts";
+import { rewritePrivate, saveNewLink, unwrappedMarker } from "./linkfile.ts";
+import { removePendingKey, savePendingKey } from "./pending.ts";
+import type { Pinned } from "./pinned.ts";
+import { preflight } from "./preflight.ts";
+import { wrapGift } from "./wrap.ts";
 
-export { GiftCancelled, GiftError, GiftNotWrapped, WrapStillSettling } from "./errors.js";
+export { GiftCancelled, GiftError, GiftNotWrapped, WrapStillSettling } from "./errors.ts";
 
 export type GiftDeps = {
   baw: BawRunner;

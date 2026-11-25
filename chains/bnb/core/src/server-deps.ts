@@ -1,15 +1,15 @@
 import { createWalletClient, getAddress, http, type Address, type PublicClient } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { bsc } from "viem/chains";
-import { createBscClient, RPC_TIMEOUT_MS } from "./chain.js";
-import { EnvError, loadServerEnv, type ServerEnv } from "./env.js";
-import type { ServerDeps } from "./http.js";
-import { deriveClientHashKey, deriveJudgeKey, parseJudgePool } from "./judge.js";
-import { createRelayer } from "./relayer.js";
-import { createStocksCache } from "./stocks.js";
-import { createMemoryStore, createUpstashStore, type KvStore } from "./store.js";
-import { readRelayer } from "./vault.js";
-import { createWeb3Api } from "./web3api.js";
+import { createBscClient, RPC_TIMEOUT_MS } from "./chain.ts";
+import { EnvError, loadServerEnv, type ServerEnv } from "./env.ts";
+import type { ServerDeps } from "./http.ts";
+import { deriveClientHashKey, deriveJudgeKey, parseJudgePool } from "./judge.ts";
+import { createRelayer } from "./relayer.ts";
+import { createStocksCache } from "./stocks.ts";
+import { createMemoryStore, createUpstashStore, type KvStore } from "./store.ts";
+import { readRelayer } from "./vault.ts";
+import { createWeb3Api } from "./web3api.ts";
 
 // b402 settle is polled for up to 25 seconds inside one wrap request, so its client may wait that
 // long for one answer; the default 10 seconds stays on quotes and the stock list.

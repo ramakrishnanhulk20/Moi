@@ -7,12 +7,12 @@
 import { createWalletClient, erc20Abi, formatUnits, http, type Address, type PublicClient } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { bsc } from "viem/chains";
-import { balanceOf, CHAIN_ID, RPC_TIMEOUT_MS, USDT, useRpcUrl } from "../src/chain.js";
-import { buildPayment, PaymentRequestError, PERMIT2_ADDRESS, permit2ApprovalTx, pickRequirement, WRAP_FEE_CEILING_USD, type WalletSigner } from "../src/client/x402.js";
-import { EnvError, loadEnv } from "../src/env.js";
-import { gasLimitFor } from "../src/gas.js";
-import { createWeb3Api, Web3ApiError, type Web3Api } from "../src/web3api.js";
-import { buildPaymentRequirements, WRAP_ASSETS, wrapResource, type PaymentRequirementsV2 } from "../src/wrap.js";
+import { balanceOf, CHAIN_ID, RPC_TIMEOUT_MS, USDT, useRpcUrl } from "../src/chain.ts";
+import { buildPayment, PaymentRequestError, PERMIT2_ADDRESS, permit2ApprovalTx, pickRequirement, WRAP_FEE_CEILING_USD, type WalletSigner } from "../src/client/x402.ts";
+import { EnvError, loadEnv } from "../src/env.ts";
+import { gasLimitFor } from "../src/gas.ts";
+import { createWeb3Api, Web3ApiError, type Web3Api } from "../src/web3api.ts";
+import { buildPaymentRequirements, WRAP_ASSETS, wrapResource, type PaymentRequirementsV2 } from "../src/wrap.ts";
 
 const live = process.env.MOI_LIVE === "1";
 // Requirements do not name a gift; only the resource URL does, and verify never reads the gift.

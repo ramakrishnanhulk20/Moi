@@ -1,7 +1,7 @@
 // Shared stand-ins for the tests. Reply shapes are copied from the binance-agentic-wallet skill's
 // reference files (wallet-view.md, wallet-setting.md, market-order.md, external-sign.md,
 // x402-payment.md), which are the only record of what baw 1.10.0 prints.
-import { BawError, type BawRunner } from "../src/baw.js";
+import { BawError, type BawRunner } from "../src/baw.ts";
 
 export const WALLET = "0x2222222222222222222222222222222222222222";
 

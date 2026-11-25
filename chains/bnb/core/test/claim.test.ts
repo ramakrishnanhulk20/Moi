@@ -16,17 +16,17 @@ import {
 } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it } from "vitest";
-import { handleClaim } from "../src/claim.js";
-import { newClaimKey, signClaim } from "../src/gift.js";
+import { handleClaim } from "../src/claim.ts";
+import { newClaimKey, signClaim } from "../src/gift.ts";
 import {
   ClaimRefusedError,
   createRelayer,
   DailyCapReachedError,
   GasPriceTooHighError,
   RelayerBusyError,
-} from "../src/relayer.js";
-import { createMemoryStore, keys, StoreError, type KvStore } from "../src/store.js";
-import type { VaultErrorName } from "../src/vault.js";
+} from "../src/relayer.ts";
+import { createMemoryStore, keys, StoreError, type KvStore } from "../src/store.ts";
+import type { VaultErrorName } from "../src/vault.ts";
 
 const VAULT = getAddress("0x5fbdb2315678afecb367f032d93f642f64180aa3");
 const SENDER = getAddress("0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc");

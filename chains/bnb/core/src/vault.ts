@@ -1,5 +1,5 @@
 import { decodeErrorResult, getAddress, isHex, type Address, type Hex, type PublicClient } from "viem";
-import { giftVaultAbi } from "./generated/giftVaultAbi.js";
+import { giftVaultAbi } from "./generated/giftVaultAbi.ts";
 
 export type GiftState = "None" | "Open" | "Claimed" | "Refunded";
 

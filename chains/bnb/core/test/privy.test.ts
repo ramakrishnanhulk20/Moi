@@ -5,7 +5,7 @@
 import { exportJWK, generateKeyPair, SignJWT, type JWK, type JWTPayload } from "jose";
 import { getAddress } from "viem";
 import { beforeAll, describe, expect, it } from "vitest";
-import { PrivyTokenError, verifyPrivyAccessToken, verifyPrivyIdentityToken, type PrivyTokenErrorKind } from "../src/privy.js";
+import { PrivyTokenError, verifyPrivyAccessToken, verifyPrivyIdentityToken, type PrivyTokenErrorKind } from "../src/privy.ts";
 
 const APP_ID = "cmuy05pes00wz0ckz26av3gig";
 const USER = "did:privy:cm0judge0000000000000000a";

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { AUTH_VERIFY_TIMEOUT_MS, BawError, bawTimeoutMs, createBawRunner, DEFAULT_TIMEOUT_MS, findBawEntry } from "../src/baw.js";
+import { AUTH_VERIFY_TIMEOUT_MS, BawError, bawTimeoutMs, createBawRunner, DEFAULT_TIMEOUT_MS, findBawEntry } from "../src/baw.ts";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-baw.mjs", import.meta.url));
 const baw = createBawRunner({ bin: FAKE, timeoutMs: 5_000 });

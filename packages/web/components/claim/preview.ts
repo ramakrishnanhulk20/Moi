@@ -1,5 +1,5 @@
 import type { Address, Hex } from "viem";
-import type { GiftView } from "@moi/bnb/src/client/claim.js";
+import type { GiftView } from "@moi/bnb/src/client/claim.ts";
 
 /**
  * Development only. ClaimFlow reads this when the address carries ?preview=<name>, so each screen of

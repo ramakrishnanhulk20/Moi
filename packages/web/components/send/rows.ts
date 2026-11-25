@@ -1,4 +1,4 @@
-import type { SendStep, WrapStep } from "@moi/bnb/src/client/send.js";
+import type { SendStep, WrapStep } from "@moi/bnb/src/client/send.ts";
 import type { Hex } from "viem";
 import type { WalletPhase } from "./signer";
 

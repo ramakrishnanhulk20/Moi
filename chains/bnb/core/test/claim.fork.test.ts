@@ -29,15 +29,15 @@ import {
 import { generatePrivateKey, mnemonicToAccount, privateKeyToAccount } from "viem/accounts";
 import { bsc } from "viem/chains";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { balanceOf } from "../src/chain.js";
-import { handleClaim } from "../src/claim.js";
-import { giftVaultAbi } from "../src/generated/giftVaultAbi.js";
-import { newClaimKey, openNote, sealNote, signClaim, signKeyProof } from "../src/gift.js";
-import { confirmClaim, createRelayer } from "../src/relayer.js";
-import { createMemoryStore } from "../src/store.js";
-import { readGift } from "../src/vault.js";
-import type { Web3Api } from "../src/web3api.js";
-import { handleWrap, isWrapped, type PaymentRequirementsV2 } from "../src/wrap.js";
+import { balanceOf } from "../src/chain.ts";
+import { handleClaim } from "../src/claim.ts";
+import { giftVaultAbi } from "../src/generated/giftVaultAbi.ts";
+import { newClaimKey, openNote, sealNote, signClaim, signKeyProof } from "../src/gift.ts";
+import { confirmClaim, createRelayer } from "../src/relayer.ts";
+import { createMemoryStore } from "../src/store.ts";
+import { readGift } from "../src/vault.ts";
+import type { Web3Api } from "../src/web3api.ts";
+import { handleWrap, isWrapped, type PaymentRequirementsV2 } from "../src/wrap.ts";
 
 const ENABLED = process.env.MOI_FORK_TESTS === "1";
 if (!ENABLED) {

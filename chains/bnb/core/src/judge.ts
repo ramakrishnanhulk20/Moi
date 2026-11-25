@@ -2,11 +2,11 @@ import { timingSafeEqual } from "node:crypto";
 import { bytesToHex, getAddress, hexToBytes, recoverMessageAddress, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { z } from "zod";
-import { CHAIN_ID } from "./chain.js";
-import { checkEligibility } from "./eligibility.js";
-import { parseGiftId, signClaim } from "./gift.js";
-import { isIssuedAtText, judgeWalletMessage, USER_ID_TEXT } from "./judge-message.js";
-import { PrivyTokenError, verifyPrivyAccessToken } from "./privy.js";
+import { CHAIN_ID } from "./chain.ts";
+import { checkEligibility } from "./eligibility.ts";
+import { parseGiftId, signClaim } from "./gift.ts";
+import { isIssuedAtText, judgeWalletMessage, USER_ID_TEXT } from "./judge-message.ts";
+import { PrivyTokenError, verifyPrivyAccessToken } from "./privy.ts";
 import {
   ClaimRefusedError,
   DailyCapReachedError,
@@ -14,9 +14,9 @@ import {
   RelayerBusyError,
   RelayerInputError,
   type createRelayer,
-} from "./relayer.js";
-import { keys, type KvStore, type StoreKey } from "./store.js";
-import { readGift } from "./vault.js";
+} from "./relayer.ts";
+import { keys, type KvStore, type StoreKey } from "./store.ts";
+import { readGift } from "./vault.ts";
 
 /** Thrown for a judge seed, index or pool setting that cannot be used. Messages never carry the seed. */
 export class JudgeConfigError extends Error {

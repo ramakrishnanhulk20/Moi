@@ -1,4 +1,4 @@
-import { USDT } from "@moi/bnb/src/chain.js";
+import { USDT } from "@moi/bnb/src/chain.ts";
 import { getAddress, zeroAddress, type Address } from "viem";
 import { z } from "zod";
 

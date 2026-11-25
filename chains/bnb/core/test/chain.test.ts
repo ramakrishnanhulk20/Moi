@@ -3,7 +3,7 @@
 import { createPublicClient, custom, encodeAbiParameters, toFunctionSelector, type PublicClient } from "viem";
 import { bsc } from "viem/chains";
 import { describe, expect, it } from "vitest";
-import { balanceOf, NVDAB, rawToShares, readTokenInfo, UI_MULTIPLIER_ONE, USDT } from "../src/chain.js";
+import { balanceOf, NVDAB, rawToShares, readTokenInfo, UI_MULTIPLIER_ONE, USDT } from "../src/chain.ts";
 
 const SEL = {
   decimals: toFunctionSelector("decimals()"),

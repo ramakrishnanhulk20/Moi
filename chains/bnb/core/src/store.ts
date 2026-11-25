@@ -1,6 +1,6 @@
 import { getAddress, zeroAddress, type Address } from "viem";
-import { CHAIN_ID } from "./chain.js";
-import { parseGiftId } from "./gift.js";
+import { CHAIN_ID } from "./chain.ts";
+import { parseGiftId } from "./gift.ts";
 
 declare const storeKeyBrand: unique symbol;
 

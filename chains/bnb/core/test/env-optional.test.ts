@@ -2,7 +2,7 @@
 // Upstash store. Not covered here: the required variables (env.test.ts), reading the real .env
 // file, and whether the configured vault or store actually answers.
 import { describe, expect, it } from "vitest";
-import { EnvError, parseEnv } from "../src/env.js";
+import { EnvError, parseEnv } from "../src/env.ts";
 
 const good = {
   OC_API_KEY: "test-api-key-123456",

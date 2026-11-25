@@ -1,7 +1,7 @@
 // Not covered here: whether the configured vault and payout wallet are the right ones on chain
 // (the deploy record and Ram's own check cover that). This file only proves the parsing rules.
 import { describe, expect, it } from "vitest";
-import { loadPinned, PinnedConfigError } from "../src/pinned.js";
+import { loadPinned, PinnedConfigError } from "../src/pinned.ts";
 
 const GOOD = {
   MOI_VAULT_ADDRESS: "0x1111111111111111111111111111111111111111",

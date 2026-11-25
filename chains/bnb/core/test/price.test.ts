@@ -1,7 +1,7 @@
 // Not covered here: whether the RWA tokenPrice is itself a fair price (it is derived from the
 // on-chain token price, not a stock exchange feed), or a pay token that is not worth one dollar.
 import { describe, expect, it } from "vitest";
-import { checkPriceBand, DEFAULT_PRICE_BAND_BPS } from "../src/checks.js";
+import { checkPriceBand, DEFAULT_PRICE_BAND_BPS } from "../src/checks.ts";
 
 const E18 = 10n ** 18n;
 const ONE_USDT = E18;

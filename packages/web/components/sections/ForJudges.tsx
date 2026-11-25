@@ -1,10 +1,10 @@
 "use client";
 
 import "@/components/claim/zodNoEval";
-import { giftVaultAbi } from "@moi/bnb/src/generated/giftVaultAbi.js";
-import { ClaimFlowError } from "@moi/bnb/src/client/claim.js";
-import { claimJudgeGift } from "@moi/bnb/src/client/judge.js";
-import { callMoi } from "@moi/bnb/src/client/send.js";
+import { giftVaultAbi } from "@moi/bnb/src/generated/giftVaultAbi.ts";
+import { ClaimFlowError } from "@moi/bnb/src/client/claim.ts";
+import { claimJudgeGift } from "@moi/bnb/src/client/judge.ts";
+import { callMoi } from "@moi/bnb/src/client/send.ts";
 import { getEmbeddedConnectedWallet, usePrivy, useSignMessage, useWallets } from "@privy-io/react-auth";
 import gsap from "gsap";
 import { Fraunces } from "next/font/google";

@@ -6,22 +6,22 @@ import { createHash } from "node:crypto";
 import { getAddress, type PublicClient } from "viem";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../src/stocks.js", async (importOriginal) => ({ ...(await importOriginal<typeof import("../src/stocks.js")>()), handleStocks: vi.fn() }));
-vi.mock("../src/quote.js", async (importOriginal) => ({ ...(await importOriginal<typeof import("../src/quote.js")>()), handleQuote: vi.fn() }));
-vi.mock("../src/status.js", async (importOriginal) => ({ ...(await importOriginal<typeof import("../src/status.js")>()), handleGiftStatus: vi.fn() }));
-vi.mock("../src/claim.js", async (importOriginal) => ({ ...(await importOriginal<typeof import("../src/claim.js")>()), handleClaim: vi.fn() }));
-vi.mock("../src/wrap.js", async (importOriginal) => ({ ...(await importOriginal<typeof import("../src/wrap.js")>()), handleWrap: vi.fn() }));
-vi.mock("../src/judge.js", async (importOriginal) => ({ ...(await importOriginal<typeof import("../src/judge.js")>()), handleJudgeClaim: vi.fn() }));
+vi.mock("../src/stocks.ts", async (importOriginal) => ({ ...(await importOriginal<typeof import("../src/stocks.ts")>()), handleStocks: vi.fn() }));
+vi.mock("../src/quote.ts", async (importOriginal) => ({ ...(await importOriginal<typeof import("../src/quote.ts")>()), handleQuote: vi.fn() }));
+vi.mock("../src/status.ts", async (importOriginal) => ({ ...(await importOriginal<typeof import("../src/status.ts")>()), handleGiftStatus: vi.fn() }));
+vi.mock("../src/claim.ts", async (importOriginal) => ({ ...(await importOriginal<typeof import("../src/claim.ts")>()), handleClaim: vi.fn() }));
+vi.mock("../src/wrap.ts", async (importOriginal) => ({ ...(await importOriginal<typeof import("../src/wrap.ts")>()), handleWrap: vi.fn() }));
+vi.mock("../src/judge.ts", async (importOriginal) => ({ ...(await importOriginal<typeof import("../src/judge.ts")>()), handleJudgeClaim: vi.fn() }));
 
-import { handleClaim } from "../src/claim.js";
-import { clientFromHeaders, json, MAX_BODY_BYTES, route, type MoiRequest, type ServerDeps } from "../src/http.js";
-import { handleJudgeClaim, hashClientId } from "../src/judge.js";
-import { handleQuote } from "../src/quote.js";
-import { handleGiftStatus } from "../src/status.js";
-import { handleStocks } from "../src/stocks.js";
-import { createMemoryStore, keys, type KvStore } from "../src/store.js";
-import type { Web3Api } from "../src/web3api.js";
-import { handleWrap } from "../src/wrap.js";
+import { handleClaim } from "../src/claim.ts";
+import { clientFromHeaders, json, MAX_BODY_BYTES, route, type MoiRequest, type ServerDeps } from "../src/http.ts";
+import { handleJudgeClaim, hashClientId } from "../src/judge.ts";
+import { handleQuote } from "../src/quote.ts";
+import { handleGiftStatus } from "../src/status.ts";
+import { handleStocks } from "../src/stocks.ts";
+import { createMemoryStore, keys, type KvStore } from "../src/store.ts";
+import type { Web3Api } from "../src/web3api.ts";
+import { handleWrap } from "../src/wrap.ts";
 
 const VAULT = getAddress("0x5fbdb2315678afecb367f032d93f642f64180aa3");
 const PAYOUT = getAddress("0x96e854abddc5c618ca843956d1303017b586ab75");

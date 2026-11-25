@@ -1,15 +1,15 @@
 import type { Address, PublicClient } from "viem";
-import { handleClaim } from "./claim.js";
-import { parseGiftId } from "./gift.js";
-import { canonicalClientIp, handleJudgeClaim, hashClientId } from "./judge.js";
-import type { verifyPrivyAccessToken } from "./privy.js";
-import { handleQuote } from "./quote.js";
-import type { createRelayer } from "./relayer.js";
-import { handleGiftStatus } from "./status.js";
-import { handleStocks, type GiftStock, type StocksDeps } from "./stocks.js";
-import { keys, type KvStore } from "./store.js";
-import type { Web3Api } from "./web3api.js";
-import { handleWrap, PAYMENT_SIGNATURE_HEADER } from "./wrap.js";
+import { handleClaim } from "./claim.ts";
+import { parseGiftId } from "./gift.ts";
+import { canonicalClientIp, handleJudgeClaim, hashClientId } from "./judge.ts";
+import type { verifyPrivyAccessToken } from "./privy.ts";
+import { handleQuote } from "./quote.ts";
+import type { createRelayer } from "./relayer.ts";
+import { handleGiftStatus } from "./status.ts";
+import { handleStocks, type GiftStock, type StocksDeps } from "./stocks.ts";
+import { keys, type KvStore } from "./store.ts";
+import type { Web3Api } from "./web3api.ts";
+import { handleWrap, PAYMENT_SIGNATURE_HEADER } from "./wrap.ts";
 
 /**
  * One request as every Moi endpoint sees it, whichever server received it. `path` is the path

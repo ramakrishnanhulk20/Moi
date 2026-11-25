@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { EnvError, loadEnv, loadScriptEnv, loadServerEnv, parseServerEnv } from "../src/env.js";
+import { EnvError, loadEnv, loadScriptEnv, loadServerEnv, parseServerEnv } from "../src/env.ts";
 
 const DEPLOYER_KEY = `0x${"11".repeat(32)}`;
 const server = {

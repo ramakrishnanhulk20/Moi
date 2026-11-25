@@ -14,10 +14,10 @@ import {
   pickRequirement,
   WRAP_FEE_CEILING_USD,
   type WalletSigner,
-} from "../src/client/x402.js";
-import { createMemoryStore } from "../src/store.js";
-import type { Web3Api } from "../src/web3api.js";
-import { handleWrap, PAYMENT_REQUIRED_HEADER, WRAP_ASSETS, type PaymentRequirementsV2 } from "../src/wrap.js";
+} from "../src/client/x402.ts";
+import { createMemoryStore } from "../src/store.ts";
+import type { Web3Api } from "../src/web3api.ts";
+import { handleWrap, PAYMENT_REQUIRED_HEADER, WRAP_ASSETS, type PaymentRequirementsV2 } from "../src/wrap.ts";
 
 const PAY_TO = getAddress("0x96e854abddc5c618ca843956d1303017b586ab75");
 const ORIGIN = "https://moi.example";

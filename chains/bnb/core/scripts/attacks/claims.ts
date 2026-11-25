@@ -1,13 +1,13 @@
 // Attacks on POST /api/claim, GET /api/gift and the claim page's own code, all through route().
 import { createPublicClient, http, type Hex, type PublicClient } from "viem";
 import { bsc } from "viem/chains";
-import { claimGift, loadGift } from "../../src/client/claim.js";
-import { LinkError, newClaimKey, openNote, signClaim } from "../../src/gift.js";
-import { keys } from "../../src/store.js";
-import { readGift } from "../../src/vault.js";
-import { USDT, type Fork, type Gift } from "./fork.js";
-import { ORIGIN, type Server } from "./server.js";
-import { freshAddress, verdict, type Attack } from "./verdict.js";
+import { claimGift, loadGift } from "../../src/client/claim.ts";
+import { LinkError, newClaimKey, openNote, signClaim } from "../../src/gift.ts";
+import { keys } from "../../src/store.ts";
+import { readGift } from "../../src/vault.ts";
+import { USDT, type Fork, type Gift } from "./fork.ts";
+import { ORIGIN, type Server } from "./server.ts";
+import { freshAddress, verdict, type Attack } from "./verdict.ts";
 
 export const NOTE_TEXT = "Happy Diwali from the attack run";
 

@@ -4,9 +4,9 @@
 // request is treated as coming from, since there is no hosting platform here to say. Unset, the
 // claim, quote and judge routes refuse every request unless MOI_DEV_ALLOW_UNKNOWN_COUNTRY=1.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { EnvError } from "../src/env.js";
-import { clientFromHeaders, json, MAX_BODY_BYTES, route, type MoiRequest, type MoiResponse, type ServerDeps } from "../src/http.js";
-import { BootError, createServerDeps } from "../src/server-deps.js";
+import { EnvError } from "../src/env.ts";
+import { clientFromHeaders, json, MAX_BODY_BYTES, route, type MoiRequest, type MoiResponse, type ServerDeps } from "../src/http.ts";
+import { BootError, createServerDeps } from "../src/server-deps.ts";
 
 const HOST = "127.0.0.1";
 const DEFAULT_PORT = "3000";

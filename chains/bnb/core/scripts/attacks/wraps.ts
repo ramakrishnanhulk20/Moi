@@ -1,12 +1,12 @@
 // Attacks on POST /api/wrap/:id (the b402 wrapping fee) and on the website's own payer, through route().
 import { createPublicClient, custom, getAddress, parseUnits, type Address, type Hex, type PublicClient } from "viem";
 import { bsc } from "viem/chains";
-import { decodePaymentRequired, pickRequirement, WRAP_FEE_CEILING_USD } from "../../src/client/x402.js";
-import { signClaim } from "../../src/gift.js";
-import { isWrapped, WRAP_ASSETS, type PaymentRequirementsV2 } from "../../src/wrap.js";
-import type { Fork, Gift } from "./fork.js";
-import { ORIGIN, PAYOUT, type Server } from "./server.js";
-import { freshAddress, verdict, type Attack } from "./verdict.js";
+import { decodePaymentRequired, pickRequirement, WRAP_FEE_CEILING_USD } from "../../src/client/x402.ts";
+import { signClaim } from "../../src/gift.ts";
+import { isWrapped, WRAP_ASSETS, type PaymentRequirementsV2 } from "../../src/wrap.ts";
+import type { Fork, Gift } from "./fork.ts";
+import { ORIGIN, PAYOUT, type Server } from "./server.ts";
+import { freshAddress, verdict, type Attack } from "./verdict.ts";
 
 /** Gifts from a sender who is not the sponsor, so each one needs its wrapping fee paid. */
 export type WrapGifts = { paid: Gift; oldHash: Gift; paidNothing: Gift; replayed: Gift; tampered: Gift };

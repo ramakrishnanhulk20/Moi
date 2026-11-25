@@ -2,7 +2,7 @@
 // platform would put in its geolocation headers; whether the platform reports them correctly, and
 // VPNs or false declarations (N4), are outside this function.
 import { describe, expect, it } from "vitest";
-import { checkEligibility } from "../src/eligibility.js";
+import { checkEligibility } from "../src/eligibility.ts";
 
 const OK = { ok: true };
 const restricted = { ok: false, reason: "restricted_place" };

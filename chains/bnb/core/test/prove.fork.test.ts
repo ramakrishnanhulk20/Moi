@@ -16,11 +16,11 @@ import { createPublicClient, createTestClient, createWalletClient, getAddress, h
 import { mnemonicToAccount } from "viem/accounts";
 import { bsc } from "viem/chains";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { giftAndClaim } from "../scripts/prove.js";
-import { balanceOf } from "../src/chain.js";
-import { giftVaultAbi } from "../src/generated/giftVaultAbi.js";
-import { createMemoryStore } from "../src/store.js";
-import { readGift } from "../src/vault.js";
+import { giftAndClaim } from "../scripts/prove.ts";
+import { balanceOf } from "../src/chain.ts";
+import { giftVaultAbi } from "../src/generated/giftVaultAbi.ts";
+import { createMemoryStore } from "../src/store.ts";
+import { readGift } from "../src/vault.ts";
 
 const ENABLED = process.env.MOI_FORK_TESTS === "1";
 if (!ENABLED) {

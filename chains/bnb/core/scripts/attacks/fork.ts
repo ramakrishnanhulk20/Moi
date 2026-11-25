@@ -23,8 +23,8 @@ import {
 } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { bsc } from "viem/chains";
-import { giftVaultAbi } from "../../src/generated/giftVaultAbi.js";
-import { newClaimKey, sealNote, signKeyProof } from "../../src/gift.js";
+import { giftVaultAbi } from "../../src/generated/giftVaultAbi.ts";
+import { newClaimKey, sealNote, signKeyProof } from "../../src/gift.ts";
 
 export const NVDAB = getAddress("0x02fca66c1d1afb4e2a7884261eb00f63598a7436");
 export const TSLAB = getAddress("0x5b1910eaad6450e50f816082aa078c41f10c292f");

@@ -1,10 +1,10 @@
 import { getAddress, isAddress, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
 import { z } from "zod";
-import { assertChain, CHAIN_ID } from "../chain.js";
-import type { ClaimErrorCode } from "../claim.js";
-import { claimKeyMatches, LinkError, openNote, parseClaimKey, parseGiftId, parseLink, signClaim } from "../gift.js";
-import { confirmClaim } from "../relayer.js";
-import { callMoi, errorCodeOf, moiErrorText, type MoiApi, type MoiReply } from "./send.js";
+import { assertChain, CHAIN_ID } from "../chain.ts";
+import type { ClaimErrorCode } from "../claim.ts";
+import { claimKeyMatches, LinkError, openNote, parseClaimKey, parseGiftId, parseLink, signClaim } from "../gift.ts";
+import { confirmClaim } from "../relayer.ts";
+import { callMoi, errorCodeOf, moiErrorText, type MoiApi, type MoiReply } from "./send.ts";
 
 export type ClaimFlowErrorCode =
   | "link_damaged"

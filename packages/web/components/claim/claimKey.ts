@@ -1,5 +1,5 @@
 import type { Hex } from "viem";
-import { readLinkFromLocation } from "@moi/bnb/src/client/claim.js";
+import { readLinkFromLocation } from "@moi/bnb/src/client/claim.ts";
 
 const STORAGE_PREFIX = "moi:claim:";
 

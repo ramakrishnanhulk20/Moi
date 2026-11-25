@@ -41,7 +41,7 @@ import {
   sealNote,
   signClaim,
   signKeyProof,
-} from "../src/gift.js";
+} from "../src/gift.ts";
 
 const HEX64 = "ab".repeat(32);
 const UINT256_MAX = (1n << 256n) - 1n;

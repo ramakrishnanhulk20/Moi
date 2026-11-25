@@ -4,14 +4,14 @@ import { stdin, stdout } from "node:process";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs, parseEnv } from "node:util";
-import { createBscClient, DEFAULT_BSC_RPC_URL } from "@moi/bnb/src/chain.js";
+import { createBscClient, DEFAULT_BSC_RPC_URL } from "@moi/bnb/src/chain.ts";
 import { z } from "zod";
-import { BawError, createBawRunner } from "./baw.js";
-import { GiftError, sendGift, type GiftDeps } from "./gift.js";
-import { loadPinned, PinnedConfigError } from "./pinned.js";
-import { listPendingKeys, resolvePendingGifts } from "./pending.js";
-import { preflight } from "./preflight.js";
-import { wrapSavedGift } from "./wrap.js";
+import { BawError, createBawRunner } from "./baw.ts";
+import { GiftError, sendGift, type GiftDeps } from "./gift.ts";
+import { loadPinned, PinnedConfigError } from "./pinned.ts";
+import { listPendingKeys, resolvePendingGifts } from "./pending.ts";
+import { preflight } from "./preflight.ts";
+import { wrapSavedGift } from "./wrap.ts";
 
 const USAGE = [
   "Usage: npm run moi -- <command>",

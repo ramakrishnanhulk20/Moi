@@ -26,9 +26,9 @@ import {
 } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { GasLimitError, gasLimitFor } from "../src/gas.js";
-import { giftVaultAbi } from "../src/generated/giftVaultAbi.js";
-import { newClaimKey, signClaim } from "../src/gift.js";
+import { GasLimitError, gasLimitFor } from "../src/gas.ts";
+import { giftVaultAbi } from "../src/generated/giftVaultAbi.ts";
+import { newClaimKey, signClaim } from "../src/gift.ts";
 import {
   ClaimRefusedError,
   confirmClaim,
@@ -37,9 +37,9 @@ import {
   GasPriceTooHighError,
   RelayerBusyError,
   RelayerInputError,
-} from "../src/relayer.js";
-import { createMemoryStore, createUpstashStore, isSharedStore, keys, StoreError, type KvStore } from "../src/store.js";
-import { decodeVaultError } from "../src/vault.js";
+} from "../src/relayer.ts";
+import { createMemoryStore, createUpstashStore, isSharedStore, keys, StoreError, type KvStore } from "../src/store.ts";
+import { decodeVaultError } from "../src/vault.ts";
 
 const VAULT = getAddress("0x5fbdb2315678afecb367f032d93f642f64180aa3");
 const OTHER_VAULT = getAddress("0xe7f1725e7734ce288f8367e1bb143e90bb3f0512");

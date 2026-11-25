@@ -6,14 +6,14 @@ import { readFileSync } from "node:fs";
 import { createWalletClient, getAddress, http, parseAbi, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { bsc } from "viem/chains";
-import { clientFromHeaders, route, type MoiRequest, type ServerDeps } from "../../src/http.js";
-import { deriveClientHashKey, deriveJudgeKey } from "../../src/judge.js";
-import type { verifyPrivyAccessToken } from "../../src/privy.js";
-import { createRelayer } from "../../src/relayer.js";
-import { createStocksCache } from "../../src/stocks.js";
-import { createMemoryStore, type KvStore } from "../../src/store.js";
-import type { ApiPath, Web3Api } from "../../src/web3api.js";
-import { NVDAB, U, type Fork, type Gift } from "./fork.js";
+import { clientFromHeaders, route, type MoiRequest, type ServerDeps } from "../../src/http.ts";
+import { deriveClientHashKey, deriveJudgeKey } from "../../src/judge.ts";
+import type { verifyPrivyAccessToken } from "../../src/privy.ts";
+import { createRelayer } from "../../src/relayer.ts";
+import { createStocksCache } from "../../src/stocks.ts";
+import { createMemoryStore, type KvStore } from "../../src/store.ts";
+import type { ApiPath, Web3Api } from "../../src/web3api.ts";
+import { NVDAB, U, type Fork, type Gift } from "./fork.ts";
 
 /** Ram's payout wallet (DECISIONS.md), the payee every wrap payment must reach. */
 export const PAYOUT = getAddress("0x96e854abddc5c618ca843956d1303017b586ab75");

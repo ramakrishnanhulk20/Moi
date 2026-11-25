@@ -10,8 +10,8 @@ import {
   type Address,
   type Hex,
 } from "viem";
-import { giftVaultAbi } from "./generated/giftVaultAbi.js";
-import { MAX_NOTE_BYTES } from "./gift.js";
+import { giftVaultAbi } from "./generated/giftVaultAbi.ts";
+import { MAX_NOTE_BYTES } from "./gift.ts";
 
 /** The largest gift Moi builds, in US dollars of USDT. */
 export const MAX_GIFT_USD = "100";

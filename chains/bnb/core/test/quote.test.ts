@@ -17,10 +17,10 @@ import {
 } from "viem";
 import { bsc } from "viem/chains";
 import { describe, expect, it } from "vitest";
-import { NVDAB, USDT } from "../src/chain.js";
-import { EXPECTED_ROUTER } from "../src/checks.js";
-import { handleQuote } from "../src/quote.js";
-import { Web3ApiError, type ApiPath, type Web3Api } from "../src/web3api.js";
+import { NVDAB, USDT } from "../src/chain.ts";
+import { EXPECTED_ROUTER } from "../src/checks.ts";
+import { handleQuote } from "../src/quote.ts";
+import { Web3ApiError, type ApiPath, type Web3Api } from "../src/web3api.ts";
 
 const fx = JSON.parse(readFileSync(new URL("./fixtures/plan-buy.json", import.meta.url), "utf8"));
 const VAULT = getAddress("0x5fbdb2315678afecb367f032d93f642f64180aa3");

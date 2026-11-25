@@ -15,9 +15,9 @@ import {
   type PublicClient,
 } from "viem";
 import { describe, expect, it } from "vitest";
-import { B402_PERMIT2_SPENDER } from "../src/chain.js";
-import { createMemoryStore, keys, type KvStore } from "../src/store.js";
-import { Web3ApiError, type Web3Api } from "../src/web3api.js";
+import { B402_PERMIT2_SPENDER } from "../src/chain.ts";
+import { createMemoryStore, keys, type KvStore } from "../src/store.ts";
+import { Web3ApiError, type Web3Api } from "../src/web3api.ts";
 import {
   buildPaymentRequirements,
   handleWrap,
@@ -26,7 +26,7 @@ import {
   WrapConfigError,
   type PaymentRequirementsV2,
   type WrapDeps,
-} from "../src/wrap.js";
+} from "../src/wrap.ts";
 
 const PAY_TO = getAddress("0x96e854abddc5c618ca843956d1303017b586ab75");
 const ORIGIN = "https://moi.example";
