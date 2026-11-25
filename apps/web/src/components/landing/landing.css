@@ -662,3 +662,86 @@
     transition: none;
   }
 }
+
+/* The count under the buttons: a figure and a sentence side by side, the link under the sentence. */
+.hero-proof {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 14px;
+  align-items: center;
+  /* Wide enough for a three-digit figure beside the sentence on one line. */
+  max-width: 40em;
+  margin-top: 32px;
+}
+
+/* With nobody counted there is no figure, so the sentence takes the whole width. */
+.hero-proof-none {
+  grid-template-columns: 1fr;
+}
+
+/* The waiting box is the filled line with everything hidden but the label, so both are the same height. */
+.hero-proof-wait {
+  position: relative;
+}
+
+.hero-proof-wait > :not(.hero-proof-label) {
+  visibility: hidden;
+}
+
+.hero-proof-label {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  translate: 0 -50%;
+  color: var(--ink-muted);
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+.hero-proof-figure {
+  color: var(--gold);
+  font-family: var(--font-display);
+  font-size: clamp(28px, 2.6vw, 40px);
+  font-weight: var(--display-weight);
+  letter-spacing: var(--display-tracking);
+  /* Every digit the same width, so no number on the way up is wider than the last one and the sentence holds still. */
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.hero-proof-words {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.hero-proof-sentence {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+.hero-proof-link {
+  color: var(--ink);
+  font-size: 14px;
+  text-decoration: underline;
+  text-decoration-color: var(--gold);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  transition: color 180ms ease;
+}
+
+.hero-proof-link:hover {
+  color: var(--gold);
+}
+
+@media (max-width: 599px) {
+  .hero-proof {
+    margin-top: 24px;
+  }
+
+  .hero-proof-figure {
+    font-size: 28px;
+  }
+}

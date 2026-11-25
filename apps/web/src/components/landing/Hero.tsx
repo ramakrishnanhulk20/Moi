@@ -7,6 +7,7 @@ import { VMark } from '@/components/gift/VMark.tsx'
 import { giftCertificate } from '@/lib/giftFigures.ts'
 import { Engraving } from './Engraving.tsx'
 import { useGiftChoice } from './GiftChoice.tsx'
+import { HeroProof } from './HeroProof.tsx'
 
 // Each piece of the copy rises in turn. The number is its place in the queue, read by landing.css.
 const turn = (place: number) => ({ '--turn': place }) as CSSProperties
@@ -54,6 +55,7 @@ export function Hero() {
             I have a link
           </Link>
         </div>
+        <HeroProof />
       </div>
 
       <GiftStage certificate={certificate} />
