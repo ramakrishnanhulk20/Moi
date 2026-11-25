@@ -122,10 +122,15 @@ for (const path of ROUTES) {
   await refuses(`${path} with 17 KB`, post(path, JSON.stringify({ pad: 'a'.repeat(17_000) })), 413, 'bad_request')
 }
 
-console.log('\n3. The old paths with no chain in them are not ours: they are kept free for the BNB routes')
+console.log("\n3. The old paths with no chain in them belong to Moi's first server, for BNB Chain, and never reach a Base handler")
+// The BNB server answers { ok, error }, the Base handlers { kind, code }. Where its settings are absent it
+// answers 503 for every path, which is still its own answer.
 for (const path of ['/api/claim', '/api/decline', '/api/wallet-challenge', '/api/send', '/api/keeper']) {
   const got = await post(path, {})
-  check(got.status === 404, `POST ${path} is HTTP ${got.status} (expected 404)`)
+  const body = got.json as { ok?: unknown; error?: unknown; kind?: unknown } | null
+  const bnbShaped = body !== null && body.ok === false && typeof body.error === 'string' && body.kind === undefined
+  const expected = path === '/api/claim' ? [400, 403, 503] : [404, 503]
+  check(bnbShaped && expected.includes(got.status), `POST ${path}: HTTP ${got.status} ${JSON.stringify(got.json)} (expected the BNB server's own refusal, HTTP ${expected.join(' or ')})`)
 }
 
 console.log('\n3b. Methods')

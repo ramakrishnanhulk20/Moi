@@ -12,10 +12,12 @@
     "start": "next start",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json",
-    "prove:routes": "tsx scripts/prove-routes.ts"
+    "prove:routes": "tsx scripts/prove-routes.ts",
+    "check:build": "node scripts/check-build.mjs"
   },
   "dependencies": {
     "@moi/base": "0.1.0",
+    "@moi/bnb": "0.0.0",
     "@privy-io/react-auth": "3.52.0",
     "@react-three/drei": "10.7.9",
     "@react-three/fiber": "9.8.1",

@@ -17,7 +17,7 @@ if (existsSync(rootEnv)) {
 const config: NextConfig = {
   // A verification build must never write into the folder the dev server is using.
   distDir: process.env.NEXT_DIST_DIR ?? '.next',
-  transpilePackages: ['@moi/base'],
+  transpilePackages: ['@moi/base', '@moi/bnb'],
   // Privy's sign-in carries code for chains Moi does not use, behind optional packages that are not installed.
   // The bundler still has to find something for each import, so each one resolves to a file with nothing in it.
   turbopack: {
