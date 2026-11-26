@@ -77,8 +77,9 @@ export function defaultExpiry(nowSeconds: bigint): bigint {
 }
 
 /**
- * The approval a sender signs before createGift: approve(vault, amount) on `token`, for exactly
- * this gift's amount and never more (C21). `vault` must be Moi's own configured vault address,
+ * The approval a sender signs before createGift: approve(vault, amount) on `token`, for `amount`
+ * (C21). The website asks for the gift rounded up to 4 decimal places so a sender can type it; the
+ * vault still pulls only the gift's amount. `vault` must be Moi's own configured vault address,
  * never one taken from a response. Throws CreateGiftInputError for a zero or malformed address
  * and for an amount that is zero or above uint256.
  */

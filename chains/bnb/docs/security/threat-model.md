@@ -346,7 +346,10 @@ wallet provider. No input or upstream field picks a host, and that includes the 
 C21. Every transaction Moi hands a sender is checked as if the sender had typed it:
 - chain id 56
 - approvals only to the expected router or the vault, only for the exact amount of that operation, never
-  unlimited
+  unlimited. One exception, decided 26 November 2026: the website asks the vault approval for what arrived
+  rounded up to 4 decimal places (at most 0.0001 token more), because wallets show the figure shortened
+  and OKX makes the sender type it. GiftVault.sol:182 pulls exactly the gift amount from msg.sender, so the
+  spare allowance is usable only by the sender's own createGift
 - the swap's output token is the requested stock, and its recipient is the sender's own address
 - a minimum output within a stated slippage of the quote, and a deadline
 - the vault address comes from Moi's own constant, never from a response

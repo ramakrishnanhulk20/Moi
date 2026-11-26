@@ -167,9 +167,9 @@ export class SendGiftError extends Error {
 export type WrapFee = { symbol: string; amount: string };
 
 /**
- * The exact amount an approval step asks for, in whole units and never rounded, with its token's
- * symbol. OKX makes the sender type an approval's amount rather than prefilling it, so the page
- * shows this to type.
+ * The amount an approval step asks for, in whole units, with its token's symbol: exactly what the
+ * wallet is asked, which for the vault is the gift rounded up to 4 decimal places. OKX makes the
+ * sender type an approval's amount, so the page shows this to type.
  */
 export type AllowAmount = Readonly<{ amount: string; symbol: string }>;
 
@@ -257,6 +257,15 @@ function shown(symbol: string): string {
 // more is read as any amount, so a sentence names it that way instead.
 function allowsAnyAmount(allowed: bigint, decimals: number): boolean {
   return allowed >= 10n ** BigInt(decimals + 12);
+}
+
+// Rabby shows 4 decimals and OKX makes the sender type the figure, so the vault ask has no more than 4.
+const VAULT_ASK_PLACES = 4;
+
+function roundUpTo(amount: bigint, decimals: number, places: number): bigint {
+  if (decimals <= places) return amount;
+  const step = 10n ** BigInt(decimals - places);
+  return ((amount + step - 1n) / step) * step;
 }
 
 function isUserRejection(err: unknown): boolean {
@@ -433,8 +442,10 @@ async function balanceAt(client: PublicClient, token: Address, owner: Address, b
  * 3. "swap" with the swap, accepted only for this stock and amount, to the pinned router, with no
  *    value, and a minimum exactly 1 percent under the expected amount (C21). What arrived is the
  *    wallet's on-chain stock balance difference, and must reach that minimum;
- * 4. "approve-vault" for exactly what arrived (create.ts buildApproveVaultTx), to the vault from
- *    deps, never from a reply (C21);
+ * 4. "approve-vault" for what arrived rounded up to 4 decimal places (create.ts
+ *    buildApproveVaultTx), to the vault from deps, never from a reply (C21). Wallets shorten long
+ *    figures and OKX makes the sender type one, so the figure asked for is short enough to type in
+ *    full; the mined approval need only cover what arrived;
  * 5. a claim key from Web Crypto (C11), its key proof for this wallet and the sealed note; then
  *    "key-pending" with the record the page must store before going on (recoverPendingGift reads
  *    it back), then "create" (buildCreateGiftTx, expiry from the latest block time). The gift id comes from the
@@ -444,7 +455,7 @@ async function balanceAt(client: PublicClient, token: Address, owner: Address, b
  * 7. wrapGift's steps; then "done".
  * Every transaction is checked against the chain's own copy before the flow moves on (C48): byte
  * for byte, except that a mined approval may allow more than Moi asked, because wallets let the
- * sender edit that amount. One that allows less stops with approve_short. The
+ * sender edit that amount. One that allows less than the gift needs stops with approve_short. The
  * claim key goes into no request, error or step except link-ready (C12). Throws SendGiftError, and
  * only SendGiftError, saying why and what the sender still holds.
  */
@@ -565,13 +576,18 @@ async function* send(deps: SendGiftDeps, input: SendGiftInput, state: FlowState)
   }
   state.held = `The ${amountText} you bought is in your wallet ${wallet}. No gift was made.`;
 
-  const approveVaultTx = buildApproveVaultTx({ token: stock, amount: received, vault });
-  yield { kind: "approve-vault", tx: approveVaultTx, allow: { amount: formatUnits(received, stockDecimals), symbol } };
+  // WHY: the vault pulls exactly the gift's amount from its caller (GiftVault.createGift), so the
+  // under 0.0001 extra this allows can only be spent by the sender's own createGift.
+  const vaultAsk = roundUpTo(received, stockDecimals, VAULT_ASK_PLACES);
+  const approveVaultTx = buildApproveVaultTx({ token: stock, amount: vaultAsk, vault });
+  yield { kind: "approve-vault", tx: approveVaultTx, allow: { amount: formatUnits(vaultAsk, stockDecimals), symbol } };
   const vaultAllowed = await sendApproval(deps, approveVaultTx, wallet, stop, { spender: vault, amount: received, decimals: stockDecimals, symbol });
   state.held =
     vaultAllowed === received
       ? `The ${amountText} you bought is in your wallet ${wallet}. The Moi vault may take exactly that amount, and no gift was made.`
-      : allowsAnyAmount(vaultAllowed, stockDecimals)
+      : vaultAllowed === vaultAsk
+        ? `The ${amountText} you bought is in your wallet ${wallet}. The Moi vault may take up to ${formatUnits(vaultAsk, stockDecimals)} ${symbol}, and no gift was made.`
+        : allowsAnyAmount(vaultAllowed, stockDecimals)
         ? `The ${amountText} you bought is in your wallet ${wallet}. Your wallet let the Moi vault take any amount of your ${symbol}, and no gift was made.`
         : `The ${amountText} you bought is in your wallet ${wallet}. Your wallet let the Moi vault take up to ${formatUnits(vaultAllowed, stockDecimals)} ${symbol}, and no gift was made.`;
 

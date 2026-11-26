@@ -351,6 +351,24 @@ async function collect<T extends { kind: string }>(gen: AsyncGenerator<T, unknow
 const gift = (input: Partial<{ stock: Address; usdAmount: string; note: string; expiryDays: number }> = {}) => ({ stock: STOCK, usdAmount: "5", note: NOTE, ...input });
 const paidHeaders = (w: ReturnType<typeof createWorld>) => w.requests.filter((r) => r.url.includes("/api/wrap/") && r.headers[PAYMENT_SIGNATURE_HEADER] !== undefined).map((r) => r.headers[PAYMENT_SIGNATURE_HEADER]);
 
+// What a swap really delivers: 0.005421734911234567 NVDAB, a figure no sender can type.
+const ODD_OUT = 5_421_734_911_234_567n;
+// ODD_OUT rounded up to 4 decimal places: 0.0055.
+const ODD_ASK = 5_500_000_000_000_000n;
+
+// A world whose swap delivers `out` of the stock, quoted as expecting exactly that.
+function worldDelivering(out: bigint) {
+  const w: ReturnType<typeof createWorld> = createWorld({
+    quote: (wallet) =>
+      w.chain.allowance(USDT, wallet, EXPECTED_ROUTER) < GIFT_USDT
+        ? undefined
+        : { status: 200, body: swapQuote({ expectedOut: out.toString(), minOut: ((out * 9_900n) / 10_000n).toString() }) },
+  });
+  w.chain.deliver = out;
+  return w;
+}
+const vaultStep = (steps: SendStep[]) => steps.find((s) => s.kind === "approve-vault") as Extract<SendStep, { kind: "approve-vault" }>;
+
 describe("sendGift", () => {
   it("runs every step in order for a first-time sender holding only USDT, and the gift, link and note all check out", async () => {
     const w = createWorld();
@@ -525,6 +543,58 @@ describe("sendGift", () => {
     expect(run.error).toBeNull();
     expect(run.kinds.at(-1)).toBe("done");
     expect(w.chain.gifts.get(1n)).toMatchObject({ token: STOCK, sender: w.account.address, amount: EXPECTED_OUT, state: 1 });
+  });
+
+  it("asks the vault approval for 0.0055 when 0.005421734911234567 arrived, a figure short enough to type", async () => {
+    const w = worldDelivering(ODD_OUT);
+    const run = await collect(sendGift(w.deps, gift()));
+    const step = vaultStep(run.steps);
+    expect(step.tx).toEqual({ to: STOCK, data: approveData(VAULT, ODD_ASK), value: 0n });
+    expect(step.allow).toEqual({ amount: "0.0055", symbol: "NVDAB" });
+  });
+
+  it("asks the vault approval for exactly what arrived when that has 4 decimal places or fewer", async () => {
+    const out = 1_234_500_000_000_000_000n;
+    const w = worldDelivering(out);
+    const run = await collect(sendGift(w.deps, gift()));
+    const step = vaultStep(run.steps);
+    expect(step.tx.data).toBe(approveData(VAULT, out));
+    expect(step.allow).toEqual({ amount: "1.2345", symbol: "NVDAB" });
+  });
+
+  it("makes the gift for exactly what arrived when the wallet mines the rounded-up vault approval", async () => {
+    const w = worldDelivering(ODD_OUT);
+    const run = await collect(sendGift(w.deps, gift()));
+    expect(run.error).toBeNull();
+    expect(run.kinds.at(-1)).toBe("done");
+    const create = run.steps.find((s) => s.kind === "create") as Extract<SendStep, { kind: "create" }>;
+    const call = decodeFunctionData({ abi: giftVaultAbi, data: create.tx.data });
+    expect(call.functionName).toBe("createGift");
+    expect((call.args as unknown as [Address, bigint])[1]).toBe(ODD_OUT);
+    expect(w.chain.gifts.get(1n)).toMatchObject({ token: STOCK, sender: w.account.address, amount: ODD_OUT, state: 1 });
+    // The mined approval was 0.0055 and the vault took exactly the gift, so only the rounding is left.
+    expect(w.chain.allowance(STOCK, w.account.address, VAULT)).toBe(ODD_ASK - ODD_OUT);
+  });
+
+  it("makes the gift when the sender typed the full exact figure into the vault approval", async () => {
+    const w = worldDelivering(ODD_OUT);
+    w.wallet.tamper = minedAs(approveData(VAULT, ODD_ASK), approveData(VAULT, ODD_OUT));
+    const run = await collect(sendGift(w.deps, gift()));
+    expect(run.error).toBeNull();
+    expect(run.kinds.at(-1)).toBe("done");
+    expect(w.chain.gifts.get(1n)).toMatchObject({ token: STOCK, sender: w.account.address, amount: ODD_OUT, state: 1 });
+    expect(w.chain.allowance(STOCK, w.account.address, VAULT)).toBe(0n);
+  });
+
+  it("stops with approve_short, before any claim key, when the vault approval is mined below what arrived", async () => {
+    const w = worldDelivering(ODD_OUT);
+    w.wallet.tamper = minedAs(approveData(VAULT, ODD_ASK), approveData(VAULT, 5_400_000_000_000_000n));
+    const run = await collect(sendGift(w.deps, gift()));
+    expect(run.error).toMatchObject({ code: "approve_short", giftId: null });
+    expect(run.error!.message).toContain("allowed 0.0054 NVDAB, less than the 0.005421734911234567 NVDAB this gift needs");
+    expect(run.kinds.at(-1)).toBe("approve-vault");
+    expect(run.kinds).not.toContain("key-pending");
+    expect(w.sent.some((tx) => getAddress(tx.to) === VAULT)).toBe(false);
   });
 
   it("says how far the raised USDT approval reaches when the swap then stops", async () => {
