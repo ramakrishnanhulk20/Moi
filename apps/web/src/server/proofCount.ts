@@ -50,8 +50,9 @@ const MAX_TEAM_WALLETS = 64
 
 /** The endpoint the BNB Chain scan reads events from unless BNB_LOGS_RPC names another. */
 export const DEFAULT_BNB_LOGS_RPC = 'https://bsc-rpc.publicnode.com'
-// Measured 25 November 2026: publicnode answers eth_getLogs over at most 50,000 blocks, and refuses blocks older
-// than about 5,748,000 behind the tip (some 30 days) as archive requests. The window sits a little inside that.
+// Measured 25 November 2026: publicnode refuses blocks older than about 5,748,000 behind the tip (some 30 days) as
+// archive requests. The window sits a little inside that. On 26 November it answered eth_getLogs over at most
+// 10,000 blocks, so BNB asks for half that.
 const BNB_LOGS_WINDOW = 5_000_000n
 // A keyless endpoint that still answers eth_call on old BNB state (zan.top serves old code but refuses eth_call
 // without an account, measured 25 November 2026). Asked only to prove no gift was made in a stretch the logs
@@ -943,8 +944,10 @@ function once(read: () => Promise<number>): () => Promise<number> {
   }
 }
 
-// The cause chain of an error from viem or boundedFetch, searched for any sign that the reply was too big.
-const TOO_MANY = /more than \d+ (results|logs)|too many (results|logs)|response size|query returned more than|result window/i
+// The cause chain of an error from viem or boundedFetch, searched for any sign that the reply was too big. A refusal
+// of the range itself counts too: endpoints lower their range cap without notice (publicnode went from 50,000
+// blocks to 10,000 by 26 November 2026), and halving the range is the answer to both.
+const TOO_MANY = /more than \d+ (results|logs)|too many (results|logs)|response size|query returned more than|result window|block range/i
 function saysTooLarge(error: unknown): boolean {
   let current: unknown = error
   for (let depth = 0; depth < 6 && typeof current === 'object' && current !== null; depth += 1) {
@@ -1060,7 +1063,7 @@ function bnbChain(source: Record<string, string | undefined>): ProofChain {
     vault,
     deployBlock,
     confirmations: 15n,
-    maxRange: 50_000n,
+    maxRange: 5_000n,
     logsWindow: BNB_LOGS_WINDOW,
     claimEvent: bnbClaimEvent,
     reader: {
