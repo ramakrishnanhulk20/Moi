@@ -503,6 +503,13 @@ nothing about the calldata, because the wallet that signed is Binance's, not the
 createGift it reads the gift back from the vault and saves a link only when the stored claim key is
 the one it made and the token is the one it bought; otherwise the pending key file stays and the
 sender is told they can refund after expiry. Sharpens C27.
+On the website (chains/bnb/core/src/client/send.ts, decided 26 November 2026 after OKX asked a sender
+to type an approval's amount and he typed more), the swap and createGift are held to that exact match
+(sendChecked), and the three approvals (USDT to the router, the stock to the vault, the fee coin to
+Permit2) to the same rule except the amount (sendApproval): one approve call that encodes back to the
+same bytes, on the same token, from the sender, with no value, on chain 56, to the same spender, for at
+least the amount Moi asked. More, up to unlimited, is the sender's own choice and carries on; less
+stops with approve_short. What Moi asks for is still exact (C21).
 
 C49. Every hosted route carries the same body cap as http.ts (8 KB) and a function time limit above the
 work it does (150 seconds for /api/wrap, which polls a settlement for 25 seconds and may wait on

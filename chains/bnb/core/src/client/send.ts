@@ -1,4 +1,4 @@
-import { erc20Abi, formatUnits, getAddress, isAddress, zeroAddress, type Address, type Hex, type PublicClient, type TransactionReceipt } from "viem";
+import { decodeFunctionData, encodeFunctionData, erc20Abi, formatUnits, getAddress, isAddress, zeroAddress, type Address, type Hex, type PublicClient, type TransactionReceipt } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { bsc } from "viem/chains";
 import { z } from "zod";
@@ -135,6 +135,7 @@ export type SendGiftErrorCode =
   | "tx_unconfirmed"
   | "tx_failed"
   | "tx_mismatch"
+  | "approve_short"
   | "swap_short"
   | "gift_mismatch"
   | "wrap_unpayable"
@@ -165,8 +166,15 @@ export class SendGiftError extends Error {
 /** A wrapping fee as the page shows it: the asset's symbol and the amount in whole units. */
 export type WrapFee = { symbol: string; amount: string };
 
+/**
+ * The exact amount an approval step asks for, in whole units and never rounded, with its token's
+ * symbol. OKX makes the sender type an approval's amount rather than prefilling it, so the page
+ * shows this to type.
+ */
+export type AllowAmount = Readonly<{ amount: string; symbol: string }>;
+
 /** The steps of wrapGift, in order. "wrap" with stage "pay" comes right before the wallet is asked to sign the fee. */
-export type WrapStep = { kind: "wrap"; stage: "pay" | "settling"; fee: WrapFee } | { kind: "approve-permit2"; tx: UnsignedTx };
+export type WrapStep = { kind: "wrap"; stage: "pay" | "settling"; fee: WrapFee } | { kind: "approve-permit2"; tx: UnsignedTx; allow: AllowAmount };
 
 /**
  * A gift's claim key between its making and its link, in a form a page can keep in local storage
@@ -182,15 +190,16 @@ const VAULT_MIN_LIFETIME_S = 3_600;
 
 /**
  * The steps of sendGift, in order. A step that carries `tx` is yielded right before the wallet is
- * asked to send exactly that transaction. key-pending and link-ready carry the claim key: the
+ * asked to send exactly that transaction; an approval step also carries `allow`, the exact amount
+ * Moi asks for. key-pending and link-ready carry the claim key: the
  * caller must store each locally before asking for the next step, and must never log or send it.
  * Once link-ready is stored, the pending record may be deleted.
  */
 export type SendStep =
   | { kind: "quote" }
-  | { kind: "approve-usdt"; tx: UnsignedTx }
+  | { kind: "approve-usdt"; tx: UnsignedTx; allow: AllowAmount }
   | { kind: "swap"; tx: UnsignedTx }
-  | { kind: "approve-vault"; tx: UnsignedTx }
+  | { kind: "approve-vault"; tx: UnsignedTx; allow: AllowAmount }
   | { kind: "key-pending"; pending: PendingGift }
   | { kind: "create"; tx: UnsignedTx }
   | { kind: "link-ready"; giftId: bigint; link: string }
@@ -244,6 +253,12 @@ function shown(symbol: string): string {
   return symbol.replace(/[^\x20-\x7e]/g, "").slice(0, 16);
 }
 
+// Wallets offer 2^256 - 1 as "unlimited", which prints as a 78-digit number. A trillion tokens or
+// more is read as any amount, so a sentence names it that way instead.
+function allowsAnyAmount(allowed: bigint, decimals: number): boolean {
+  return allowed >= 10n ** BigInt(decimals + 12);
+}
+
 function isUserRejection(err: unknown): boolean {
   let node: unknown = err;
   for (let depth = 0; depth < 8 && typeof node === "object" && node !== null; depth += 1) {
@@ -264,13 +279,15 @@ function typedError(err: unknown, state: FlowState): SendGiftError {
   return err;
 }
 
-/**
- * Sends `tx` from the connected wallet and returns its receipt once mined and successful, and only
- * when the chain's own copy of the transaction carries exactly `tx.data`, from `wallet`, to
- * `tx.to`, with no value, on chain 56 (C48): a receipt alone proves nothing about the calldata a
- * wallet signed.
- */
-async function sendChecked(deps: { signer: WalletSigner; publicClient: PublicClient }, tx: UnsignedTx, wallet: Address, stop: Stop): Promise<TransactionReceipt> {
+type MinedTx = Awaited<ReturnType<PublicClient["getTransaction"]>>;
+
+// Sends `tx`, waits for a successful receipt and reads the chain's own copy back. What that copy
+// must carry is the caller's check: a receipt alone proves nothing about what a wallet signed.
+async function sendAndReadBack(
+  deps: { signer: WalletSigner; publicClient: PublicClient },
+  tx: UnsignedTx,
+  stop: Stop,
+): Promise<{ hash: Hex; receipt: TransactionReceipt; mined: MinedTx }> {
   let sent: unknown;
   try {
     sent = await deps.signer.sendTransaction({ to: tx.to, data: tx.data, value: 0n, chainId: CHAIN_ID });
@@ -288,23 +305,84 @@ async function sendChecked(deps: { signer: WalletSigner; publicClient: PublicCli
     throw stop("tx_unconfirmed", `Transaction ${hash} was sent but is not confirmed after 3 minutes. Look it up on bscscan.com before trying again.`);
   }
   if (receipt.status !== "success") throw stop("tx_failed", `Transaction ${hash} failed on chain, so Moi stopped here.`);
-  let mined: Awaited<ReturnType<PublicClient["getTransaction"]>>;
+  let mined: MinedTx;
   try {
     mined = await deps.publicClient.getTransaction({ hash });
   } catch {
     throw stop("chain_unavailable", `Moi could not read transaction ${hash} back from the chain, so it stopped here.`);
   }
-  const same =
-    typeof mined.input === "string" &&
-    mined.input.toLowerCase() === tx.data.toLowerCase() &&
+  return { hash, receipt, mined };
+}
+
+function sentAsAsked(mined: MinedTx, tx: UnsignedTx, wallet: Address): boolean {
+  return (
     isAddress(mined.from) &&
     getAddress(mined.from) === wallet &&
     typeof mined.to === "string" &&
     getAddress(mined.to) === getAddress(tx.to) &&
     mined.value === 0n &&
-    (mined.chainId === undefined || mined.chainId === CHAIN_ID);
-  if (!same) throw stop("tx_mismatch", `Transaction ${hash} is not the one Moi asked your wallet to send, so Moi stopped here. Check your wallet.`);
+    (mined.chainId === undefined || mined.chainId === CHAIN_ID)
+  );
+}
+
+function notAsked(hash: Hex, stop: Stop): SendGiftError {
+  return stop("tx_mismatch", `Transaction ${hash} is not the one Moi asked your wallet to send, so Moi stopped here. Check your wallet.`);
+}
+
+/**
+ * Sends `tx` from the connected wallet and returns its receipt once mined and successful, and only
+ * when the chain's own copy of the transaction carries exactly `tx.data`, from `wallet`, to
+ * `tx.to`, with no value, on chain 56 (C48). Approvals go through sendApproval instead, because
+ * wallets let the sender raise an approval's amount before signing; every other transaction must
+ * match byte for byte.
+ */
+async function sendChecked(deps: { signer: WalletSigner; publicClient: PublicClient }, tx: UnsignedTx, wallet: Address, stop: Stop): Promise<TransactionReceipt> {
+  const { hash, receipt, mined } = await sendAndReadBack(deps, tx, stop);
+  const same = typeof mined.input === "string" && mined.input.toLowerCase() === tx.data.toLowerCase() && sentAsAsked(mined, tx, wallet);
+  if (!same) throw notAsked(hash, stop);
   return receipt;
+}
+
+// approve(address,uint256) and nothing else: 0x, the selector and two 32-byte words, 138 characters.
+const APPROVE_INPUT = /^0x095ea7b3[0-9a-f]{128}$/;
+
+/**
+ * Sends the approval `tx` and returns the amount the mined approval allows. MetaMask and OKX let the
+ * sender edit an approval's amount, so the chain's copy is held to everything sendChecked holds
+ * except the amount: one approve call on the token `tx.to`, from `wallet`, with no value, on chain
+ * 56, to want.spender (C48). Any other shape stops with tx_mismatch. An amount below want.amount
+ * stops with approve_short; a larger one carries on.
+ */
+async function sendApproval(
+  deps: { signer: WalletSigner; publicClient: PublicClient },
+  tx: UnsignedTx,
+  wallet: Address,
+  stop: Stop,
+  want: Readonly<{ spender: Address; amount: bigint; decimals: number; symbol: string }>,
+): Promise<bigint> {
+  const { hash, mined } = await sendAndReadBack(deps, tx, stop);
+  const input = typeof mined.input === "string" ? mined.input.toLowerCase() : "";
+  let approved: { spender: Address; allowed: bigint } | null = null;
+  if (APPROVE_INPUT.test(input)) {
+    try {
+      const call = decodeFunctionData({ abi: erc20Abi, data: input as Hex });
+      // The decoder drops stray high bytes in the spender word, so only a call that encodes back to
+      // the same bytes is read as an approval.
+      if (call.functionName === "approve" && encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: call.args }) === input) {
+        approved = { spender: getAddress(call.args[0]), allowed: call.args[1] };
+      }
+    } catch {
+      approved = null;
+    }
+  }
+  if (approved === null || !sentAsAsked(mined, tx, wallet) || approved.spender !== getAddress(want.spender)) throw notAsked(hash, stop);
+  if (approved.allowed < want.amount) {
+    throw stop(
+      "approve_short",
+      `Your wallet allowed ${formatUnits(approved.allowed, want.decimals)} ${want.symbol}, less than the ${formatUnits(want.amount, want.decimals)} ${want.symbol} this gift needs, so Moi stopped here. Try again and keep the amount Moi asks for.`,
+    );
+  }
+  return approved.allowed;
 }
 
 const addressText = z.custom<Address>((v) => typeof v === "string" && isAddress(v));
@@ -364,7 +442,9 @@ async function balanceAt(client: PublicClient, token: Address, owner: Address, b
  *    arrived of this stock under this claim key (C48) before any link exists;
  * 6. "link-ready" with the link, before any wrapping, so a failed wrap never loses it;
  * 7. wrapGift's steps; then "done".
- * Every transaction is checked against the chain's own copy before the flow moves on (C48). The
+ * Every transaction is checked against the chain's own copy before the flow moves on (C48): byte
+ * for byte, except that a mined approval may allow more than Moi asked, because wallets let the
+ * sender edit that amount. One that allows less stops with approve_short. The
  * claim key goes into no request, error or step except link-ready (C12). Throws SendGiftError, and
  * only SendGiftError, saying why and what the sender still holds.
  */
@@ -435,9 +515,14 @@ async function* send(deps: SendGiftDeps, input: SendGiftInput, state: FlowState)
       throw stop("quote_refused", "Moi's USDT approval did not match this gift exactly, so nothing was signed.");
     }
     const approveTx: UnsignedTx = { to: getAddress(quote.approveTx.to), data: quote.approveTx.data, value: 0n };
-    yield { kind: "approve-usdt", tx: approveTx };
-    await sendChecked(deps, approveTx, wallet, stop);
-    state.held = `Your ${usd} is still in your wallet. The trading router may spend exactly that amount of it.`;
+    yield { kind: "approve-usdt", tx: approveTx, allow: { amount: formatUnits(usdtAmount, usdtDecimals), symbol: "USDT" } };
+    const routerAllowed = await sendApproval(deps, approveTx, wallet, stop, { spender: EXPECTED_ROUTER, amount: usdtAmount, decimals: usdtDecimals, symbol: "USDT" });
+    state.held =
+      routerAllowed === usdtAmount
+        ? `Your ${usd} is still in your wallet. The trading router may spend exactly that amount of it.`
+        : allowsAnyAmount(routerAllowed, usdtDecimals)
+          ? `Your ${usd} is still in your wallet. Your wallet let the trading router spend any amount of your USDT.`
+          : `Your ${usd} is still in your wallet. Your wallet let the trading router spend up to ${formatUnits(routerAllowed, usdtDecimals)} USDT of it.`;
     quote = await requestQuote(deps, quoteBody, stop);
     if (quote.step !== "swap") throw stop("quote_refused", "The USDT approval is mined but Moi's quote still asks for one, so nothing was bought.");
   }
@@ -481,9 +566,14 @@ async function* send(deps: SendGiftDeps, input: SendGiftInput, state: FlowState)
   state.held = `The ${amountText} you bought is in your wallet ${wallet}. No gift was made.`;
 
   const approveVaultTx = buildApproveVaultTx({ token: stock, amount: received, vault });
-  yield { kind: "approve-vault", tx: approveVaultTx };
-  await sendChecked(deps, approveVaultTx, wallet, stop);
-  state.held = `The ${amountText} you bought is in your wallet ${wallet}. The Moi vault may take exactly that amount, and no gift was made.`;
+  yield { kind: "approve-vault", tx: approveVaultTx, allow: { amount: formatUnits(received, stockDecimals), symbol } };
+  const vaultAllowed = await sendApproval(deps, approveVaultTx, wallet, stop, { spender: vault, amount: received, decimals: stockDecimals, symbol });
+  state.held =
+    vaultAllowed === received
+      ? `The ${amountText} you bought is in your wallet ${wallet}. The Moi vault may take exactly that amount, and no gift was made.`
+      : allowsAnyAmount(vaultAllowed, stockDecimals)
+        ? `The ${amountText} you bought is in your wallet ${wallet}. Your wallet let the Moi vault take any amount of your ${symbol}, and no gift was made.`
+        : `The ${amountText} you bought is in your wallet ${wallet}. Your wallet let the Moi vault take up to ${formatUnits(vaultAllowed, stockDecimals)} ${symbol}, and no gift was made.`;
 
   const key = newClaimKey();
   state.claimKey = key.privateKey;
@@ -747,9 +837,10 @@ async function* wrapSteps(deps: WrapGiftDeps, giftId: bigint, state: FlowState):
   yield { kind: "wrap", stage: "pay", fee };
   let built = await sign();
   if (built.needsPermit2Approval !== null) {
-    const approval = permit2ApprovalTx(built.needsPermit2Approval);
-    yield { kind: "approve-permit2", tx: approval };
-    await sendChecked(deps, approval, wallet, stop);
+    const asked = built.needsPermit2Approval;
+    const approval = permit2ApprovalTx(asked);
+    yield { kind: "approve-permit2", tx: approval, allow: { amount: formatUnits(asked.amount, asset.decimals), symbol: asset.symbol } };
+    await sendApproval(deps, approval, wallet, stop, { spender: asked.spender, amount: asked.amount, decimals: asset.decimals, symbol: asset.symbol });
     yield { kind: "wrap", stage: "pay", fee };
     built = await sign();
     if (built.needsPermit2Approval !== null) throw stop("wrap_refused", "The approval is mined but Permit2 still cannot move the fee, so nothing was paid.");

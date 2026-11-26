@@ -9,6 +9,7 @@ import {
   encodeEventTopics,
   encodeFunctionData,
   erc20Abi,
+  formatUnits,
   getAddress,
   keccak256,
   maxUint256,
@@ -70,6 +71,8 @@ const stringify = (value: unknown) => JSON.stringify(value, (_k, v) => (typeof v
 const approveAbi = parseAbi(["function approve(address spender, uint256 amount) returns (bool)"]);
 const approveData = (spender: Address, amount: bigint) => encodeFunctionData({ abi: approveAbi, functionName: "approve", args: [spender, amount] });
 const SWAP_DATA = `0x7ff36ab5${GIFT_USDT.toString(16).padStart(64, "0")}` as Hex;
+// A wallet that lets the sender edit one transaction before signing: `asked` is mined as `mined`.
+const minedAs = (asked: Hex, mined: Hex) => (tx: { to: Address; data: Hex }) => (tx.data === asked ? { to: tx.to, data: mined } : tx);
 
 type Log = { address: Address; topics: Hex[]; data: Hex };
 type MinedTx = { from: Address; to: Address; input: Hex; status: "success" | "reverted"; blockNumber: bigint; logs: Log[] };
@@ -436,14 +439,101 @@ describe("sendGift", () => {
     expect(w.sleeps.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(180_000);
   });
 
-  it("stops when the chain's copy of a transaction is not the calldata Moi built (C48), before locking anything", async () => {
+  it("stops when the chain's copy of the swap is not the calldata Moi built (C48), before locking anything", async () => {
     const w = createWorld();
-    w.wallet.tamper = (tx) => (tx.data === approveData(VAULT, EXPECTED_OUT) ? { to: tx.to, data: approveData(VAULT, maxUint256) } : tx);
+    w.wallet.tamper = minedAs(SWAP_DATA, `0x7ff36ab5${(GIFT_USDT + 1n).toString(16).padStart(64, "0")}`);
     const run = await collect(sendGift(w.deps, gift()));
     expect(run.error).toMatchObject({ code: "tx_mismatch", giftId: null });
-    expect(run.error!.stillHeld).toContain("0.026 NVDAB you bought is in your wallet");
-    expect(run.kinds.at(-1)).toBe("approve-vault");
+    expect(run.kinds.at(-1)).toBe("swap");
+    expect(run.kinds).not.toContain("key-pending");
+    expect(run.kinds).not.toContain("link-ready");
+    expect(w.sent.some((tx) => getAddress(tx.to) === STOCK || getAddress(tx.to) === VAULT)).toBe(false);
     expect(w.chain.gifts.size).toBe(0);
+  });
+
+  it("makes the gift when the wallet set the vault approval to the unlimited amount", async () => {
+    const w = createWorld();
+    w.wallet.tamper = minedAs(approveData(VAULT, EXPECTED_OUT), approveData(VAULT, maxUint256));
+    const run = await collect(sendGift(w.deps, gift()));
+    expect(run.error).toBeNull();
+    expect(run.kinds.at(-1)).toBe("done");
+    expect(w.chain.gifts.get(1n)).toMatchObject({ token: STOCK, sender: w.account.address, amount: EXPECTED_OUT, state: 1 });
+  });
+
+  it("says any amount, not a 78-digit number, when an unlimited USDT approval is followed by a swap that stops", async () => {
+    const w = createWorld();
+    w.wallet.tamper = minedAs(approveData(EXPECTED_ROUTER, GIFT_USDT), approveData(EXPECTED_ROUTER, maxUint256));
+    w.wallet.reject = (tx) => getAddress(tx.to) === EXPECTED_ROUTER;
+    const run = await collect(sendGift(w.deps, gift()));
+    expect(run.error).toMatchObject({ code: "declined", giftId: null });
+    expect(run.error!.stillHeld).toContain("any amount of your USDT");
+    expect(run.error!.stillHeld).not.toMatch(/[0-9]{13}/);
+  });
+
+  it("tells the page the exact amount and symbol each approval asks for", async () => {
+    const w = createWorld();
+    const run = await collect(sendGift(w.deps, gift()));
+    expect(run.error).toBeNull();
+    const allow = (kind: string) => (run.steps.find((s) => s.kind === kind) as { allow: unknown }).allow;
+    expect(allow("approve-usdt")).toEqual({ amount: "5", symbol: "USDT" });
+    expect(allow("approve-vault")).toEqual({ amount: formatUnits(EXPECTED_OUT, 18), symbol: "NVDAB" });
+    expect(allow("approve-permit2")).toEqual({ amount: formatUnits(FEE, 18), symbol: "USDT" });
+  });
+
+  it("carries on when the wallet raised the USDT approval, and finishes the gift as asked", async () => {
+    const w = createWorld();
+    w.wallet.tamper = minedAs(approveData(EXPECTED_ROUTER, GIFT_USDT), approveData(EXPECTED_ROUTER, 2n * GIFT_USDT));
+    const run = await collect(sendGift(w.deps, gift()));
+    expect(run.error).toBeNull();
+    expect(run.kinds).toEqual(["quote", "approve-usdt", "swap", "approve-vault", "key-pending", "create", "link-ready", "wrap:pay", "approve-permit2", "wrap:pay", "done"]);
+    expect(w.chain.allowance(USDT, w.account.address, EXPECTED_ROUTER)).toBe(2n * GIFT_USDT);
+    expect(run.steps.at(-1)).toMatchObject({ kind: "done", giftId: 1n });
+    expect(w.chain.gifts.get(1n)).toMatchObject({ token: STOCK, sender: w.account.address, amount: EXPECTED_OUT, state: 1 });
+    expect(w.chain.balance(USDT, PAY_TO)).toBe(FEE);
+  });
+
+  it("stops with approve_short when the wallet lowered the USDT approval, naming both amounts", async () => {
+    const w = createWorld();
+    w.wallet.tamper = minedAs(approveData(EXPECTED_ROUTER, GIFT_USDT), approveData(EXPECTED_ROUTER, GIFT_USDT / 2n));
+    const run = await collect(sendGift(w.deps, gift()));
+    expect(run.error).toMatchObject({ code: "approve_short", giftId: null });
+    expect(run.error!.message).toContain("allowed 2.5 USDT, less than the 5 USDT this gift needs");
+    expect(run.kinds.at(-1)).toBe("approve-usdt");
+    expect(w.sent).toHaveLength(1);
+  });
+
+  it("stops with tx_mismatch when a raised USDT approval names another spender", async () => {
+    const w = createWorld();
+    w.wallet.tamper = minedAs(approveData(EXPECTED_ROUTER, GIFT_USDT), approveData(OTHER, 2n * GIFT_USDT));
+    const run = await collect(sendGift(w.deps, gift()));
+    expect(run.error).toMatchObject({ code: "tx_mismatch", giftId: null });
+    expect(w.sent).toHaveLength(1);
+  });
+
+  it("stops with tx_mismatch when a raised USDT approval carries 32 bytes more than an approve call", async () => {
+    const w = createWorld();
+    w.wallet.tamper = minedAs(approveData(EXPECTED_ROUTER, GIFT_USDT), `${approveData(EXPECTED_ROUTER, 2n * GIFT_USDT)}${"00".repeat(32)}`);
+    const run = await collect(sendGift(w.deps, gift()));
+    expect(run.error).toMatchObject({ code: "tx_mismatch", giftId: null });
+    expect(w.sent).toHaveLength(1);
+  });
+
+  it("makes the gift when the wallet raised the vault approval above what arrived", async () => {
+    const w = createWorld();
+    w.wallet.tamper = minedAs(approveData(VAULT, EXPECTED_OUT), approveData(VAULT, 2n * EXPECTED_OUT));
+    const run = await collect(sendGift(w.deps, gift()));
+    expect(run.error).toBeNull();
+    expect(run.kinds.at(-1)).toBe("done");
+    expect(w.chain.gifts.get(1n)).toMatchObject({ token: STOCK, sender: w.account.address, amount: EXPECTED_OUT, state: 1 });
+  });
+
+  it("says how far the raised USDT approval reaches when the swap then stops", async () => {
+    const w = createWorld();
+    w.wallet.tamper = minedAs(approveData(EXPECTED_ROUTER, GIFT_USDT), approveData(EXPECTED_ROUTER, 2n * GIFT_USDT));
+    w.wallet.reject = (tx) => getAddress(tx.to) === EXPECTED_ROUTER;
+    const run = await collect(sendGift(w.deps, gift()));
+    expect(run.error).toMatchObject({ code: "declined", giftId: null });
+    expect(run.error!.stillHeld).toBe("Your 5 USDT is still in your wallet. Your wallet let the trading router spend up to 10 USDT of it.");
   });
 
   it("refuses a quote that breaks C21 before the wallet is asked for anything", async () => {
@@ -530,6 +620,20 @@ describe("wrapGift", () => {
     expect(run.error).toMatchObject({ code: "wrap_refused", giftId: 1n });
     expect(w.signed).toHaveLength(0);
     expect(paidHeaders(w)).toHaveLength(0);
+  });
+
+  it("pays the fee when the wallet raised the Permit2 approval above the fee", async () => {
+    const w = createWorld();
+    const key = privateKeyToAccount(generatePrivateKey());
+    w.chain.gifts.set(1n, { token: STOCK, sender: w.account.address, claimKey: key.address, expiry: BigInt(START_MS / 1000) + 86_400n, state: 1, amount: 1n, sealedNote: "0x" });
+    w.wallet.tamper = minedAs(approveData(PERMIT2_ADDRESS, FEE), approveData(PERMIT2_ADDRESS, 2n * FEE));
+    const run = await collect(wrapGift(w.deps, 1n) as AsyncGenerator<WrapStep, unknown, void>);
+    expect(run.error).toBeNull();
+    expect(run.kinds).toEqual(["wrap:pay", "approve-permit2", "wrap:pay"]);
+    expect(run.result).toMatch(/^0x[0-9a-f]{64}$/);
+    expect(w.chain.allowance(USDT, w.account.address, PERMIT2_ADDRESS)).toBe(2n * FEE);
+    expect(w.chain.balance(USDT, PAY_TO)).toBe(FEE);
+    expect(w.signed).toHaveLength(1);
   });
 });
 

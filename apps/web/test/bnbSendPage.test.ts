@@ -265,14 +265,14 @@ describe('the progress list', () => {
   const pending = { senderAddress: '0x0000000000000000000000000000000000000001', claimKey: '0x01', sealedNote: '0x', createdAt: 1, landsBefore: 2 } as const
   const steps = {
     quote: { kind: 'quote' },
-    approveUsdt: { kind: 'approve-usdt', tx },
+    approveUsdt: { kind: 'approve-usdt', tx, allow: { amount: '25', symbol: 'USDT' } },
     swap: { kind: 'swap', tx },
-    approveVault: { kind: 'approve-vault', tx },
+    approveVault: { kind: 'approve-vault', tx, allow: { amount: '0.13793103448275862', symbol: 'NVDAon' } },
     keyPending: { kind: 'key-pending', pending },
     create: { kind: 'create', tx },
     linkReady: { kind: 'link-ready', giftId: 14n, link: 'https://moi.example/g/14#key' },
     pay: { kind: 'wrap', stage: 'pay', fee },
-    permit2: { kind: 'approve-permit2', tx },
+    permit2: { kind: 'approve-permit2', tx, allow: { amount: '0.05', symbol: 'USDT' } },
     settling: { kind: 'wrap', stage: 'settling', fee },
     done: { kind: 'done', giftId: 14n, link: 'https://moi.example/g/14#key', wrapTxHash: '0x01' },
   } as const satisfies Record<string, SendStep>
