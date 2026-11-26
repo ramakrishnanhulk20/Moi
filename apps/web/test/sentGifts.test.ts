@@ -133,6 +133,26 @@ describe('a gift being made', () => {
     expect(listMaking()).toEqual([])
     expect(keepMaking(making())).toBe(false)
   })
+
+  it('keeps the batch flag through a save and a read, and never writes it onto a plain record', () => {
+    keepMaking(making({ chainId: 56, landsBefore: 1_802_588_400, batch: true }))
+    keepMaking(making({ claimKey: KEY_TWO, firstId: '50' }))
+    expect(listMaking().find((entry) => entry.claimKey === KEY)?.batch).toBe(true)
+    expect(listMaking().find((entry) => entry.claimKey === KEY_TWO)).not.toHaveProperty('batch')
+    storage.held.set('moi:making', JSON.stringify([{ ...making(), batch: 'yes' }, { ...making({ claimKey: KEY_TWO }), batch: false }]))
+    for (const entry of listMaking()) expect(entry).not.toHaveProperty('batch')
+  })
+
+  it('gives a batch record no stoppedAt, whoever asks, and still lets its stage move', () => {
+    keepMaking(making({ chainId: 56, batch: true }))
+    keepMaking(making({ claimKey: KEY_TWO, chainId: 56 }))
+    expect(patchMaking(KEY, { stoppedAt: 1_800_000_500 })).toBe(true)
+    expect(patchMaking(KEY_TWO, { stoppedAt: 1_800_000_500 })).toBe(true)
+    expect(listMaking().find((entry) => entry.claimKey === KEY)?.stoppedAt).toBeNull()
+    expect(listMaking().find((entry) => entry.claimKey === KEY_TWO)?.stoppedAt).toBe(1_800_000_500)
+    expect(patchMaking(KEY, { stage: 'bought', stoppedAt: 1_800_000_500 })).toBe(true)
+    expect(listMaking().find((entry) => entry.claimKey === KEY)).toMatchObject({ stage: 'bought', stoppedAt: null, batch: true })
+  })
 })
 
 describe('gifts that were sent', () => {

@@ -1,8 +1,7 @@
-import type { SendStep } from '@moi/bnb/client/send'
 import type { Hex } from 'viem'
 import type { AskAmount } from './approvalAsk.ts'
 import type { BnbAffordance } from './bnbAfford.ts'
-import type { BnbRecovery, BnbStop } from './bnbSendRun.ts'
+import type { BnbRecovery, BnbStep, BnbStop } from './bnbSendRun.ts'
 import type { RowState } from './sendRun.ts'
 import type { TermsProblem } from './sendTerms.ts'
 import { TERMS_WORDS } from './sendWords.ts'
@@ -44,6 +43,12 @@ export const BNB_AFFORD_WORDS: Readonly<Record<Exclude<BnbAffordance, 'ok'>, str
 /** What to say when the balances could not be read. Nothing has been asked of the wallet. */
 export const BNB_NO_BALANCES_WORDS = 'Moi could not read your balances on BNB Chain just now. Try again in a minute.'
 
+/**
+ * Said above the progress list from the moment a gift is sent as one batch. A wallet that upgrades its account does
+ * so by its own prompt, and Moi never asks for it.
+ */
+export const BNB_UPGRADE_WORDS = 'Your wallet may first ask to upgrade this account to a smart account, so it can do the whole gift in one step. That request comes from your wallet, not from Moi.'
+
 /** The button on a checked BNB Chain gift. It starts the run. */
 export const BNB_SEND_WORDS = 'Send it'
 
@@ -53,8 +58,11 @@ export const BNB_CHECKING_WORDS = 'Moi is checking your wallet holds enough USDT
 /** The sender's own words for the dollars they pay, in the checked gift and the preview: `$25 in USDT`. */
 export const usdtText = (dollars: string): string => `${dollars} in USDT`
 
-/** What each line of the progress list is called, and in which order the steps of a BNB Chain gift come. */
-export type BnbRowId = 'quote' | 'approve-usdt' | 'swap' | 'approve-vault' | 'create'
+/**
+ * What each line of the progress list is called, and in which order the steps of a BNB Chain gift come. 'together' and
+ * 'read' are the two lines of a gift the wallet sends as one batch.
+ */
+export type BnbRowId = 'quote' | 'approve-usdt' | 'swap' | 'approve-vault' | 'create' | 'together' | 'read'
 
 /**
  * One line of the list. `allow` is the exact amount an approval line asks the wallet to allow, for the sender to
@@ -81,6 +89,10 @@ export function bnbRowLabel(row: Pick<BnbRow, 'id'>, naming: BnbNaming): string 
       return 'Let the vault take the shares'
     case 'create':
       return 'Lock the gift in the vault'
+    case 'together':
+      return `Buy ${naming.name} and lock the gift`
+    case 'read':
+      return 'Read the gift back and make its link'
   }
 }
 
@@ -92,6 +104,11 @@ const row = (id: BnbRowId, state: RowState = 'waiting'): BnbRow => ({ id, state,
  */
 export function newBnbSheet(): BnbSheet {
   return { rows: [row('quote'), row('swap'), row('approve-vault'), row('create')], current: null }
+}
+
+/** The list of a gift sent as one batch: the price, the one wallet confirmation, and Moi reading the gift back. */
+export function newBnbBatchSheet(): BnbSheet {
+  return { rows: [row('quote'), row('together'), row('read')], current: null }
 }
 
 // Puts a line in the list at its place: updated where it is, or added before `before`, or at the end.
@@ -106,9 +123,11 @@ function put(rows: readonly BnbRow[], next: BnbRow, before?: BnbRowId): readonly
  * The list after the core yields a step. The core yields a step as it asks for the thing, so the line that was
  * being worked on is over: it is done. Lines go from waiting to in_wallet (the wallet is asked). A key-pending or
  * link-ready step draws no line of its own. A run stops at link-ready, so the core's wrap steps are never reached;
- * they are still part of its step type, and they leave the list as it was.
+ * they are still part of its step type, and they leave the list as it was. The batch path's own pricing step turns
+ * the list into the batch list; its batch step puts the one wallet line in the wallet; batch-sent puts that line on
+ * its way to the chain; and a run that goes on in separate steps starts the plain list again.
  */
-export function applyBnbStep(sheet: BnbSheet, step: SendStep): BnbSheet {
+export function applyBnbStep(sheet: BnbSheet, step: BnbStep): BnbSheet {
   const earlier = sheet.rows.map((entry) => (entry.id === sheet.current && entry.state !== 'failed' ? { ...entry, state: 'done' as const } : entry))
   const allow = step.kind === 'approve-usdt' || step.kind === 'approve-vault' ? step.allow : null
   const at = (id: BnbRowId, state: RowState, before?: BnbRowId): BnbSheet => ({ rows: put(earlier, { ...row(id, state), allow }, before), current: id })
@@ -124,6 +143,16 @@ export function applyBnbStep(sheet: BnbSheet, step: SendStep): BnbSheet {
     case 'approve-permit2':
     case 'wrap':
       return sheet
+    case 'batch-quote':
+      return { rows: newBnbBatchSheet().rows.map((entry) => (entry.id === 'quote' ? { ...entry, state: 'working' as const } : entry)), current: 'quote' }
+    case 'batch': {
+      const fresh = newBnbBatchSheet().rows
+      return { rows: fresh.map((entry) => (entry.id === 'quote' ? { ...entry, state: 'done' as const } : entry.id === 'together' ? { ...entry, state: 'in_wallet' as const } : entry)), current: 'together' }
+    }
+    case 'batch-sent':
+      return { ...sheet, rows: sheet.rows.map((entry) => (entry.id === 'together' ? { ...entry, state: 'confirming' as const } : entry)) }
+    case 'separate-steps':
+      return newBnbSheet()
     case 'key-pending':
     case 'link-ready':
     case 'done':

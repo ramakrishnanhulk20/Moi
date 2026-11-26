@@ -2,15 +2,16 @@
 // pure parts of the BNB Chain send page: how BNB's stock list becomes the page's list (and how a token's price
 // becomes a share's), the BNB limits and every sentence the page adds, the words for each answer of the balance
 // check, the label and state of every step in the progress list, and what a stopped run tells the sender.
-import type { SendStep } from '@moi/bnb/client/send'
 import { describe, expect, it } from 'vitest'
 import { LEAST_GAS_BNB, bnbAfford, type BnbAffordance, type BnbBalances } from '../src/lib/bnbAfford.ts'
+import type { BnbStep } from '../src/lib/bnbSendRun.ts'
 import * as words from '../src/lib/bnbSendWords.ts'
 import {
   BNB_AFFORD_WORDS,
   BNB_GUIDE_LINES,
   BNB_RECOVERY_WORDS,
   BNB_TERMS_WORDS,
+  BNB_UPGRADE_WORDS,
   applyBnbStep,
   bnbHoldsWords,
   bnbRowLabel,
@@ -18,6 +19,7 @@ import {
   boughtStockHeld,
   failBnbSheet,
   markBnbSent,
+  newBnbBatchSheet,
   newBnbSheet,
   type BnbSheet,
 } from '../src/lib/bnbSendWords.ts'
@@ -179,6 +181,12 @@ describe('the sentences the page adds for BNB Chain', () => {
     expect(words.usdtText('$25')).toBe('$25 in USDT')
   })
 
+  it('says what a wallet may ask before a one-step gift, and whose ask it is', () => {
+    expect(BNB_UPGRADE_WORDS).toBe(
+      'Your wallet may first ask to upgrade this account to a smart account, so it can do the whole gift in one step. That request comes from your wallet, not from Moi.',
+    )
+  })
+
   it('has no gift wrap anywhere in its exports or its sentences', () => {
     expect(Object.keys(words).filter((name) => /wrap/i.test(name))).toEqual([])
     const strings: string[] = []
@@ -280,9 +288,13 @@ describe('the progress list', () => {
     permit2: { kind: 'approve-permit2', tx, allow: { amount: '0.05', symbol: 'USDT' } },
     settling: { kind: 'wrap', stage: 'settling', fee },
     done: { kind: 'done', giftId: 14n, link: 'https://moi.example/g/14#key', wrapTxHash: '0x01' },
-  } as const satisfies Record<string, SendStep>
+    batch: { kind: 'batch', calls: [{ to: tx.to, data: '0x', value: 0n }], allow: [fee] },
+    batchQuote: { kind: 'batch-quote' },
+    batchSent: { kind: 'batch-sent', id: '0xbatch' },
+    separate: { kind: 'separate-steps' },
+  } as const satisfies Record<string, BnbStep>
 
-  const play = (sheet: BnbSheet, ...played: SendStep[]) => played.reduce(applyBnbStep, sheet)
+  const play = (sheet: BnbSheet, ...played: BnbStep[]) => played.reduce(applyBnbStep, sheet)
   const states = (sheet: BnbSheet) => sheet.rows.map((entry) => `${entry.id}:${entry.state}`)
   const toLink = [steps.quote, steps.swap, steps.approveVault, steps.keyPending, steps.create, steps.linkReady]
 
@@ -292,6 +304,57 @@ describe('the progress list', () => {
     expect(label('swap')).toBe('Buy NVIDIA Corp')
     expect(label('approve-vault')).toBe('Let the vault take the shares')
     expect(label('create')).toBe('Lock the gift in the vault')
+    expect(label('together')).toBe('Buy NVIDIA Corp and lock the gift')
+    expect(label('read')).toBe('Read the gift back and make its link')
+  })
+
+  it('starts a one-step gift with the price, the one wallet line and the read-back, all waiting', () => {
+    expect(states(newBnbBatchSheet())).toEqual(['quote:waiting', 'together:waiting', 'read:waiting'])
+    expect(newBnbBatchSheet().current).toBeNull()
+    expect(newBnbBatchSheet().rows.every((entry) => entry.hash === null && entry.allow === null)).toBe(true)
+  })
+
+  it('turns the list into the one-step list when the batch path starts pricing, and puts the wallet line in the wallet at the batch step', () => {
+    const pricing = play(newBnbSheet(), steps.batchQuote)
+    expect(states(pricing)).toEqual(['quote:working', 'together:waiting', 'read:waiting'])
+    expect(pricing.current).toBe('quote')
+    const keyed = play(pricing, steps.keyPending)
+    expect(states(keyed)).toEqual(['quote:done', 'together:waiting', 'read:waiting'])
+    expect(keyed.current).toBeNull()
+    const sheet = play(keyed, steps.batch)
+    expect(states(sheet)).toEqual(['quote:done', 'together:in_wallet', 'read:waiting'])
+    expect(sheet.current).toBe('together')
+    expect(sheet.rows.every((entry) => entry.allow === null && entry.hash === null)).toBe(true)
+    expect(play(newBnbSheet(), steps.batch).rows.map((entry) => entry.id)).toEqual(['quote', 'together', 'read'])
+  })
+
+  it('puts the wallet line on its way to the chain when the wallet has the batch, with no hash to link', () => {
+    const sheet = play(newBnbSheet(), steps.batchQuote, steps.keyPending, steps.batch, steps.batchSent)
+    expect(states(sheet)).toEqual(['quote:done', 'together:confirming', 'read:waiting'])
+    expect(sheet.rows.find((entry) => entry.id === 'together')?.hash).toBeNull()
+    expect(sheet.current).toBe('together')
+  })
+
+  it('finishes the wallet line when the link is ready, and marks it failed when a one-step run stops', () => {
+    const sent = play(newBnbSheet(), steps.batchQuote, steps.keyPending, steps.batch, steps.batchSent)
+    expect(states(play(sent, steps.linkReady))).toEqual(['quote:done', 'together:done', 'read:waiting'])
+    expect(states(failBnbSheet(sent))).toEqual(['quote:done', 'together:failed', 'read:waiting'])
+    const asking = play(newBnbSheet(), steps.batchQuote, steps.keyPending, steps.batch)
+    expect(states(failBnbSheet(asking))).toEqual(['quote:done', 'together:failed', 'read:waiting'])
+  })
+
+  it('starts the plain list again when the run goes on in separate steps, wherever the one-step list had got to', () => {
+    for (const reached of [[steps.batchQuote], [steps.batchQuote, steps.keyPending], [steps.batchQuote, steps.keyPending, steps.batch]]) {
+      const back = play(play(newBnbSheet(), ...reached), steps.separate)
+      expect(states(back)).toEqual(['quote:waiting', 'swap:waiting', 'approve-vault:waiting', 'create:waiting'])
+      expect(back.current).toBeNull()
+      expect(states(play(back, steps.quote, steps.swap))).toEqual(['quote:done', 'swap:in_wallet', 'approve-vault:waiting', 'create:waiting'])
+    }
+  })
+
+  it('leaves the plain list as it was for every plain step, so a wallet that does not batch sees no change', () => {
+    expect(states(play(newBnbSheet(), ...toLink))).toEqual(['quote:done', 'swap:done', 'approve-vault:done', 'create:done'])
+    expect(play(newBnbSheet(), steps.quote, steps.swap).rows.map((entry) => entry.id)).toEqual(['quote', 'swap', 'approve-vault', 'create'])
   })
 
   it('starts with the four lines every gift needs, all waiting', () => {

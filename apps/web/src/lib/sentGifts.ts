@@ -35,6 +35,12 @@ export type MakingGift = Readonly<{
    * On BNB Chain the vault refuses a gift with under an hour to run, so a key still unused past this made nothing.
    */
   landsBefore?: number
+  /**
+   * True when the gift was to be made as one batch the wallet sends. The wallet may have sent it even after saying
+   * no, so a batch record is never given a stoppedAt: its key is let go only once the chain says it was never used
+   * and its time has run out.
+   */
+  batch?: true
 }>
 
 /** How a gift ended. Once it has, nothing about it can change. */
@@ -172,6 +178,7 @@ function asMaking(value: unknown): MakingGift | null {
     stage: v.stage === 'bought' ? 'bought' : 'started',
     stoppedAt: wholeNumber(v.stoppedAt) ? v.stoppedAt : null,
     ...(wholeNumber(v.landsBefore) ? { landsBefore: v.landsBefore } : {}),
+    ...(v.batch === true ? { batch: true as const } : {}),
   }
 }
 
@@ -221,13 +228,20 @@ export function keepMaking(making: MakingGift): boolean {
   return saved && listMaking().some((entry) => hasKey(entry, making.claimKey))
 }
 
-/** Changes how far a saved gift has got. False when the browser would not keep the change. */
+const isBatch = (entry: unknown): boolean => typeof entry === 'object' && entry !== null && (entry as { batch?: unknown }).batch === true
+
+/**
+ * Changes how far a saved gift has got. False when the browser would not keep the change. A batch record takes no
+ * stoppedAt: that is dropped from the change, so a wallet's no never shortens the wait on its key.
+ */
 export function patchMaking(claimKey: Hex, patch: Partial<Pick<MakingGift, 'stage' | 'stoppedAt'>>): boolean {
   const list = readList(MAKING)
   if (list === null) return false
+  const forBatch = { ...patch }
+  delete forBatch.stoppedAt
   return writeList(
     MAKING,
-    list.map((entry) => (hasKey(entry, claimKey) ? { ...(entry as object), ...patch } : entry)),
+    list.map((entry) => (hasKey(entry, claimKey) ? { ...(entry as object), ...(isBatch(entry) ? forBatch : patch) } : entry)),
   )
 }
 

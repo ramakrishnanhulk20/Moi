@@ -5,10 +5,11 @@
 // nothing paid to anyone, and that only the /g/bnb link ever reaches the page.
 import { USDT as USDT_TEXT } from '@moi/bnb/chain'
 import { EXPECTED_ROUTER } from '@moi/bnb/checks'
-import type { SendStep } from '@moi/bnb/client/send'
+import type { BatchOutcome, BatchStep, BatchWallet } from '@moi/bnb/client/batch'
+import { SendGiftError, type PendingGift } from '@moi/bnb/client/send'
 import type { WalletSigner } from '@moi/bnb/client/x402'
 import { giftVaultAbi } from '@moi/bnb/generated/giftVaultAbi'
-import { registerDigest } from '@moi/bnb/gift'
+import { buildLink, registerDigest } from '@moi/bnb/gift'
 import {
   decodeFunctionData,
   encodeAbiParameters,
@@ -28,9 +29,20 @@ import {
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BNB_VAULT } from '../src/lib/bnbChain.ts'
-import { bnbStore, recoverBnbGift, runBnbSend, type BnbPorts, type BnbSendInput } from '../src/lib/bnbSendRun.ts'
+import { bnbStore, recoverBnbGift, runBnbSend, type BnbPorts, type BnbSendInput, type BnbStep } from '../src/lib/bnbSendRun.ts'
 import { dollarsText } from '../src/lib/sendTerms.ts'
-import { listMaking, listSent } from '../src/lib/sentGifts.ts'
+import { listMaking, listSent, type MakingGift } from '../src/lib/sentGifts.ts'
+
+const batchFlows = vi.hoisted(() => ({
+  make: null as null | ((deps: { wallet: unknown }, input: unknown) => AsyncGenerator<BatchStep, BatchOutcome, void>),
+}))
+
+// The core's sendGiftBatch needs a node that can run eth_simulateV1, which an in-memory chain cannot. A script
+// stands in for it, so these tests prove this site's part around the batch path. The plain path stays real.
+vi.mock('@moi/bnb/client/batch', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@moi/bnb/client/batch')>()
+  return { ...real, sendGiftBatch: (deps: { wallet: unknown }, input: unknown) => batchFlows.make?.(deps, input) }
+})
 
 const ORIGIN = 'https://moi.example'
 const STOCK = getAddress('0x02fca66c1d1afb4e2a7884261eb00f63598a7436')
@@ -112,6 +124,12 @@ function createChain(clock: { now: () => number }) {
     return record({ from, to, input: tx.data, status, blockNumber: block, logs })
   }
 
+  const addGift = (gift: Omit<Gift, 'state'>): bigint => {
+    const giftId = nextGiftId++
+    gifts.set(giftId, { ...gift, state: 1 })
+    return giftId
+  }
+
   const faults = { receiptOf: null as null | ((tx: MinedTx) => boolean) }
   const client = {
     getChainId: async () => 56,
@@ -159,7 +177,7 @@ function createChain(clock: { now: () => number }) {
       return { hash, input: tx.input, from: tx.from, to: tx.to, value: 0n, chainId: 56 }
     },
   }
-  return { gifts, faults, balance, setBalance, transfer, record, allowance, mine, client }
+  return { gifts, faults, balance, setBalance, transfer, record, allowance, mine, addGift, client }
 }
 
 // One test's world: a clock, the chain, a wallet on it holding 10 USDT and a little BNB, Moi's server, and the
@@ -221,10 +239,18 @@ function createWorld(funds: { bnb?: bigint } = {}) {
       timeline.push('keep')
       return bnbStore.keep(making)
     },
+    drop: (claimKey: Parameters<typeof bnbStore.drop>[0]) => {
+      timeline.push('drop')
+      return bnbStore.drop(claimKey)
+    },
+    stopped: (claimKey: Parameters<typeof bnbStore.stopped>[0], at: number) => {
+      timeline.push('stopped')
+      return bnbStore.stopped(claimKey, at)
+    },
   }
   const ports: BnbPorts = { signer, reader: chain.client as unknown as PublicClient, fetch: fetchFake, origin: ORIGIN, now: clock.now, sleep: clock.sleep, store }
-  const steps: SendStep[] = []
-  const onStep = (step: SendStep) => {
+  const steps: BnbStep[] = []
+  const onStep = (step: BnbStep) => {
     steps.push(step)
     timeline.push(`step ${step.kind}`)
   }
@@ -253,6 +279,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  batchFlows.make = null
 })
 
 describe('runBnbSend', () => {
@@ -269,7 +296,7 @@ describe('runBnbSend', () => {
     // Only the /g/bnb link reaches the page, and it holds the key the vault knows.
     const link = outcome.kind === 'sent' ? outcome.link : ''
     expect(link).toMatch(bnbLink)
-    const linked = w.steps.filter((step): step is Extract<SendStep, { link: string }> => 'link' in step)
+    const linked = w.steps.filter((step): step is Extract<BnbStep, { link: string }> => 'link' in step)
     expect(linked.map((step) => step.link)).toEqual([link])
     const sent = listSent()
     expect(sent).toHaveLength(1)
@@ -340,5 +367,332 @@ describe('runBnbSend', () => {
     expect(w.timeline).not.toContain('send createGift')
     expect(w.steps.map((step) => step.kind)).not.toContain('create')
     expect(w.chain.gifts.size).toBe(0)
+  })
+})
+
+// The batch path. The core's sendGiftBatch is a script (see the mock above); the plain path behind it is the real one.
+const LANDS_BEFORE = START_MS / 1000 + 30 * 86_400 - 3_600
+const batchCalls = [{ to: STOCK, data: '0x', value: 0n }] as const
+
+function fakeBatchWallet() {
+  const asked: string[] = []
+  const wallet: BatchWallet = {
+    capabilities: async () => void asked.push('capabilities'),
+    sendCalls: async () => void asked.push('sendCalls'),
+    callsStatus: async () => void asked.push('callsStatus'),
+  }
+  return { wallet, asked }
+}
+
+type Script = { parts: (pending: PendingGift) => BatchStep[]; ends: { returns: BatchOutcome } | { throws: Error } }
+
+// One scripted batch world: the key the batch path would mint, what the page asked of the script, and what it did next.
+function batchWorld(script: Script) {
+  const w = createWorld()
+  const key = generatePrivateKey()
+  const pending: PendingGift = { senderAddress: w.account.address, claimKey: key, sealedNote: '0x', createdAt: START_MS / 1000, landsBefore: LANDS_BEFORE }
+  const log: string[] = []
+  const given: { wallet: unknown; input: unknown }[] = []
+  const batch = fakeBatchWallet()
+  const sleeps: number[] = []
+  const afterSleep: ((count: number) => void)[] = []
+  batchFlows.make = (deps, input) => {
+    given.push({ wallet: deps.wallet, input })
+    async function* flow(): AsyncGenerator<BatchStep, BatchOutcome, void> {
+      try {
+        for (const part of script.parts(pending)) {
+          yield part
+          log.push(`after ${part.kind}`)
+        }
+        if ('throws' in script.ends) throw script.ends.throws
+        return script.ends.returns
+      } finally {
+        log.push('returned')
+      }
+    }
+    return flow()
+  }
+  const ports: BnbPorts = {
+    ...w.ports,
+    batch: async () => batch.wallet,
+    sleep: async (ms) => {
+      sleeps.push(ms)
+      await w.clock.sleep(ms)
+      for (const hook of afterSleep) hook(sleeps.length)
+    },
+  }
+  // What the batch record looked like at each step the page heard.
+  const seenRecords: [string, MakingGift[]][] = []
+  const onStep = (step: BnbStep) => {
+    w.onStep(step)
+    seenRecords.push([step.kind, listMaking()])
+  }
+  const giftMadeWithKey = () => w.chain.addGift({ token: STOCK, sender: w.account.address, claimKey: privateKeyToAccount(key).address, expiry: BigInt(LANDS_BEFORE + 3_600), sealedNote: '0x', amount: MIN_OUT })
+  return { w, key, pending, log, given, batch, sleeps, afterSleep, ports, onStep, seenRecords, giftMadeWithKey }
+}
+
+const quote: BatchStep = { kind: 'quote' }
+const keyPending = (pending: PendingGift): BatchStep => ({ kind: 'key-pending', pending })
+const batchStep: BatchStep = { kind: 'batch', calls: batchCalls, allow: [{ amount: '5', symbol: 'USDT' }] }
+const batchSent: BatchStep = { kind: 'batch-sent', id: '0xbatch1' }
+const plainBecause = (reason: Extract<BatchOutcome, { kind: 'plain' }>['reason']): { returns: BatchOutcome } => ({ returns: { kind: 'plain', reason } })
+const declined = new SendGiftError('declined', 'You declined in your wallet, so Moi stopped here.', 'Your 5 USDT is still in your wallet. The saved gift key stays until the chain shows it made no gift.', null)
+const unproven = new SendGiftError('batch_unproven', 'Your wallet did not say whether it sent the gift, so Moi made no link.', 'Your wallet was asked to buy NVDAB with 5 USDT and lock it as a gift in one step. Keep the saved gift key.', null)
+
+describe('runBnbSend with a wallet that can batch', () => {
+  it('saves the batch record before it is heard, ends at the link, and lists the gift with the key it was made with', async () => {
+    const b = batchWorld({
+      parts: (pending) => [quote, keyPending(pending), batchStep, batchSent, { kind: 'link-ready', giftId: 7n, link: buildLink(ORIGIN, 7n, pending.claimKey) }, { kind: 'done', giftId: 7n, link: 'unused' }],
+      ends: { returns: { kind: 'made', giftId: 7n, link: 'unused' } },
+    })
+    const outcome = await runBnbSend(GIFT, b.ports, b.onStep)
+    expect(outcome).toMatchObject({ kind: 'sent', giftId: 7n, kept: true })
+    expect(outcome.kind === 'sent' ? outcome.link : '').toMatch(/^https:\/\/moi\.example\/g\/bnb\/7#[A-Za-z0-9_-]{43}$/)
+    expect(b.w.steps.map((step) => step.kind)).toEqual(['batch-quote', 'key-pending', 'batch', 'batch-sent', 'link-ready'])
+    expect(b.w.timeline.indexOf('keep')).toBeLessThan(b.w.timeline.indexOf('step key-pending'))
+    // The record is there with its batch flag from the moment the page hears the key, and is gone once the gift is listed.
+    const atBatch = b.seenRecords.find(([kind]) => kind === 'batch')?.[1] ?? []
+    expect(atBatch).toHaveLength(1)
+    expect(atBatch[0]).toMatchObject({ claimKey: b.key, batch: true, stoppedAt: null, landsBefore: LANDS_BEFORE, chainId: 56, usdcIn: '5000000' })
+    expect(listMaking()).toEqual([])
+    expect(listSent()[0]).toMatchObject({ chainId: 56, giftId: '7', sender: b.w.account.address, claimKey: b.key, final: null })
+    // The page never pulled the script past the link, and told it to stop.
+    expect(b.log).toEqual(['after quote', 'after key-pending', 'after batch', 'after batch-sent', 'returned'])
+    // Nothing went through the separate steps: no server price, no wallet transaction.
+    expect(b.w.requests).toEqual([])
+    expect(b.w.timeline.filter((entry) => entry.startsWith('send'))).toEqual([])
+    expect(b.w.steps.map((step) => step.kind)).not.toContain('separate-steps')
+  })
+
+  it('hands the core the wallet the page offered and the same gift the separate steps would make', async () => {
+    const b = batchWorld({ parts: () => [], ends: plainBecause('no_batch') })
+    await runBnbSend(GIFT, b.ports, b.onStep)
+    expect(b.given).toHaveLength(1)
+    expect(b.given[0]?.wallet).toBe(b.batch.wallet)
+    expect(b.given[0]?.input).toEqual({ stock: STOCK, usdAmount: '5', note: 'Happy birthday', expiryDays: 30 })
+    expect(b.batch.asked).toEqual([])
+  })
+
+  it.each([
+    ['no_batch', false],
+    ['holds_stock', true],
+    ['simulation_unavailable', true],
+    ['simulation_failed', true],
+  ] as const)('goes on in separate steps after %s, with a fresh quote and a fresh key, and lets the batch key go first', async (reason, keySaved) => {
+    const b = batchWorld({ parts: (pending) => (keySaved ? [quote, keyPending(pending)] : [quote]), ends: plainBecause(reason) })
+    const outcome = await runBnbSend(GIFT, b.ports, b.onStep)
+    expect(outcome).toMatchObject({ kind: 'sent', giftId: 1n, kept: true })
+    expect(b.w.steps.map((step) => step.kind)).toEqual([
+      ...(keySaved ? ['batch-quote', 'key-pending'] : ['batch-quote']),
+      'separate-steps',
+      'quote',
+      'approve-usdt',
+      'swap',
+      'approve-vault',
+      'key-pending',
+      'create',
+      'link-ready',
+    ])
+    // The wallet was never asked for the batch, and the separate steps ran against the server and the wallet as ever.
+    expect(b.batch.asked).toEqual([])
+    expect(b.w.requests).toEqual(['/api/quote', '/api/quote'])
+    // The batch key is let go before the plain path starts, and the gift is made with a different key.
+    if (keySaved) {
+      expect(b.w.timeline.indexOf('drop')).toBeGreaterThan(b.w.timeline.indexOf('step key-pending'))
+      expect(b.w.timeline.indexOf('drop')).toBeLessThan(b.w.timeline.indexOf('step separate-steps'))
+      expect(b.seenRecords.find(([kind]) => kind === 'key-pending')?.[1][0]).toMatchObject({ claimKey: b.key, batch: true })
+    } else {
+      expect(b.w.timeline).not.toContain('drop')
+    }
+    expect(b.w.timeline.filter((entry) => entry === 'keep')).toHaveLength(keySaved ? 2 : 1)
+    expect(listMaking()).toEqual([])
+    const [sent] = listSent()
+    expect(sent?.claimKey).not.toBe(b.key)
+    expect(privateKeyToAccount(sent!.claimKey!).address).toBe(b.w.chain.gifts.get(1n)?.claimKey)
+    expect(privateKeyToAccount(b.key).address).not.toBe(b.w.chain.gifts.get(1n)?.claimKey)
+    expect(b.w.chain.gifts.size).toBe(1)
+  })
+
+  it('goes on in separate steps after a wallet answers with a code that means it sent nothing, and drops the batch key', async () => {
+    const b = batchWorld({ parts: (pending) => [quote, keyPending(pending), batchStep], ends: plainBecause('nothing_sent') })
+    const outcome = await runBnbSend(GIFT, b.ports, b.onStep)
+    expect(outcome).toMatchObject({ kind: 'sent', giftId: 1n })
+    expect(b.w.steps.map((step) => step.kind).slice(0, 5)).toEqual(['batch-quote', 'key-pending', 'batch', 'separate-steps', 'quote'])
+    expect(b.w.timeline.indexOf('drop')).toBeLessThan(b.w.timeline.indexOf('step separate-steps'))
+    expect(listMaking()).toEqual([])
+    expect(listSent()[0]?.claimKey).not.toBe(b.key)
+    expect(b.w.chain.gifts.size).toBe(1)
+  })
+
+  it('goes on in separate steps when the wallet cannot say whether it batches, as it does for a wallet that never offered', async () => {
+    for (const batch of [async () => null, async (): Promise<BatchWallet | null> => Promise.reject(new Error('the wallet would not switch'))]) {
+      const w = createWorld()
+      const asked: string[] = []
+      batchFlows.make = () => {
+        asked.push('the core was asked')
+        throw new Error('the core must not run without a wallet')
+      }
+      const outcome = await runBnbSend(GIFT, { ...w.ports, batch }, w.onStep)
+      expect(outcome).toMatchObject({ kind: 'sent', giftId: 1n })
+      expect(asked).toEqual([])
+      expect(w.steps.map((step) => step.kind)).toEqual(['quote', 'approve-usdt', 'swap', 'approve-vault', 'key-pending', 'create', 'link-ready'])
+      expect(w.timeline.filter((entry) => entry === 'drop')).toEqual([])
+    }
+  })
+
+  it('asks nothing of the batch wallet when the wallet cannot pay for the whole gift', async () => {
+    const w = createWorld({ bnb: 0n })
+    const batch = fakeBatchWallet()
+    let asked = 0
+    expect(await runBnbSend(GIFT, { ...w.ports, batch: async () => ((asked += 1), batch.wallet) }, w.onStep)).toEqual({ kind: 'short', answer: 'short_gas' })
+    expect(asked).toBe(0)
+    expect(batch.asked).toEqual([])
+  })
+
+  it('stops with no_storage and never lets the core go on to ask the wallet when the browser will not keep the batch key', async () => {
+    const b = batchWorld({ parts: (pending) => [quote, keyPending(pending), batchStep, batchSent], ends: { returns: { kind: 'made', giftId: 1n, link: 'unused' } } })
+    const ports: BnbPorts = { ...b.ports, store: { ...b.ports.store, keep: () => false } }
+    const outcome = await runBnbSend(GIFT, ports, b.onStep)
+    expect(outcome).toEqual({
+      kind: 'stopped',
+      keySaved: false,
+      stop: { code: 'no_storage', message: 'This browser would not save the gift key, so Moi stopped before locking anything.', stillHeld: 'Nothing was spent.' },
+    })
+    // The script was pulled as far as the key and no further, so the core never reached its batch step.
+    expect(b.log).toEqual(['after quote', 'returned'])
+    expect(b.w.steps.map((step) => step.kind)).toEqual(['batch-quote'])
+    expect(b.batch.asked).toEqual([])
+    expect(listMaking()).toEqual([])
+    expect(b.w.requests).toEqual([])
+  })
+
+  it('lets the batch key go at once when the run stops after the key is saved but before the wallet is asked', async () => {
+    const refused = new SendGiftError('quote_refused', "Moi's price quote came back in a shape this page does not expect, so nothing was bought.", 'Nothing was spent.', null)
+    const b = batchWorld({ parts: (pending) => [quote, keyPending(pending)], ends: { throws: refused } })
+    const outcome = await runBnbSend(GIFT, b.ports, b.onStep)
+    expect(outcome).toMatchObject({ kind: 'stopped', keySaved: false, stop: { code: 'quote_refused' } })
+    expect(listMaking()).toEqual([])
+    expect(b.w.steps.map((step) => step.kind)).not.toContain('batch')
+  })
+
+  it('stops as declined when the wallet is refused, and does not mark the batch record stopped', async () => {
+    const b = batchWorld({ parts: (pending) => [quote, keyPending(pending), batchStep], ends: { throws: declined } })
+    const outcome = await runBnbSend(GIFT, b.ports, b.onStep)
+    expect(outcome).toEqual({ kind: 'stopped', keySaved: true, stop: { code: 'declined', message: declined.message, stillHeld: declined.stillHeld } })
+    expect(b.w.timeline).not.toContain('stopped')
+    const [record] = listMaking()
+    expect(record).toMatchObject({ claimKey: b.key, batch: true, stoppedAt: null })
+    expect(b.w.steps.map((step) => step.kind)).not.toContain('separate-steps')
+    expect(b.w.chain.gifts.size).toBe(0)
+    // The record stays for the look-up, and no wait of any length lets it go before its time is up.
+    expect(await recoverBnbGift(record!, b.w.ports)).toEqual({ kind: 'in_flight' })
+    b.w.clock.pass(3_600)
+    expect(await recoverBnbGift(record!, b.w.ports)).toEqual({ kind: 'in_flight' })
+    expect(listMaking()).toHaveLength(1)
+  })
+
+  it('turns an unproven batch into the gift when the key shows one at once, and does not wait', async () => {
+    const b = batchWorld({ parts: (pending) => [quote, keyPending(pending), batchStep, batchSent], ends: { throws: unproven } })
+    b.giftMadeWithKey()
+    const outcome = await runBnbSend(GIFT, b.ports, b.onStep)
+    expect(outcome).toMatchObject({ kind: 'sent', giftId: 1n, kept: true })
+    expect(outcome.kind === 'sent' ? outcome.link : '').toMatch(/^https:\/\/moi\.example\/g\/bnb\/1#[A-Za-z0-9_-]{43}$/)
+    expect(b.sleeps).toEqual([])
+    expect(listMaking()).toEqual([])
+    expect(listSent()[0]).toMatchObject({ giftId: '1', claimKey: b.key })
+  })
+
+  it('looks for the key up to three times, five seconds apart, and finds a gift that shows up in between', async () => {
+    const b = batchWorld({ parts: (pending) => [quote, keyPending(pending), batchStep, batchSent], ends: { throws: unproven } })
+    b.afterSleep.push((count) => {
+      if (count === 1) b.giftMadeWithKey()
+    })
+    const outcome = await runBnbSend(GIFT, b.ports, b.onStep)
+    expect(outcome).toMatchObject({ kind: 'sent', giftId: 1n })
+    expect(b.sleeps).toEqual([5_000])
+    expect(listMaking()).toEqual([])
+  })
+
+  it('stops with the core\'s own words and keeps the record when three looks find nothing', async () => {
+    const b = batchWorld({ parts: (pending) => [quote, keyPending(pending), batchStep, batchSent], ends: { throws: unproven } })
+    const outcome = await runBnbSend(GIFT, b.ports, b.onStep)
+    expect(outcome).toEqual({ kind: 'stopped', keySaved: true, stop: { code: 'batch_unproven', message: unproven.message, stillHeld: unproven.stillHeld } })
+    expect(b.sleeps).toEqual([5_000, 5_000])
+    expect(b.w.timeline).not.toContain('stopped')
+    expect(b.w.timeline).not.toContain('drop')
+    const [record] = listMaking()
+    expect(record).toMatchObject({ claimKey: b.key, batch: true, stoppedAt: null })
+    expect(listSent()).toEqual([])
+  })
+
+  it('keeps the record, and still stops with the core words, when the chain cannot be read on any of the three looks', async () => {
+    const b = batchWorld({ parts: (pending) => [quote, keyPending(pending), batchStep, batchSent], ends: { throws: unproven } })
+    const down = {
+      ...b.w.chain.client,
+      readContract: async (call: { functionName: string }) => {
+        if (call.functionName === 'claimKeyUsed' || call.functionName === 'nextGiftId') throw new Error('node down')
+        return b.w.chain.client.readContract(call as never)
+      },
+    } as unknown as PublicClient
+    const outcome = await runBnbSend(GIFT, { ...b.ports, reader: down }, b.onStep)
+    expect(outcome).toMatchObject({ kind: 'stopped', keySaved: true, stop: { code: 'batch_unproven' } })
+    expect(b.sleeps).toEqual([5_000, 5_000])
+    expect(listMaking()).toHaveLength(1)
+  })
+})
+
+describe('recoverBnbGift for a batch record', () => {
+  const plainRecord = (w: ReturnType<typeof createWorld>, patch: Partial<MakingGift> = {}): MakingGift => ({
+    chainId: 56,
+    sender: w.account.address,
+    claimKey: generatePrivateKey(),
+    firstId: '1',
+    stock: STOCK,
+    ticker: 'NVDAB',
+    name: 'NVIDIA',
+    usdcIn: '5000000',
+    people: 1,
+    expiry: String(START_MS / 1000 + 30 * 86_400),
+    note: '0x',
+    madeAt: START_MS / 1000,
+    stage: 'started',
+    stoppedAt: null,
+    landsBefore: LANDS_BEFORE,
+    ...patch,
+  })
+  const record = (w: ReturnType<typeof createWorld>, patch: Partial<MakingGift> = {}): MakingGift => ({ ...plainRecord(w, patch), batch: true })
+
+  it('never lets the key go before the chain is past the last moment the gift could land, whatever stop time it carries', async () => {
+    const w = createWorld()
+    // A stop time from long before, which lets a plain record go at once.
+    const stoppedAt = START_MS / 1000 - 100_000
+    const batch = record(w, { stoppedAt })
+    expect(bnbStore.keep(batch)).toBe(true)
+    expect(await recoverBnbGift(batch, w.ports)).toEqual({ kind: 'in_flight' })
+    expect(listMaking()).toHaveLength(1)
+    // The same record without the batch flag is let go at once: the difference is exactly the flag.
+    expect(await recoverBnbGift(plainRecord(w, { stoppedAt }), w.ports)).toEqual({ kind: 'gone' })
+  })
+
+  it('lets the key go only once the vault says it was never used and chain time is past landsBefore', async () => {
+    const w = createWorld()
+    const mine = record(w)
+    bnbStore.keep(mine)
+    w.clock.pass(LANDS_BEFORE - START_MS / 1000)
+    expect(await recoverBnbGift(mine, w.ports)).toEqual({ kind: 'in_flight' })
+    w.clock.pass(1)
+    expect(await recoverBnbGift(mine, w.ports)).toEqual({ kind: 'gone' })
+    expect(listMaking()).toEqual([])
+  })
+
+  it('finds the gift, rather than letting the key go, when the vault says the key was used, even past landsBefore', async () => {
+    const w = createWorld()
+    const mine = record(w)
+    bnbStore.keep(mine)
+    w.chain.addGift({ token: STOCK, sender: w.account.address, claimKey: privateKeyToAccount(mine.claimKey).address, expiry: BigInt(LANDS_BEFORE + 3_600), sealedNote: '0x', amount: MIN_OUT })
+    w.clock.pass(40 * 86_400)
+    expect(await recoverBnbGift(mine, w.ports)).toMatchObject({ kind: 'found', giftId: 1n, kept: true })
+    expect(listMaking()).toEqual([])
+    expect(listSent()).toHaveLength(1)
   })
 })

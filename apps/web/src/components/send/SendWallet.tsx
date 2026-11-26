@@ -1,7 +1,6 @@
 'use client'
 
 import type { GiftRoute } from '@moi/base/link'
-import type { SendStep } from '@moi/bnb/client/send'
 import type { WalletSigner } from '@moi/bnb/client/x402'
 import { usePrivy } from '@privy-io/react-auth'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
@@ -12,7 +11,8 @@ import { usePayingWallet } from '@/components/wallet/usePayingWallet.ts'
 import { AUTO_CHECK_PAUSE_MS, shouldAutoCheck } from '@/lib/autoCheck.ts'
 import { bnbAfford, readBnbBalances, usdtForDollars } from '@/lib/bnbAfford.ts'
 import { BNB_CHAIN_ID, bnbReader } from '@/lib/bnbChain.ts'
-import { bnbPorts, bnbStore, recoverBnbGift, runBnbSend, type BnbSendOutcome, type BnbStop } from '@/lib/bnbSendRun.ts'
+import { bnbBatchWallet } from '@/lib/bnbBatchWallet.ts'
+import { bnbPorts, bnbStore, recoverBnbGift, runBnbSend, type BnbSendOutcome, type BnbStep, type BnbStop } from '@/lib/bnbSendRun.ts'
 import {
   BNB_AFFORD_WORDS,
   BNB_BASE_ONLY_WORDS,
@@ -20,6 +20,7 @@ import {
   BNB_CHECKING_WORDS,
   BNB_NO_BALANCES_WORDS,
   BNB_NO_PRICE_WORDS,
+  BNB_UPGRADE_WORDS,
   BNB_WALLET_WORDS,
   applyBnbStep,
   bnbRowLabel,
@@ -439,10 +440,13 @@ function Steps({ stock, total, people, note, waitSeconds, agreed, held, formKey,
       setBnbRun(IDLE_BNB)
       return
     }
-    const hear = (step: SendStep) => setBnbRunState((now) => (now.phase === 'sending' ? { ...now, sheet: applyBnbStep(now.sheet, step) } : now))
+    // An extension wallet is tried as a batch first. The Base passkey wallet never reaches a BNB Chain send, and a
+    // Privy-made wallet is not the sender's own, so neither is offered the batch.
+    const batch = wallet !== null && wallet.walletClientType !== 'privy' && wallet.walletClientType !== PASSKEY_WALLET ? () => bnbBatchWallet(wallet) : undefined
+    const hear = (step: BnbStep) => setBnbRunState((now) => (now.phase === 'sending' ? { ...now, sheet: applyBnbStep(now.sheet, step) } : now))
     const outcome = await runBnbSend(
       { stock: getAddress(start.stock.token), ticker: start.stock.ticker, name: start.stock.name, dollars: start.total, note, days: waitSeconds / 86_400 },
-      bnbPorts(watched, window.location.origin),
+      bnbPorts(watched, window.location.origin, batch),
       hear,
     )
     settleBnb(outcome, naming)
@@ -507,7 +511,14 @@ function Steps({ stock, total, people, note, waitSeconds, agreed, held, formKey,
     const naming = bnbRun
     return (
       <div className="send-wallet">
-        <SendSheet rows={naming.sheet.rows} label={(row) => bnbRowLabel(row, naming)} chain={BNB_CHAIN_NAME} explorerTx={record(BNB_CHAIN_ID)?.explorerTx} ask={(row) => row.allow} />
+        {naming.phase === 'sending' && naming.sheet.rows.some((row) => row.id === 'together' && row.state !== 'waiting') ? <p className="send-said">{BNB_UPGRADE_WORDS}</p> : null}
+        <SendSheet
+          rows={naming.sheet.rows}
+          label={(row) => bnbRowLabel(row, naming)}
+          chain={BNB_CHAIN_NAME}
+          explorerTx={record(BNB_CHAIN_ID)?.explorerTx}
+          ask={(row) => (row.id === 'together' ? 'batch' : row.allow)}
+        />
         {naming.phase === 'stopped' ? (
           <StoppedBnbGift stop={naming.stop} onBack={back} />
         ) : (
