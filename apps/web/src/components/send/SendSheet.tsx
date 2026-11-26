@@ -1,14 +1,26 @@
-import type { Sheet } from '@/lib/sendRun.ts'
-import { rowLabel, rowStateText } from '@/lib/sendWords.ts'
+import type { Hex } from 'viem'
+import type { RowState } from '@/lib/sendRun.ts'
+import { rowStateText } from '@/lib/sendWords.ts'
 
 /**
  * The list a sender watches while a gift is made: one line per thing their wallet or the chain has to do, in
- * order, each saying where it stands. A line that reached the chain links to it.
+ * order, each saying where it stands. A line that reached the chain links to it. The caller says what each line
+ * is called, because Base and BNB Chain have different lines.
  */
-export function SendSheet({ sheet, name, dollars, chain, explorerTx }: { sheet: Sheet; name: string; dollars: string; chain: string; explorerTx: string | undefined }) {
+export function SendSheet<Row extends Readonly<{ id: string; state: RowState; hash: Hex | null }>>({
+  rows,
+  label,
+  chain,
+  explorerTx,
+}: {
+  rows: readonly Row[]
+  label: (row: Row) => string
+  chain: string
+  explorerTx: string | undefined
+}) {
   return (
     <ol className="send-sheet" aria-label="Making the gift">
-      {sheet.rows.map((row, index) => (
+      {rows.map((row, index) => (
         <li className="send-row" data-state={row.state} key={row.id}>
           <span className="send-row-mark" aria-hidden="true">
             {row.state === 'done' ? (
@@ -19,7 +31,7 @@ export function SendSheet({ sheet, name, dollars, chain, explorerTx }: { sheet: 
               index + 1
             )}
           </span>
-          <span className="send-row-label">{rowLabel(row.id, name, dollars)}</span>
+          <span className="send-row-label">{label(row)}</span>
           <span className="send-row-state" role={row.state === 'in_wallet' || row.state === 'confirming' || row.state === 'working' ? 'status' : undefined}>
             {rowStateText(row.state, chain)}
             {row.hash !== null && explorerTx !== undefined ? (

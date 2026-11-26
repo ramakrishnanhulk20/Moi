@@ -160,6 +160,32 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* The company's name, and under it the chain the stock lives on. */
+.send-chip-line,
+.send-chip-chain {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.send-chip-chain {
+  font-size: 12px;
+}
+
+/* A choice that cannot be picked, such as a BNB Chain stock with no price. */
+.send-chip:has(input:disabled) {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.send-chip:has(input:disabled):hover {
+  border-color: var(--paper-line);
+}
+
+.send-chip input:disabled {
+  cursor: not-allowed;
+}
+
 .send-chip-plain {
   grid-template-columns: minmax(0, 1fr);
   justify-items: center;
@@ -254,6 +280,11 @@
 .send-switch button[aria-pressed='true'] {
   background: var(--ink-dark);
   color: var(--ink);
+}
+
+.send-switch button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .send-people {
@@ -867,6 +898,11 @@
   color: var(--ink-dark-muted);
   font-size: 15px;
   line-height: 1.5;
+}
+
+/* A step with no title of its own: its sentence sits level with the number. */
+.send-rail-item > div > .send-rail-body:first-child {
+  margin-top: 3px;
 }
 
 .send-rail-address {

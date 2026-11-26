@@ -100,12 +100,18 @@ type SampleLink = Readonly<{ host: string; path: string; key: string }>
 
 // Built by the same code that writes real gift links, with a key drawn on this device. The gift number is made
 // up, which is why the card calls the link a sample.
-async function makeSampleLink(chainId: GiftLinkChainId): Promise<SampleLink | undefined> {
+async function makeSampleLink(chainId: GiftLinkChainId | 'bnb'): Promise<SampleLink | undefined> {
   const { claimKeyFragment, giftPath } = await import('@moi/base/link')
   const bytes = crypto.getRandomValues(new Uint8Array(34))
   const key = `0x${Array.from(bytes.subarray(0, 32), (byte) => byte.toString(16).padStart(2, '0')).join('')}` as const
   const giftId = BigInt(100 + (((bytes[32] ?? 0) << 8) | (bytes[33] ?? 0)) % 900)
   try {
+    if (chainId === 'bnb') {
+      // BNB Chain links are written by the BNB link writer, the same one the send page uses.
+      const { bnbGiftLink } = await import('@/lib/bnbLink.ts')
+      const url = new URL(bnbGiftLink(window.location.origin, giftId, key))
+      return { host: window.location.host, path: url.pathname, key: url.hash.slice(1) }
+    }
     return { host: window.location.host, path: giftPath({ chainId, giftId }), key: claimKeyFragment(key) }
   } catch {
     // One draw in 2^128 is not a usable key. The card keeps the link it already shows.
@@ -144,7 +150,7 @@ function Scramble({ text }: { text: string }) {
 
 function LinkCard() {
   const { stock } = useGiftChoice()
-  const chainId = stock?.chainId
+  const chainId = stock === undefined ? undefined : stock.bnb === true ? 'bnb' : stock.chainId
   const [sample, setSample] = useState<SampleLink | null>(null)
   const [round, setRound] = useState(0)
 

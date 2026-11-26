@@ -1,3 +1,5 @@
+import { BNB_SEND_WORDS, BNB_WRAP_ROW, bnbStopWords, usdtText } from '@/lib/bnbSendWords.ts'
+import type { BnbStop } from '@/lib/bnbSendRun.ts'
 import { sharesText } from '@/lib/giftView.ts'
 import type { SendStopped } from '@/lib/sendRun.ts'
 import { dollarsText } from '@/lib/sendTerms.ts'
@@ -77,6 +79,56 @@ export function StoppedGift({ stop, name, feeCoin, onFinish, onBack }: { stop: S
         ) : null}
         <button type="button" className="send-link" onClick={onBack}>
           {stop.holding === 'stock' ? 'Leave it for now' : 'Back to the gift'}
+        </button>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * A BNB Chain gift whose wallet holds what it needs. There is no server price to read here: the swap is quoted
+ * when the sender sends, so the count is today's price and the gift holds whatever the swap delivers. Nothing
+ * stays behind as change, because the vault takes exactly what arrived.
+ */
+export function CheckedBnbGift({ name, total, shares, busy, onSend }: { name: string; total: bigint; shares: string; busy: boolean; onSend: () => void }) {
+  return (
+    <div className="send-checked">
+      <p className="send-checked-title">This gift checks out.</p>
+      <dl>
+        <div>
+          <dt>The gift holds</dt>
+          <dd>
+            about {shares} shares of {name}
+          </dd>
+        </div>
+        <div>
+          <dt>You pay</dt>
+          <dd>{usdtText(dollarsText(total))}, and the network fee</dd>
+        </div>
+        <div>
+          <dt>{BNB_WRAP_ROW.label}</dt>
+          <dd>{BNB_WRAP_ROW.value}</dd>
+        </div>
+      </dl>
+      <button type="button" className="btn btn-gold" disabled={busy} onClick={onSend}>
+        {BNB_SEND_WORDS}
+      </button>
+      <p className="send-checked-said">The gift&rsquo;s link is made in this browser, so keep this tab open until the link shows.</p>
+    </div>
+  )
+}
+
+/** A BNB Chain gift that stopped before its link: the core's own message, then what the sender still holds when that is stock. */
+export function StoppedBnbGift({ stop, onBack }: { stop: BnbStop; onBack: () => void }) {
+  const words = bnbStopWords(stop)
+  return (
+    <div className="send-stopped" role="alert">
+      <p className="send-stopped-title">That stopped.</p>
+      <p>{words.happened}</p>
+      {words.holding === '' ? null : <p>{words.holding}</p>}
+      <div className="send-stopped-actions">
+        <button type="button" className="send-link" onClick={onBack}>
+          Back to the gift
         </button>
       </div>
     </div>

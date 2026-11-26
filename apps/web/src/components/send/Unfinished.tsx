@@ -3,14 +3,51 @@
 import Link from 'next/link'
 import { useState } from 'react'
 import type { Address } from 'viem'
+import type { BnbRecovery } from '@/lib/bnbSendRun.ts'
+import { BNB_CHAIN_NAME, BNB_FINISH_WRAP_WORDS, BNB_RECOVERY_WORDS } from '@/lib/bnbSendWords.ts'
 import type { Settled } from '@/lib/sendRecovery.ts'
+import type { RowState } from '@/lib/sendRun.ts'
 import { dollarsText } from '@/lib/sendTerms.ts'
-import type { MakingGift } from '@/lib/sentGifts.ts'
+import { rowStateText } from '@/lib/sendWords.ts'
+import type { MakingGift, SentGift } from '@/lib/sentGifts.ts'
 import { shortAddress } from '@/lib/vaults.ts'
 
 const DAY = { day: 'numeric', month: 'long' } as const
 
 const dayText = (seconds: number) => new Intl.DateTimeFormat(undefined, DAY).format(new Date(seconds * 1000))
+
+/** A saved BNB Chain key and what the chain says about it. `sent` is the gift's record on the sent list, when it has one. */
+export type BnbLine = Readonly<{ kind: 'bnb'; making: MakingGift; result: BnbRecovery; sent: SentGift | null }>
+
+/** What one saved key came to: Base's answer, or BNB Chain's. */
+export type UnfinishedLine = Settled | BnbLine
+
+/** Where the gift wrap of one found gift has got to. `row` is null while none is being paid. */
+export type WrapProgress = Readonly<{ row: RowState | null; done: boolean; message: string | null }>
+
+// A BNB line the sender can look at again: the chain was silent, or the gift could still land.
+const bnbLooksAgain = (line: BnbLine): boolean => line.result.kind === 'in_flight' || line.result.kind === 'unreadable' || (line.result.kind === 'found' && line.sent === null)
+
+function BnbItem({ line, wrap, busy, onWrap }: { line: BnbLine; wrap: WrapProgress | undefined; busy: boolean; onWrap: (sent: SentGift) => void }) {
+  const { result, sent } = line
+  // A found gift whose record the browser would not keep has no link under your gifts, so it reads as a chain that did not answer.
+  if (result.kind !== 'found' || sent === null) return <p>{BNB_RECOVERY_WORDS[result.kind === 'found' ? 'unreadable' : result.kind]}</p>
+  const wrapped = sent.wrapped === true || wrap?.done === true
+  return (
+    <>
+      <p>
+        It did reach the chain. Gift {result.giftId.toString()} and its link are under <Link href="/sent">your gifts</Link> now.
+      </p>
+      {wrapped ? null : (
+        <button type="button" className="btn btn-small btn-dark" disabled={busy || (wrap?.row ?? null) !== null} onClick={() => onWrap(sent)}>
+          {BNB_FINISH_WRAP_WORDS}
+        </button>
+      )}
+      {wrap?.message === undefined || wrap.message === null || wrapped ? null : <p className="send-unfinished-hint">{wrap.message}</p>}
+      {wrap?.row === undefined || wrap.row === null ? null : <p className="send-unfinished-hint">{rowStateText(wrap.row, BNB_CHAIN_NAME)}</p>}
+    </>
+  )
+}
 
 function Bought({ making, tooLate, wallet, busy, onFinish, onForget }: { making: MakingGift; tooLate: boolean; wallet: Address | null; busy: boolean; onFinish: () => void; onForget: () => void }) {
   const [asking, setAsking] = useState(false)
@@ -55,25 +92,38 @@ export function Unfinished({
   lines,
   wallet,
   busy,
+  wraps,
   onFinish,
   onForget,
   onLook,
+  onWrap,
 }: {
-  lines: readonly Settled[]
+  lines: readonly UnfinishedLine[]
   wallet: Address | null
   busy: boolean
+  /** The gift wrap of each found BNB Chain gift, by gift number. */
+  wraps: Readonly<Record<string, WrapProgress>>
   onFinish: (making: MakingGift) => void
   onForget: (making: MakingGift) => void
   onLook: () => void
+  onWrap: (sent: SentGift) => void
 }) {
-  const shown = lines.filter((line) => line.kind !== 'gone' && line.kind !== 'quiet')
+  // BNB Chain's answers are all worded for the sender, so none is left out. Base's quiet and gone ones say nothing.
+  const shown = lines.filter((line) => line.kind === 'bnb' || (line.kind !== 'gone' && line.kind !== 'quiet'))
   if (shown.length === 0) return null
-  const again = shown.some((line) => line.kind === 'in_flight' || line.kind === 'unreadable')
+  const again = shown.some((line) => (line.kind === 'bnb' ? bnbLooksAgain(line) : line.kind === 'in_flight' || line.kind === 'unreadable'))
   return (
     <section className="send-unfinished" aria-label="A gift that did not finish">
       <p className="send-unfinished-title">A gift you started did not finish.</p>
       <ul role="status">
         {shown.map((line, index) => {
+          if (line.kind === 'bnb') {
+            return (
+              <li key={`bnb-${line.making.claimKey}`}>
+                <BnbItem line={line} wrap={line.sent === null ? undefined : wraps[line.sent.giftId]} busy={busy} onWrap={onWrap} />
+              </li>
+            )
+          }
           if (line.kind === 'found') {
             return (
               <li key={`found-${line.giftId}`}>

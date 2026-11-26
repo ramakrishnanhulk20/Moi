@@ -1,7 +1,7 @@
 'use client'
 
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { STOCK_SOURCES, readStockReply, type StockChoice, type StockSource } from '@/lib/stockFeed.ts'
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { STOCK_SOURCES, readStockReply, sortStocks, type StockChoice, type StockSource } from '@/lib/stockFeed.ts'
 
 // The price lists are shared for 30 seconds by the server, so asking more often would only read the same answer.
 const REFRESH_MS = 30_000
@@ -33,21 +33,37 @@ async function readSource(source: StockSource): Promise<StockChoice[]> {
   }
 }
 
+// What each chain's list last read as, and which chains have answered at least once. A chain that fails keeps its
+// last list on screen: a price a minute old beats an empty card.
+type Lists = Readonly<{ bySource: Readonly<Record<string, readonly StockChoice[]>>; answered: readonly string[] }>
+
 function useStockFeed(): StockFeed {
-  const [feed, setFeed] = useState<StockFeed>({ state: 'loading' })
+  const [lists, setLists] = useState<Lists>({ bySource: {}, answered: [] })
+  // A slow answer must not overwrite a newer one that came back first.
+  const asked = useRef(0)
+  const applied = useRef<Record<string, number>>({})
 
   useEffect(() => {
     let live = true
-    const read = async () => {
-      const stocks = (await Promise.all(STOCK_SOURCES.map(readSource))).flat()
-      if (!live) return
-      // A failed read keeps the list already on screen: a price a minute old beats an empty card.
-      setFeed((shown) => (stocks.length > 0 ? { state: 'ready', stocks } : shown.state === 'ready' ? shown : { state: 'error' }))
+    // Each chain is read on its own, so a slow one never holds the others back.
+    const readOne = async (source: StockSource) => {
+      asked.current += 1
+      const turn = asked.current
+      const stocks = await readSource(source)
+      if (!live || turn < (applied.current[source.path] ?? 0)) return
+      applied.current[source.path] = turn
+      setLists((now) => ({
+        bySource: stocks.length > 0 ? { ...now.bySource, [source.path]: stocks } : now.bySource,
+        answered: now.answered.includes(source.path) ? now.answered : [...now.answered, source.path],
+      }))
+    }
+    const read = () => {
+      for (const source of STOCK_SOURCES) void readOne(source)
     }
     const readIfSeen = () => {
-      if (document.visibilityState === 'visible') void read()
+      if (document.visibilityState === 'visible') read()
     }
-    void read()
+    read()
     const timer = window.setInterval(readIfSeen, REFRESH_MS)
     document.addEventListener('visibilitychange', readIfSeen)
     return () => {
@@ -57,7 +73,11 @@ function useStockFeed(): StockFeed {
     }
   }, [])
 
-  return feed
+  return useMemo<StockFeed>(() => {
+    const stocks = sortStocks(Object.values(lists.bySource).flat())
+    if (stocks.length > 0) return { state: 'ready', stocks }
+    return lists.answered.length === STOCK_SOURCES.length ? { state: 'error' } : { state: 'loading' }
+  }, [lists])
 }
 
 export function GiftChoiceProvider({ children }: { children: ReactNode }) {
@@ -67,7 +87,7 @@ export function GiftChoiceProvider({ children }: { children: ReactNode }) {
 
   const choice = useMemo<GiftChoice>(() => {
     const stocks = feed.state === 'ready' ? feed.stocks : []
-    // Until the visitor picks, the gift holds the first stock that has a price.
+    // Until the visitor picks, the gift holds the first stock of the sorted list that has a price.
     const stock = stocks.find((entry) => entry.id === pickedId) ?? stocks.find((entry) => entry.priceUsd8 !== null) ?? stocks[0]
     return { feed, stock, amountUsd, pickStock: setPickedId, pickAmount: setAmountUsd }
   }, [feed, pickedId, amountUsd])

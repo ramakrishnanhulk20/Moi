@@ -3,6 +3,7 @@
 import { BASE_USDC } from '@moi/base/aero'
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { erc20Abi, type Address } from 'viem'
+import { BNB_GUIDE_LINES } from '@/lib/bnbSendWords.ts'
 import { readerFor } from '@/lib/giftRead.ts'
 import { newcomerSteps, type StepState } from '@/lib/newcomerSteps.ts'
 import { dollarsText } from '@/lib/sendTerms.ts'
@@ -125,7 +126,7 @@ function CopyAddress({ address }: { address: Address }) {
   )
 }
 
-function RailItem({ index, state, title, children }: { index: number; state: StepState | 'plain'; title: string; children: ReactNode }) {
+function RailItem({ index, state, title, children }: { index: number; state: StepState | 'plain'; title?: string; children: ReactNode }) {
   return (
     <li className="send-rail-item" data-state={state} aria-current={state === 'current' ? 'step' : undefined} style={{ '--rail-index': index } as CSSProperties}>
       <span className="send-rail-mark" aria-hidden="true">
@@ -138,10 +139,12 @@ function RailItem({ index, state, title, children }: { index: number; state: Ste
         )}
       </span>
       <div>
-        <p className="send-rail-title">
-          {state === 'done' ? <span className="sr-only">Done: </span> : null}
-          {title}
-        </p>
+        {title === undefined ? null : (
+          <p className="send-rail-title">
+            {state === 'done' ? <span className="sr-only">Done: </span> : null}
+            {title}
+          </p>
+        )}
         {children}
       </div>
     </li>
@@ -257,6 +260,49 @@ export function Newcomer({ address, total, sponsor }: { address: Address | null;
             <NewRail onNext={() => setChoice('exchange')} />
           )}
           <ComingSoon words="Card payment straight from this page, for most countries." />
+        </section>
+      ) : null}
+    </>
+  )
+}
+
+// A line of the BNB Chain guide, with the one word that is a link set as a link.
+function GuideLine({ text, link }: { text: string; link?: Readonly<{ word: string; href: string }> | undefined }) {
+  const [before = '', after = ''] = link === undefined ? [text] : text.split(link.word)
+  return (
+    <p className="send-rail-body">
+      {before}
+      {link === undefined ? null : (
+        <a href={link.href} target="_blank" rel="noreferrer">
+          {link.word}
+        </a>
+      )}
+      {after}
+    </p>
+  )
+}
+
+/**
+ * The way in for someone with no wallet who wants to send a BNB Chain stock: the same link as the Base guide, and
+ * under it one panel of three numbered lines. There is no passkey wallet on BNB Chain, so there are no tabs.
+ */
+export function BnbNewcomer() {
+  const panel = useId()
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <button type="button" className="send-link" aria-expanded={open} aria-controls={panel} onClick={() => setOpen((now) => !now)}>
+        No wallet or no crypto? See how it works
+      </button>
+      {open ? (
+        <section className="send-newcomer" id={panel} aria-label="How to get a wallet and USDT on BNB Chain">
+          <ol className="send-rail">
+            {BNB_GUIDE_LINES.map((line, index) => (
+              <RailItem key={line.text} index={index} state="plain">
+                <GuideLine text={line.text} link={line.link} />
+              </RailItem>
+            ))}
+          </ol>
         </section>
       ) : null}
     </>

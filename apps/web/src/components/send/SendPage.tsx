@@ -8,8 +8,10 @@ import type { CertificateProps } from '@/components/gift/Certificate.tsx'
 import { ClaimGift } from '@/components/gift/GiftStage.tsx'
 import { VMark } from '@/components/gift/VMark.tsx'
 import { GiftChoiceProvider, useGiftChoice } from '@/components/landing/GiftChoice.tsx'
+import { BNB_DECLARATION } from '@/lib/bnbDeclaration.ts'
+import { BNB_NO_GROUP_WORDS, BNB_NO_PRICE_WORDS, BNB_PAYS_WORDS, BNB_TERMS_WORDS, BNB_WAIT_WORDS, BNB_WRAP_ROW, usdtText } from '@/lib/bnbSendWords.ts'
 import { sharesForUsdc, usdPrice } from '@/lib/giftFigures.ts'
-import { BASE_LIMITS, WAITS, checkTerms, dollarsText, noteFits, usdcFromDollars, waitsWithin } from '@/lib/sendTerms.ts'
+import { BASE_LIMITS, WAITS, checkBnbTerms, checkTerms, dollarsText, noteFits, usdcFromDollars, waitsWithin } from '@/lib/sendTerms.ts'
 import { NOTE_TOO_LONG, TERMS_WORDS, noNewGiftsWords } from '@/lib/sendWords.ts'
 import { listMaking, listSent, watchSentGifts } from '@/lib/sentGifts.ts'
 import { BASE_MAINNET_SERVICE_END } from '@/lib/vaults.ts'
@@ -32,14 +34,15 @@ const NOTE_MOST = 280
 function Form() {
   const { feed, stock, pickStock } = useGiftChoice()
   const [typed, setTyped] = useState('25')
-  const [group, setGroup] = useState(false)
+  const [groupPicked, setGroup] = useState(false)
   const [peopleTyped, setPeopleTyped] = useState('10')
   const [note, setNote] = useState('')
   const [wait, setWait] = useState<number>(WAITS[1].seconds)
   // The device clock when the page opened. It only decides which waits to offer; the gift's expiry is set from
   // the chain's own clock when it is checked.
   const [openedAt] = useState(() => Math.floor(Date.now() / 1000))
-  const [agreed, setAgreed] = useState(false)
+  // The chain whose declaration was ticked. Each chain asks its own sentence, so a tick on one is no tick on the other.
+  const [agreedOn, setAgreedOn] = useState<'base' | 'bnb' | null>(null)
   const [phase, setPhase] = useState<SendPhase>('idle')
   // The exact share count the server priced, kept with the form it was priced for.
   const [exact, setExact] = useState<Readonly<{ formKey: string; shares: string }> | null>(null)
@@ -50,10 +53,17 @@ function Form() {
     () => 0,
   )
 
+  // BNB Chain has no drops: a gift there is for one friend, whatever was picked while a Base stock was chosen.
+  const bnb = stock?.bnb === true
+  const group = groupPicked && !bnb
+  const declared = bnb ? 'bnb' : 'base'
+  const agreed = agreedOn === declared
   const people = group ? Number(peopleTyped) : 1
-  const terms = checkTerms(usdcFromDollars(typed), group && !/^[1-9][0-9]{0,2}$/.test(peopleTyped) ? 0 : people)
+  const terms = bnb ? checkBnbTerms(usdcFromDollars(typed)) : checkTerms(usdcFromDollars(typed), group && !/^[1-9][0-9]{0,2}$/.test(peopleTyped) ? 0 : people)
   const termsOk = terms.ok && !(group && people < 2)
-  const offered = waitsWithin(openedAt, BASE_MAINNET_SERVICE_END)
+  // BNB Chain's vault has no service end, so every wait is on offer there.
+  const serviceEnd = bnb ? null : BASE_MAINNET_SERVICE_END
+  const offered = waitsWithin(openedAt, serviceEnd)
   // A choice the vault would now refuse falls back to the longest wait it still takes.
   const chosenWait = offered.some((entry) => entry.seconds === wait) ? wait : offered.at(-1)?.seconds
   const noteOk = noteFits(note, people)
@@ -95,14 +105,25 @@ function Form() {
           {feed.state === 'ready' ? (
             <fieldset className="send-stocks">
               <legend className="sr-only">Stock</legend>
-              {feed.stocks.map((entry) => (
-                <label className="send-chip" key={entry.id}>
-                  <input type="radio" name="stock" value={entry.id} checked={stock?.id === entry.id} onChange={() => pickStock(entry.id)} />
-                  <span className="send-chip-ticker">{entry.ticker}</span>
-                  <span className="send-chip-name">{entry.name}</span>
-                  <span className="send-chip-price">{entry.priceUsd8 === null ? 'No price' : usdPrice(entry.priceUsd8)}</span>
-                </label>
-              ))}
+              {feed.stocks.map((entry) => {
+                // A BNB Chain stock with no price cannot be bought at a price the sender has seen, so it cannot be picked.
+                const unpriced = entry.bnb === true && entry.priceUsd8 === null
+                return (
+                  <label className="send-chip" key={entry.id}>
+                    <input type="radio" name="stock" value={entry.id} checked={stock?.id === entry.id} disabled={unpriced} onChange={() => pickStock(entry.id)} />
+                    <span className="send-chip-ticker">{entry.ticker}</span>
+                    <span className="send-chip-name">
+                      <span className="send-chip-line">{entry.name}</span>
+                      <span className="send-chip-chain">{entry.chain}</span>
+                    </span>
+                    {unpriced ? (
+                      <span className="send-chip-name">{BNB_NO_PRICE_WORDS}</span>
+                    ) : (
+                      <span className="send-chip-price">{entry.priceUsd8 === null ? 'No price' : usdPrice(entry.priceUsd8)}</span>
+                    )}
+                  </label>
+                )
+              })}
             </fieldset>
           ) : feed.state === 'loading' ? (
             <p className="send-status" role="status">
@@ -142,7 +163,7 @@ function Form() {
             </div>
           </div>
           <p className="send-said" id="send-amount-said" role="status">
-            {terms.ok ? `You pay in USDC from your own wallet, at the market price of the moment.` : TERMS_WORDS[terms.problem]}
+            {terms.ok ? (bnb ? BNB_PAYS_WORDS : `You pay in USDC from your own wallet, at the market price of the moment.`) : (bnb ? BNB_TERMS_WORDS : TERMS_WORDS)[terms.problem]}
           </p>
         </section>
 
@@ -154,10 +175,11 @@ function Form() {
             <button type="button" aria-pressed={!group} onClick={() => setGroup(false)}>
               One friend
             </button>
-            <button type="button" aria-pressed={group} onClick={() => setGroup(true)}>
+            <button type="button" aria-pressed={group} disabled={bnb} onClick={() => setGroup(true)}>
               A group
             </button>
           </div>
+          {bnb ? <p className="send-said">{BNB_NO_GROUP_WORDS}</p> : null}
           {group ? (
             <>
               <label className="send-people">
@@ -207,7 +229,7 @@ function Form() {
           </h2>
           {chosenWait === undefined ? (
             <p className="send-alert" role="status">
-              {noNewGiftsWords(BASE_MAINNET_SERVICE_END)}
+              {noNewGiftsWords(serviceEnd)}
             </p>
           ) : (
             <>
@@ -220,7 +242,15 @@ function Form() {
                   </label>
                 ))}
               </fieldset>
-              <p className="send-said">If nobody opens the gift in that time, the shares come back to the wallet that sent them.</p>
+              {bnb ? (
+                <p className="send-said">
+                  {BNB_WAIT_WORDS.before}
+                  <Link href="/sent">{BNB_WAIT_WORDS.link}</Link>
+                  {BNB_WAIT_WORDS.after}
+                </p>
+              ) : (
+                <p className="send-said">If nobody opens the gift in that time, the shares come back to the wallet that sent them.</p>
+              )}
             </>
           )}
         </section>
@@ -231,8 +261,8 @@ function Form() {
             <span>6</span> Send it
           </h2>
           <label className="send-declare" inert={locked} data-locked={locked ? 'true' : undefined}>
-            <input type="checkbox" checked={agreed} onChange={(event) => setAgreed(event.target.checked)} />
-            <span>{DECLARATION_V1}</span>
+            <input type="checkbox" checked={agreed} onChange={(event) => setAgreedOn(event.target.checked ? declared : null)} />
+            <span>{bnb ? BNB_DECLARATION : DECLARATION_V1}</span>
           </label>
           <SendWallet
             stock={stock}
@@ -241,7 +271,7 @@ function Form() {
             note={note}
             waitSeconds={chosenWait ?? wait}
             agreed={agreed}
-            held={!noteOk ? NOTE_TOO_LONG : chosenWait === undefined ? noNewGiftsWords(BASE_MAINNET_SERVICE_END) : undefined}
+            held={!noteOk ? NOTE_TOO_LONG : chosenWait === undefined ? noNewGiftsWords(serviceEnd) : undefined}
             formKey={formKey}
             onPhase={setPhase}
             onExact={setExact}
@@ -256,7 +286,7 @@ function Form() {
         <dl className="send-sums">
           <div>
             <dt>You pay</dt>
-            <dd>{terms.ok ? `${dollarsText(terms.total)} in USDC` : 'Set an amount'}</dd>
+            <dd>{terms.ok ? (bnb ? usdtText(dollarsText(terms.total)) : `${dollarsText(terms.total)} in USDC`) : 'Set an amount'}</dd>
           </div>
           <div>
             <dt>{group ? 'Each person gets' : 'Your friend gets'}</dt>
@@ -266,6 +296,12 @@ function Form() {
             <dt>Fee to open</dt>
             <dd>Paid by Moi</dd>
           </div>
+          {bnb ? (
+            <div>
+              <dt>{BNB_WRAP_ROW.label}</dt>
+              <dd>{BNB_WRAP_ROW.value}</dd>
+            </div>
+          ) : null}
         </dl>
         <p className="send-preview-said">
           {phase === 'linked'
