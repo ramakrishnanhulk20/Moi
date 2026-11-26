@@ -1,6 +1,8 @@
 import type { Gift } from '@moi/base/vault'
+import type { Gift as BnbGift } from '@moi/bnb/vault'
 import type { RefusalWords } from './claimWords.ts'
 import { giftStanding } from './giftView.ts'
+import { dollarsText } from './sendTerms.ts'
 import type { TakeBackWay } from './takeBack.ts'
 import type { WalletFault } from './walletFault.ts'
 
@@ -81,3 +83,69 @@ export function backFaultWords(fault: WalletFault, coin: string): string {
 
 /** Said when Moi's server could not be heard after being asked to take a gift back. */
 export const BACK_LOST_TOUCH: RefusalWords = { text: 'This page lost touch with Moi before it heard back. Look again in a minute to see where the gift stands.', again: true }
+
+/**
+ * Where a BNB Chain gift stands. 'waiting': open, with time left. 'ran_out': open and past its time, so it can be
+ * taken back. 'opened': claimed. 'back': returned to its sender. 'missing': the vault has no such gift.
+ */
+export type BnbSentStanding = 'waiting' | 'ran_out' | 'opened' | 'back' | 'missing'
+
+/**
+ * A BNB Chain gift's standing at `chainNow`, the chain's own clock in seconds. A gift already opened or returned
+ * stays that, even past its time. The BNB vault stops a claim and starts a refund at the same second: its expiry.
+ */
+export function bnbSentStanding(gift: Pick<BnbGift, 'state' | 'expiry'>, chainNow: bigint): BnbSentStanding {
+  switch (gift.state) {
+    case 'Claimed':
+      return 'opened'
+    case 'Refunded':
+      return 'back'
+    case 'Open':
+      return chainNow >= gift.expiry ? 'ran_out' : 'waiting'
+    case 'None':
+      return 'missing'
+  }
+}
+
+/** The short label beside a BNB Chain gift, in the words Base's list uses for the same moments. */
+export function bnbSentChip(gift: Pick<BnbGift, 'state' | 'expiry'>, chainNow: bigint): SentChip {
+  switch (bnbSentStanding(gift, chainNow)) {
+    case 'waiting':
+      return { text: 'Waiting to be opened', tone: 'waiting' }
+    case 'ran_out':
+      return { text: 'Ran out', tone: 'over' }
+    case 'opened':
+      return { text: 'Opened', tone: 'opened' }
+    case 'back':
+      return { text: 'Returned to you', tone: 'back' }
+    case 'missing':
+      return { text: 'Not on the chain', tone: 'over' }
+  }
+}
+
+/** The lines a BNB Chain row says. None of them promises a gift comes back by itself: on BNB Chain it does not. */
+export const BNB_SENT_WORDS = {
+  waits: (day: string) => `Waits until ${day}. After that you can take it back here.`,
+  ranOut: 'It ran out of time. Take it back to the wallet that sent it.',
+  notWrapped: 'The gift wrap did not go through yet, so your friend cannot open it.',
+  finishWrap: 'Finish the gift wrap',
+  oldSite: 'from the old Moi site',
+  oldSiteWrap: 'Made on the old Moi site. If your friend cannot open it, finish the gift wrap here.',
+} as const
+
+/** The one door a BNB Chain gift has back to its sender: what is offered, what is asked first, and the yes. */
+export const BNB_TAKE_BACK_WORDS: Readonly<{ offer: string; ask: string; yes: string }> = {
+  offer: 'Take it back',
+  ask: 'This gift ran out of time. Take the shares back to the wallet that sent them? Your wallet pays a small BNB network fee.',
+  yes: 'Yes, take it back',
+}
+
+/**
+ * The facts line of a BNB Chain row. `usdcIn` is the dollars paid in millionths of a dollar; a record the first
+ * BNB site kept holds '0' there, because that site kept no figure, and says where it came from instead.
+ */
+export function bnbFactsLine(usdcIn: string, day: string, chain: string): string {
+  const paid = BigInt(usdcIn)
+  if (paid === 0n) return `For one friend · sent ${day} ${BNB_SENT_WORDS.oldSite} on ${chain}`
+  return `${dollarsText(paid)} for one friend · sent ${day} on ${chain}`
+}
