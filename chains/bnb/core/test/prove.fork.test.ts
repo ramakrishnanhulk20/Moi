@@ -143,9 +143,6 @@ describe.skipIf(!ENABLED)("prove flow on a BSC mainnet fork", () => {
           console.log(`prove: ${line}`);
         },
         onSecret: (s) => secrets.push(s),
-        // The sender is the configured sponsor, as the deployer is in .env, so its unwrapped
-        // gift passes the wrap gate (C24).
-        sponsor: sender.address,
       },
       NVDAB,
       amount,

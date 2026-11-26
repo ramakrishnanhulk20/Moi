@@ -6,15 +6,16 @@
 // <how>", and exits 0 only when every attack was refused.
 // Not covered here: the contract attacks on the live vault (chains/bnb/contracts/test/attacks), Privy's
 // own token check (a fake verifier reads the token as the user id; privy.test.ts covers the real one),
-// b402's own signature checks (a fake facilitator, as in claim.fork.test.ts), and the website's pages.
+// and the website's pages. There is no wrap attack: the wrapping fee was retired on 26 November 2026
+// (C24), and http.test.ts proves /api/wrap answers 410 and asks no payment service.
 import { claimAttacks, clockAttacks, NOTE_TEXT, type ClaimGifts } from "./claims.ts";
 import { startFork, type Fork } from "./fork.ts";
 import { judgeAttacks } from "./judges.ts";
 import { quoteAttacks } from "./quotes.ts";
 import { startServer } from "./server.ts";
+import { shareAttacks, type ShareGifts } from "./shares.ts";
 import { sweepAttacks } from "./sweeps.ts";
 import type { Verdict } from "./verdict.ts";
-import { wrapAttacks, type WrapGifts } from "./wraps.ts";
 
 // Every printed line passes through here, so a key can never reach the output even inside an
 // error message.
@@ -33,7 +34,7 @@ async function main(): Promise<number> {
   const fork = await startFork();
   try {
     const server = await startServer(fork);
-    const { sponsor, payer } = fork;
+    const { sponsor, secondSender } = fork;
     const claimGifts: ClaimGifts = {
       open: await fork.makeGift(sponsor),
       blocked: await fork.makeGift(sponsor),
@@ -44,19 +45,16 @@ async function main(): Promise<number> {
       // Just over the vault's one-hour minimum, so the clock attacks can reach its expiry.
       expiring: await fork.makeGift(sponsor, { lifetimeSeconds: 3_600n + 40n }),
     };
-    const wrapGifts: WrapGifts = {
-      paid: await fork.makeGift(payer),
-      oldHash: await fork.makeGift(payer),
-      paidNothing: await fork.makeGift(payer),
-      replayed: await fork.makeGift(payer),
-      tampered: await fork.makeGift(payer),
+    const shareGifts: ShareGifts = {
+      filler: [await fork.makeGift(secondSender), await fork.makeGift(secondSender), await fork.makeGift(secondSender), await fork.makeGift(secondSender)],
+      other: await fork.makeGift(sponsor),
     };
     console.log(`# Moi server attacks through route(): anvil fork of BSC block ${fork.forkBlock}, fresh vault ${fork.vault}, in-process memory store`);
 
     const attacks = [
       ...claimAttacks(fork, server, claimGifts),
       ...judgeAttacks(fork, server),
-      ...wrapAttacks(fork, server, wrapGifts),
+      ...shareAttacks(fork, server, shareGifts),
       ...quoteAttacks(fork, server),
       ...clockAttacks(fork, server, claimGifts),
       ...sweepAttacks(fork, server),

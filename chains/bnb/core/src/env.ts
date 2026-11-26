@@ -78,7 +78,7 @@ const passes = (check: (value: string) => unknown) => (value: string) => {
 };
 
 // The wrap settings go through wrap.ts's own checks, so a value accepted here is one every 402
-// accepts too (standard 2).
+// accepts too (standard 2). Scripts only: the server stopped asking a wrapping fee (C24 retired).
 const DEFAULT_WRAP_PRICE_USD = "0.05";
 const wrapPriceUsd = z.string().refine(passes(checkWrapPriceUsd));
 const payoutAddress = z.string().refine(passes(canonicalPayTo)).transform((a) => canonicalPayTo(a));
@@ -107,8 +107,6 @@ const schema = z
     UPSTASH_REDIS_REST_TOKEN: upstashToken.optional(),
     MOI_WRAP_PRICE_USD: wrapPriceUsd.default(DEFAULT_WRAP_PRICE_USD),
     MOI_PAYOUT_ADDRESS: payoutAddress.optional(),
-    // Same rule as the vault address: a malformed or zero sponsor stops the process.
-    MOI_SPONSOR_ADDRESS: vaultAddress.optional(),
     MOI_PUBLIC_ORIGIN: publicOrigin.optional(),
   })
   .superRefine(upstashPair);
@@ -126,10 +124,6 @@ const serverSchema = z
     MOI_RELAYER_DAILY_CAP_WEI: wei.default(DEFAULT_RELAYER_DAILY_CAP_WEI),
     UPSTASH_REDIS_REST_URL: httpsOrigin.optional(),
     UPSTASH_REDIS_REST_TOKEN: upstashToken.optional(),
-    MOI_WRAP_PRICE_USD: wrapPriceUsd.default(DEFAULT_WRAP_PRICE_USD),
-    MOI_PAYOUT_ADDRESS: payoutAddress,
-    MOI_SPONSOR_ADDRESS: vaultAddress.optional(),
-    MOI_PUBLIC_ORIGIN: publicOrigin,
     // judge.ts's own rule, so a code accepted here is exactly one a judge can type back (standard 2).
     MOI_JUDGE_CODE: z.string().regex(JUDGE_CODE_TEXT).optional(),
   })
@@ -164,10 +158,6 @@ function pickShared(source: Record<string, string | undefined>) {
     MOI_RELAYER_DAILY_CAP_WEI: optional(source.MOI_RELAYER_DAILY_CAP_WEI),
     UPSTASH_REDIS_REST_URL: optional(source.UPSTASH_REDIS_REST_URL),
     UPSTASH_REDIS_REST_TOKEN: optional(source.UPSTASH_REDIS_REST_TOKEN),
-    MOI_WRAP_PRICE_USD: optional(source.MOI_WRAP_PRICE_USD),
-    MOI_PAYOUT_ADDRESS: optional(source.MOI_PAYOUT_ADDRESS),
-    MOI_SPONSOR_ADDRESS: optional(source.MOI_SPONSOR_ADDRESS),
-    MOI_PUBLIC_ORIGIN: optional(source.MOI_PUBLIC_ORIGIN),
   };
 }
 
@@ -186,16 +176,21 @@ function parseWith<T>(schemaToUse: z.ZodType<T>, picked: unknown): T {
  * because a future zod version could echo input.
  */
 export function parseEnv(source: Record<string, string | undefined>): Env {
-  return parseWith(schema, { ...pickShared(source), DEPLOYER_PRIVATE_KEY: source.DEPLOYER_PRIVATE_KEY });
+  return parseWith(schema, {
+    ...pickShared(source),
+    DEPLOYER_PRIVATE_KEY: source.DEPLOYER_PRIVATE_KEY,
+    MOI_WRAP_PRICE_USD: optional(source.MOI_WRAP_PRICE_USD),
+    MOI_PAYOUT_ADDRESS: optional(source.MOI_PAYOUT_ADDRESS),
+    MOI_PUBLIC_ORIGIN: optional(source.MOI_PUBLIC_ORIGIN),
+  });
 }
 
 /**
  * Validates a plain record of environment values for the hosted server (C40): OC_API_KEY,
- * OC_SECRET_KEY, RELAYER_PRIVATE_KEY, MOI_VAULT_ADDRESS, MOI_PAYOUT_ADDRESS (the wallet wrap fees
- * settle to, checksummed, not zero) and MOI_PUBLIC_ORIGIN (an https origin, or http://localhost,
- * returned without a trailing slash) are required; the relayer limits, the Upstash pair,
- * BSC_RPC_URL, MOI_SPONSOR_ADDRESS and MOI_WRAP_PRICE_USD (default "0.05", above zero, at most $1
- * and 6 decimal places) are optional as in parseEnv. MOI_JUDGE_CODE is optional here and, when set,
+ * OC_SECRET_KEY, RELAYER_PRIVATE_KEY and MOI_VAULT_ADDRESS are required; the relayer limits, the
+ * Upstash pair and BSC_RPC_URL are optional as in parseEnv. The wrap settings (MOI_WRAP_PRICE_USD,
+ * MOI_PAYOUT_ADDRESS, MOI_PUBLIC_ORIGIN) and MOI_SPONSOR_ADDRESS are not read: with no wrapping
+ * fee (C24 retired) the server has no use for them. MOI_JUDGE_CODE is optional here and, when set,
  * must be exactly judge.ts JUDGE_CODE_TEXT ("MOI-" and two groups of four uppercase letters or
  * digits, with no I, O, 0 or 1); createServerDeps requires it once a judge pool is set.
  * DEPLOYER_PRIVATE_KEY is never read, so it is neither required nor returned, whatever the source

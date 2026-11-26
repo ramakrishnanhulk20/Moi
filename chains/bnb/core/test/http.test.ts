@@ -10,7 +10,6 @@ vi.mock("../src/stocks.ts", async (importOriginal) => ({ ...(await importOrigina
 vi.mock("../src/quote.ts", async (importOriginal) => ({ ...(await importOriginal<typeof import("../src/quote.ts")>()), handleQuote: vi.fn() }));
 vi.mock("../src/status.ts", async (importOriginal) => ({ ...(await importOriginal<typeof import("../src/status.ts")>()), handleGiftStatus: vi.fn() }));
 vi.mock("../src/claim.ts", async (importOriginal) => ({ ...(await importOriginal<typeof import("../src/claim.ts")>()), handleClaim: vi.fn() }));
-vi.mock("../src/wrap.ts", async (importOriginal) => ({ ...(await importOriginal<typeof import("../src/wrap.ts")>()), handleWrap: vi.fn() }));
 vi.mock("../src/judge.ts", async (importOriginal) => ({ ...(await importOriginal<typeof import("../src/judge.ts")>()), handleJudgeClaim: vi.fn() }));
 
 import { handleClaim } from "../src/claim.ts";
@@ -21,7 +20,6 @@ import { handleGiftStatus } from "../src/status.ts";
 import { handleStocks } from "../src/stocks.ts";
 import { createMemoryStore, keys, type KvStore } from "../src/store.ts";
 import type { Web3Api } from "../src/web3api.ts";
-import { handleWrap } from "../src/wrap.ts";
 
 const VAULT = getAddress("0x5fbdb2315678afecb367f032d93f642f64180aa3");
 const PAYOUT = getAddress("0x96e854abddc5c618ca843956d1303017b586ab75");
@@ -31,7 +29,6 @@ const HASH_KEY = `0x${"7c".repeat(32)}` as const;
 const START = Date.UTC(2026, 9, 7, 12, 0, 10);
 const CLAIM_BODY = JSON.stringify({ giftId: "1", recipient: PAYOUT, signature: `0x${"11".repeat(65)}`, declaration: true });
 const api = { get: vi.fn(), post: vi.fn() } as unknown as Web3Api;
-const wrapApi = { get: vi.fn(), post: vi.fn() } as unknown as Web3Api;
 
 function setup(over: Partial<ServerDeps> = {}) {
   let nowMs = START;
@@ -39,15 +36,10 @@ function setup(over: Partial<ServerDeps> = {}) {
   const deps: ServerDeps = {
     client: {} as PublicClient,
     api,
-    wrapApi,
     store: createMemoryStore(() => nowMs),
     storeKind: "memory",
     relayer: { submitClaim: vi.fn() },
     vault: VAULT,
-    payTo: PAYOUT,
-    sponsor: null,
-    origin: "http://localhost:3000",
-    wrapPriceUsd: "0.05",
     judge: null,
     privyAppId: null,
     clientHashKey: HASH_KEY,
@@ -81,7 +73,7 @@ function request(method: string, path: string, over: Partial<MoiRequest> = {}): 
 
 const post = (path: string, body: string | null = CLAIM_BODY, over: Partial<MoiRequest> = {}) => request("POST", path, { body, ...over });
 
-const mocks = [handleStocks, handleQuote, handleGiftStatus, handleClaim, handleWrap, handleJudgeClaim].map((h) => vi.mocked(h as (...args: never[]) => unknown));
+const mocks = [handleStocks, handleQuote, handleGiftStatus, handleClaim, handleJudgeClaim].map((h) => vi.mocked(h as (...args: never[]) => unknown));
 const handlerCalls = () => mocks.reduce((n, m) => n + m.mock.calls.length, 0);
 
 beforeEach(() => {
@@ -89,7 +81,6 @@ beforeEach(() => {
   vi.mocked(handleQuote).mockReset().mockResolvedValue({ status: 400, body: { ok: false, error: "bad_request" } });
   vi.mocked(handleGiftStatus).mockReset().mockResolvedValue({ status: 404, body: { ok: false, error: "not_found" } });
   vi.mocked(handleClaim).mockReset().mockResolvedValue({ status: 200, body: { ok: true, txHash: TX, reused: false } });
-  vi.mocked(handleWrap).mockReset().mockResolvedValue({ status: 402, headers: { "PAYMENT-REQUIRED": "e30=" }, body: { x402Version: 2 } });
   vi.mocked(handleJudgeClaim).mockReset().mockResolvedValue({ status: 410, body: { ok: false, error: "pool_empty" } });
 });
 
@@ -136,25 +127,14 @@ describe("route: the fixed table", () => {
     expect(handlerCalls()).toBe(0);
   });
 
-  it("hands the parsed id, the platform's place and the payment header to the right handler", async () => {
-    const { deps } = setup({ devAllowUnknownCountry: true, sponsor: PAYOUT });
+  it("hands the parsed id and the platform's place to the right handler", async () => {
+    const { deps } = setup({ devAllowUnknownCountry: true });
     await route(deps, request("GET", "/api/gift/42"));
     expect(vi.mocked(handleGiftStatus)).toHaveBeenCalledWith({ client: deps.client, vault: VAULT }, "42");
 
-    for (const headers of [{ "payment-signature": "abc=" }, { "PAYMENT-SIGNATURE": "abc=" }]) {
-      await route(deps, post("/api/wrap/7", null, { headers }));
-      expect(vi.mocked(handleWrap)).toHaveBeenLastCalledWith(
-        { api: wrapApi, client: deps.client, vault: VAULT, store: deps.store, origin: "http://localhost:3000", payTo: PAYOUT, priceUsd: "0.05" },
-        "7",
-        "abc=",
-      );
-    }
-    await route(deps, post("/api/wrap/7", null, { headers: { "Payment-Signature": "a", "payment-signature": "b" } }));
-    expect(vi.mocked(handleWrap).mock.lastCall?.[2]).toBeNull();
-
     await route(deps, post("/api/claim", CLAIM_BODY, { country: "SG", region: "01" }));
     expect(vi.mocked(handleClaim)).toHaveBeenCalledWith(
-      { client: deps.client, vault: VAULT, relayer: deps.relayer, store: deps.store, sponsor: PAYOUT, devAllowUnknownCountry: true },
+      { client: deps.client, vault: VAULT, relayer: deps.relayer, devAllowUnknownCountry: true },
       JSON.parse(CLAIM_BODY),
       { country: "SG", region: "01", clientIp: "203.0.113.7" },
     );
@@ -164,6 +144,21 @@ describe("route: the fixed table", () => {
       region: null,
       clientIp: "203.0.113.7",
     });
+  });
+
+  it("answers POST /api/wrap/<id> with a fixed 410 wrap_retired, with or without a payment header, and asks no payment service (C24 retired)", async () => {
+    const { deps, lines } = setup();
+    const upstream = () => vi.mocked(api.get).mock.calls.length + vi.mocked(api.post).mock.calls.length;
+    const before = upstream();
+    for (const headers of [{}, { "PAYMENT-SIGNATURE": "abc=" }, { "payment-signature": "abc=" }]) {
+      const res = await route(deps, post("/api/wrap/1", null, { headers }));
+      expect(res.status).toBe(410);
+      expect(JSON.parse(res.body)).toEqual({ ok: false, error: "wrap_retired" });
+      expect(res.headers).toEqual({ "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+    }
+    expect(upstream()).toBe(before);
+    expect(handlerCalls()).toBe(0);
+    expect(lines.map((l) => JSON.parse(l))).toMatchObject([1, 2, 3].map(() => ({ route: "/api/wrap/:id", status: 410, error: "wrap_retired" })));
   });
 });
 
@@ -293,17 +288,11 @@ describe("route: headers", () => {
     }
   });
 
-  it("passes a handler's own headers through but never lets it override the fixed ones", async () => {
-    const { deps } = setup();
-    vi.mocked(handleWrap).mockResolvedValueOnce({
-      status: 402,
-      headers: { "PAYMENT-REQUIRED": "e30=", "Retry-After": "5", "cache-control": "public, max-age=999", "Content-Type": "text/html" },
-      body: { x402Version: 2 },
-    });
-    const res = await route(deps, post("/api/wrap/3", null));
-    expect(res.status).toBe(402);
+  // No handler sends headers of its own since the wrap route was retired, so these two hold json(),
+  // the one place every answer's headers are built.
+  it("json passes extra headers through but never lets them override the fixed ones", () => {
+    const res = json(429, { ok: false }, { "Retry-After": "5", "cache-control": "public, max-age=999", "Content-Type": "text/html" });
     expect(res.headers).toEqual({
-      "PAYMENT-REQUIRED": "e30=",
       "Retry-After": "5",
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "no-store",
@@ -311,12 +300,10 @@ describe("route: headers", () => {
     });
   });
 
-  it("answers 500 when a handler returns a header that could split the response", async () => {
-    const { deps } = setup();
-    vi.mocked(handleWrap).mockResolvedValueOnce({ status: 200, headers: { "X-Note": "a\r\nSet-Cookie: x=1" }, body: { ok: true } });
-    const res = await route(deps, post("/api/wrap/3", null));
-    expect(res.status).toBe(500);
-    expect(res.body).toBe('{"ok":false,"error":"internal"}');
+  it("json refuses a header that could split the response, or two spellings of one header", () => {
+    expect(() => json(200, { ok: true }, { "X-Note": "a\r\nSet-Cookie: x=1" })).toThrow();
+    expect(() => json(200, { ok: true }, { "Bad Name": "x" })).toThrow();
+    expect(() => json(200, { ok: true }, { "X-Note": "a", "x-note": "b" })).toThrow();
   });
 
   it("json adds the fixed headers and refuses a status outside 200 to 599", () => {

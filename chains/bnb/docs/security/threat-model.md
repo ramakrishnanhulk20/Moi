@@ -331,8 +331,9 @@ C18. The relayer never broadcasts a claim that fails simulation against the late
 - It answers "try again later" once a daily spend cap is reached.
 
 This covers a free gas drain with junk claims and a jammed nonce queue. It does not cover an attacker
-funding real gifts to have them claimed, which costs the attacker more than the relayer (createGift gas
-plus the token), and the cap bounds it.
+funding real gifts and claiming them back. A self-claimed gift costs its maker only createGift gas (about
+233,000 against a claim's 127,000 to 145,000); the token comes back and can be 1 raw unit; the daily cap
+and C51 bound Moi's spend and the outage.
 
 C19. The Web3 API key and secret, the relayer key and the judge claim keys never reach a browser, a log
 line, an error message or the repo. Upstream error bodies are replaced with Moi's own short error before
@@ -353,7 +354,7 @@ C21. Every transaction Moi hands a sender is checked as if the sender had typed 
 - the swap's output token is the requested stock, and its recipient is the sender's own address
 - a minimum output within a stated slippage of the quote, and a deadline
 - the vault address comes from Moi's own constant, never from a response
-- a Permit2 wrap payment names one spender only: b402's settlement contract
+- (Retired with C24.) a Permit2 wrap payment names one spender only: b402's settlement contract
   0x3038f7ac3b4D1a3fe886BdCB5cD01e9f6BDd8633, pinned in chain.ts as B402_PERMIT2_SPENDER. Gift 2's wrap
   payment proves it: transaction 0x8ec1e0666350aa500bbf2f7d36b1cd97bb8dfb2e9fd5ba328b75b899a36c38d6 went
   to that contract and succeeded, and its Permit2 signature recovers to the payer only with that spender.
@@ -375,16 +376,12 @@ C23. No anonymous caller can make Moi do unbounded work.
 - /api/stocks is served from a short cache, so traffic cannot spend the Web3 API quota.
 
 ### Wrap payments and stored state
-C24. A gift is marked wrapped only after its payment has settled on chain for exactly the wrap price, in
-the expected asset, on chain 56, to Ram's payout wallet from server config.
-- Each settled payment marks one gift, once. A payment that verifies but does not settle marks nothing.
-- The 402 payment requirements are built only from config and the parsed gift id, never from Host or
-  another request header.
-- The same decoded payment object goes to verify and to settle.
+C24. Retired 26 November 2026 (Ram): no wrap fee; /api/wrap answers 410 wrap_retired and takes no payment.
 
 C25. The key-value store holds only values the server generated: parsed gift ids, booleans, timestamps,
 transaction hashes. Keys are built from canonical parsed values under fixed prefixes, so no input can
-reach another namespace. No request text is stored and later read back into a page.
+reach another namespace. No request text is stored and later read back into a page. The wrapped flags
+(keys.wrapped) are retired with C24: nothing writes them and no claim path reads them.
 
 ### Judge gifts
 C26. One person gets at most one judge gift, and a script cannot empty the pool.
@@ -408,14 +405,15 @@ never hands out a key at all, and meets this rule more strongly.
 ### Sender agent
 C27. The sender agent never signs, approves or pays anything whose target, amount, token or payee came
 from a server response or from model text without matching its own pinned values: the vault address, the
-USDT address, the token list read from the vault, a fee ceiling and Ram's payee address.
+USDT address, the token list read from the vault, a fee ceiling and Ram's payee address (the fee ceiling
+and the payee are retired with C24).
 - It calls `baw` with an argument array, never a shell string.
 - It builds the approve and createGift calldata itself and never forwards server-supplied calldata to
   contract-call.
 - The link it prints is never sent to a model provider or written to a log.
-- A Permit2 wrap payment pays only b402's pinned spender (B402_PERMIT2_SPENDER, C21). The agent signs
-  through Binance's wallet from the server's 402, and the server never offers another spender. The
-  agent does not yet check the spender itself.
+- (Retired with C24.) A Permit2 wrap payment pays only b402's pinned spender (B402_PERMIT2_SPENDER,
+  C21). The agent signs through Binance's wallet from the server's 402, and the server never offers
+  another spender. The agent does not yet check the spender itself.
 
 ### Operations
 C28. The longest allowed expiry is no longer than the time Moi commits to keep its domain and hosting
@@ -456,7 +454,8 @@ C37. The relayer refuses a claim when less than 60 seconds remain before the gif
 block time, so it never pays for a claim that lands after expiry.
 
 C38. Outside tests, the relayer refuses to start without the shared store, so every server instance sees
-the same claim records, locks and spend counter.
+the same claim records, locks, spend counter and sender shares (C51). Every process that holds the
+relayer key uses one shared store; two stores mean two caps and colliding nonces.
 
 C39. Relayer nonces come from the relayer's own counter in the shared store, reconciled with the chain
 under the send lock, never from a single read of a load-balanced node.
@@ -468,7 +467,8 @@ judge-gift keys. It never needs the deployer key or the owner key.
 C41. The per-gift claim lock is still held, checked by its own token, at the moment a claim is signed;
 a request that outlived its lock sends nothing (sharpens C18).
 
-C42. A b402 payment binds to exactly one (vault, gift id) pair, and "settled" means a confirmed receipt
+C42. (Retired with C24.)
+A b402 payment binds to exactly one (vault, gift id) pair, and "settled" means a confirmed receipt
 read from the chain with a Transfer of the exact price in a listed asset to the configured payee
 (sharpens C24).
 
@@ -476,7 +476,8 @@ C43. The server refuses to start unless the vault's relayer() equals the address
 the mainnet deploy refuses to run without an owner handover target.
 
 ### Added after Ram's Fable audit (2026-10-08)
-C44. One Transfer inside one settlement receipt marks one gift, once. Before a gift is marked, the exact
+C44. (Retired with C24.)
+One Transfer inside one settlement receipt marks one gift, once. Before a gift is marked, the exact
 Transfer the receipt check (C42) accepted is bound in the store to that vault and gift id, under the
 payee, by transaction hash and log position, for good. A second gift handed the same hash takes the
 next unbound exact Transfer in that receipt or is refused (settlement_unexpected), so a facilitator
@@ -484,7 +485,8 @@ that answers an old hash marks nothing and a batched settlement marks exactly as
 holds Transfers. A replay of the same payment for the same gift finds its own binding and marks.
 Sharpens C24 and C42.
 
-C45. The wrap route reads no gift record and no receipt from a node until that node has reported chain
+C45. (Retired with C24.)
+The wrap route reads no gift record and no receipt from a node until that node has reported chain
 56; a node on another chain is "chain_unavailable" and marks nothing. The relayer and every token
 reader already refuse such a node; this closes the one reader that did not.
 
@@ -509,20 +511,27 @@ sender is told they can refund after expiry. Sharpens C27.
 On the website (chains/bnb/core/src/client/send.ts, decided 26 November 2026 after OKX asked a sender
 to type an approval's amount and he typed more), the swap and createGift are held to that exact match
 (sendChecked), and the three approvals (USDT to the router, the stock to the vault, the fee coin to
-Permit2) to the same rule except the amount (sendApproval): one approve call that encodes back to the
-same bytes, on the same token, from the sender, with no value, on chain 56, to the same spender, for at
-least the amount Moi asked. More, up to unlimited, is the sender's own choice and carries on; less
-stops with approve_short. What Moi asks for is still exact (C21).
+Permit2, retired with C24) to the same rule except the amount (sendApproval): one approve call that
+encodes back to the same bytes, on the same token, from the sender, with no value, on chain 56, to the
+same spender, for at least the amount Moi asked. More, up to unlimited, is the sender's own choice and
+carries on; less stops with approve_short. What Moi asks for is still exact (C21).
 
-C49. Every hosted route carries the same body cap as http.ts (8 KB) and a function time limit above the
+C49. (Retired with C24 for /api/wrap; the 8 KB body cap still holds on every route.)
+Every hosted route carries the same body cap as http.ts (8 KB) and a function time limit above the
 work it does (150 seconds for /api/wrap, which polls a settlement for 25 seconds and may wait on
 b402 for 25 more per call); a platform default shorter than that would cut a wrap off after the
 payment settled. For the website build; nothing hosted exists yet.
 
-C50. A payment nonce is bound per payee, payer and nonce, never per nonce alone. b402 spends an
+C50. (Retired with C24.)
+A payment nonce is bound per payee, payer and nonce, never per nonce alone. b402 spends an
 authorization once per (payer, nonce), and Permit2 nonces are each wallet's own counter, so two
 senders can both sign nonce 0; a mark without the payer would call the second sender's first payment
 "reused" for 30 days. Sharpens C24.
+
+### Added when the wrap fee was retired (26 November 2026)
+C51. No gift sender, read from the vault through getAddress, uses more than a tenth of a UTC day's
+relayer cap; the share is reserved and given back with the global cap, and a store error refuses the
+claim. Judge claims are exempt.
 
 ### The five general standards, applied to Moi
 1. Primitives over lists. Where Moi keeps a list, it is the only one, and its gaps are named here.
@@ -542,7 +551,8 @@ senders can both sign nonce 0; a mark without the payer would call the second se
      script from an allowed origin.
 2. Normalize before you compare. One parser per value, shared by every place that checks or uses it.
    - Gift id: a decimal integer string, with no sign, no leading zeros and no hex, below 2^256. The same
-     parse runs in /g/, /api/gift, /api/claim, /api/wrap and the store keys.
+     parse runs in /g/, /api/gift, /api/claim and the store keys, and the retired /api/wrap still parses the
+     id before its fixed 410.
    - Address: getAddress on both sides of every comparison.
    - Claim key: exactly 64 hex characters with an optional 0x, nothing else. A trailing full stop or
      bracket added by a chat app fails as "link damaged". The same function feeds the address check
@@ -553,12 +563,12 @@ senders can both sign nonce 0; a mark without the payer would call the second se
    - Time: seconds from block timestamps everywhere: the contract, the server and the page.
    - Client address for rate limits: the hosting platform's field, through canonicalClientIp, then the
      keyed hash (C46).
-   - Payment: one decoded object goes to verify, to settle, and into the comparison with the
-     requirements.
-   - Settlement: one Transfer, named by hash and log position, is one mark (C44).
+   - Payment and settlement: none since C24 was retired. /api/wrap answers 410 wrap_retired, decodes
+     no payment and marks nothing.
 3. Validate outputs like inputs. Each output, and the consumer that will act on it:
    - Unsigned transactions go to the sender's wallet (C21).
-   - 402 requirements go to a paying agent or browser (C24, C27).
+   - 402 requirements: none. The retired /api/wrap answers a fixed 410 built from nothing in the
+     request (C24).
    - /api/gift JSON, note included, goes to the claim page and the agent (C14).
    - /api/stocks names, logos and addresses go to pages and the agent (C14, C22).
    - Judge links go to one visitor and never into a cache (C26).
@@ -571,14 +581,15 @@ senders can both sign nonce 0; a mark without the payer would call the second se
      - A compliance call errors: no release.
      - A quote check fails: no transaction.
      - An RPC or upstream call times out or disagrees: refuse with "try again".
-     - The key-value store is unavailable: no handout and no wrap mark.
+     - The key-value store is unavailable: no handout and no claim, because neither the daily cap nor
+       the sender's share can be counted (C51).
      - A key or id fails to parse: "link not valid".
-     - A payment fails to parse: answer 402 again.
+     - A wrap request of any kind: 410 wrap_retired, with no payment taken (C24 retired).
    - Fixed limits:
      - timeouts on every upstream call, for example 10 seconds for the Web3 API and 5 seconds for RPC
      - a body cap on every route, for example 8 KB
      - a note byte cap on chain
-     - a daily relayer spend cap
+     - a daily relayer spend cap, and a tenth of it per gift sender (C51); every claim is bounded by both
 5. Name the non-goals. Moi does not defend against:
    - N1. Someone who sees a link before the friend. A link is a bearer instrument, like cash in an
      envelope: whoever claims first gets the gift. That includes the sender, who generated the key and

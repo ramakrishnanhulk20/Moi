@@ -188,10 +188,10 @@ describe("claimGift", () => {
     const key = newClaimKey();
     const input = { giftId: 7n, claimKey: key.privateKey, recipient: RECIPIENT, declaration: true as const };
     const deps = (answer: Answer) => ({ ...server(() => answer).api, publicClient: node(null), vault: VAULT });
-    await expect(claimGift(deps({ status: 402, body: { ok: false, error: "gift_not_wrapped" } }), input)).rejects.toMatchObject({
+    await expect(claimGift(deps({ status: 429, body: { ok: false, error: "sender_daily_cap" } }), input)).rejects.toMatchObject({
       code: "refused",
-      serverCode: "gift_not_wrapped",
-      message: "This gift is not ready yet: its sender has not finished wrapping it. Ask them to finish, then claim.",
+      serverCode: "sender_daily_cap",
+      message: "Moi has opened as many gifts from this sender as it can for today. Try again after midnight UTC, or ask the sender.",
     });
     await expect(claimGift(deps({ status: 429, body: { ok: false, error: "daily_cap" } }), input)).rejects.toThrow("Try again tomorrow");
     await expect(claimGift(deps({ status: 429, body: { ok: false, error: "rate_limited" } }), input)).rejects.toThrow("Wait a minute");

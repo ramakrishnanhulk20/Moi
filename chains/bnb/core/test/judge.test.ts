@@ -178,16 +178,18 @@ type Submitted = { giftId: bigint; recipient: Hex; signature: Hex };
 
 function fakeRelayer(outcome: (n: number) => { txHash: Hex; reused: boolean } | Error = (n) => ({ txHash: `0x${n.toString(16).padStart(64, "0")}`, reused: false }), delayMs = 0) {
   const seen: Submitted[] = [];
+  const options: unknown[] = [];
   const relayer = {
-    submitClaim: async (input: Submitted) => {
+    submitClaim: async (input: Submitted, given?: unknown) => {
       seen.push(input);
+      options.push(given);
       const result = outcome(seen.length);
       if (delayMs > 0) await sleep(delayMs);
       if (result instanceof Error) throw result;
       return result;
     },
   } as unknown as ReturnType<typeof createRelayer>;
-  return { relayer, seen };
+  return { relayer, seen, options };
 }
 
 function countingStore() {
@@ -247,6 +249,8 @@ describe("handleJudgeClaim", () => {
       signature: sent.signature,
     });
     expect(signer).toBe(privateKeyToAccount(t.derived[0]!).address);
+    // C51: every pool gift has the one sender that made the pool, so the sender share is off here.
+    expect(t.relayer.options).toEqual([{ senderShare: false }]);
   });
 
   it("answers a second claim by the same user with 409, even from another network", async () => {

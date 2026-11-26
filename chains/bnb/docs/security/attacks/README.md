@@ -1,12 +1,14 @@
 # Attack record
 
-Every rule in section C of [the threat model](../threat-model.md) (C1 to C50), the attack run against it,
-where it ran, and what came back. Two runs produced the record on 2026-10-08:
+Every rule in section C of [the threat model](../threat-model.md) (C1 to C51), the attack run against it,
+where it ran, and what came back. Two runs produced the record on 2026-10-08, and the server run was
+repeated on 26 November 2026 after the wrap fee was retired:
 
 | File | What it attacks | Command |
 |---|---|---|
 | [contract.txt](contract.txt) | The real GiftVault on BSC mainnet, `0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C`, on a fork of block 126,415,011. 19 tests, 19 refused. | `cd chains/bnb/contracts && forge test --match-path "test/attacks/*" --fork-url https://bsc-dataseed.bnbchain.org -vvv` |
 | [server.txt](server.txt) | The real API dispatcher `route()`, its handlers and the relayer, in process, against a fresh vault on an anvil fork of block 126,419,208. 41 attacks, 41 refused. | `npm run attacks --workspace=@moi/bnb` |
+| [server-2026-11-26.txt](server-2026-11-26.txt) | The same server run with the wrap attacks gone (C24 retired) and the sender-share attack (C51) added. Fresh vault on an anvil fork of block 135,856,667. 32 attacks, 32 refused. | `npm run attacks --workspace=@moi/bnb` |
 
 The contract tests act as the real owner, the real relayer, Binance's own pause and blocklist operators and
 the Venus vNVDAB market, but only on the fork: nothing is signed for mainnet and no token moves on mainnet.
@@ -45,10 +47,10 @@ and agent) or `forge test`. Where a rule cannot be attacked by a script, the row
 | C21 | Ask for a quote whose upstream approval is unlimited, and one whose approval names a foreign spender. | Server in-process run (2 attacks) | REFUSED 422 quote_refused, no swap fetched |
 | C22 | Ask for a quote for TSLAB, a real bStock this vault does not list. | Server in-process run | REFUSED 400 not_listed, Web3 API never asked |
 | C23 | Send 31 claims in a minute from one address with a new X-Forwarded-For each, and 20 stock-list requests from 20 addresses. | Server in-process run (2 attacks) | REFUSED 429 rate_limited on the 31st; the Web3 API was asked once for 20 requests |
-| C24 | Pay the wrap fee to another address, underpay it, ask for the 402 with forged Host headers, and claim a gift whose fee was never paid. | Server in-process run (4 attacks) | REFUSED 402 payment_mismatch; payee and resource unchanged; 402 gift_not_wrapped |
+| C24 | Retired 26 November 2026 (Ram): no wrap fee. Ask POST /api/wrap/1 for a 402, with and without a payment header. The 2026-10-08 wrap attacks in server.txt no longer apply. | Existing test: `chains/bnb/core/test/http.test.ts` "answers POST /api/wrap/<id> with a fixed 410 wrap_retired, with or without a payment header, and asks no payment service (C24 retired)" | PASS: 410 wrap_retired every time; no payment service asked, no handler called |
 | C25 | Claim with a gift id that carries a store key. | Server in-process run | REFUSED 400 bad_gift_id |
 | C26 | Ask for a judge gift with a wrong code, with a 10-minute-old wallet proof, twice as the same judge, and as a second judge on the same network. | Server in-process run (4 attacks) | REFUSED 403 bad_judge_code, 401 proof_expired, 409 already_claimed, 429 too_many_from_network |
-| C27 | Hand the website's payer a 402 asking 5 USD, or one paying another address. | Server in-process run; the agent's side is existing test `chains/bnb/agent/test/gift.test.ts` "refuses a 402 that asks for %s and never calls x402-payment" | REFUSED: no requirement picked, nothing signed |
+| C27 | (Retired with C24; the 2026-10-08 result is in server.txt.) Hand the website's payer a 402 asking 5 USD, or one paying another address. | Server in-process run; the agent's side is existing test `chains/bnb/agent/test/gift.test.ts` "refuses a 402 that asks for %s and never calls x402-payment" | REFUSED: no requirement picked, nothing signed |
 | C28 | Create a gift on the live vault 90 days and one second out. | Live-vault fork: `test_attack_C28_expiryBeyondNinetyDaysReverts` | REFUSED ExpiryOutOfRange (90 days exactly is accepted). Keeping the domain for those 90 days is a process rule |
 | C29 | Not attacked: the allowed origins are a setting in the Privy dashboard, outside the code. | Not scriptable: a third-party dashboard setting | Not run |
 | C30 | Claim from the United States, and ask for a quote with no country from the platform. | Server in-process run (2 attacks) | REFUSED 403 restricted_place, 403 unknown_place |
@@ -63,22 +65,24 @@ and agent) or `forge test`. Where a rule cannot be attacked by a script, the row
 | C39 | Have the node keep reporting a stale, lower pending count, or lose a nonce's bytes. | Existing tests: `relayer.test.ts`, the three tests named "(C39)" | PASS: no nonce reused |
 | C40 | Boot with the deployer key present in the environment. | Existing test: `server.test.ts` "never reads DEPLOYER_PRIVATE_KEY, even when the environment holds it (C40)" | PASS: never read |
 | C41 | Let a request outlive its 60-second gift lock while a second request takes the gift over. | Existing test: `relayer.test.ts` "sends one claim, not two, when a request outlives its 60 second gift lock and a second request takes it over (C41)" | PASS: one claim sent |
-| C42 | Have the facilitator report success for a transaction that paid nothing, and replay one settled payment for a second gift, as it is and with its resource field stripped. | Server in-process run (3 attacks) | REFUSED 502 settlement_unexpected, 402 payment_mismatch, 402 payment_reused; b402 never asked for the replays |
+| C42 | (Retired with C24; the 2026-10-08 result is in server.txt.) Have the facilitator report success for a transaction that paid nothing, and replay one settled payment for a second gift, as it is and with its resource field stripped. | Server in-process run (3 attacks) | REFUSED 502 settlement_unexpected, 402 payment_mismatch, 402 payment_reused; b402 never asked for the replays |
 | C43 | Boot with a relayer key that is not the vault's relayer, and run the mainnet deploy without an owner handover. | Existing tests: `server.test.ts` "boots only when the vault's relayer on chain is the relayer key's address (C43)"; `chains/bnb/contracts/test/fork/GiftVaultFork.t.sol` `test_deployScript_refusesMainnetDeployWithoutOwnerHandover` | PASS: BootError; NoOwnerHandover |
-| C44 | Have the facilitator answer a second gift's payment with the first gift's settlement. | Server in-process run | REFUSED 502 settlement_unexpected, second gift not wrapped |
-| C45 | Wrap through a node that reports chain 97. | Server in-process run | REFUSED 502 chain_unavailable |
+| C44 | (Retired with C24; the 2026-10-08 result is in server.txt.) Have the facilitator answer a second gift's payment with the first gift's settlement. | Server in-process run | REFUSED 502 settlement_unexpected, second gift not wrapped |
+| C45 | (Retired with C24; the 2026-10-08 result is in server.txt.) Wrap through a node that reports chain 97. | Server in-process run | REFUSED 502 chain_unavailable |
 | C46 | Search every store key and value written in the server run for client addresses and judge ids, plain or SHA-256. | Server in-process run (sweep) | 0 hits for 68 identities in 320 store writes |
 | C47 | Let a request's gift lock run out during its own broadcast while a second request takes the gift over. | Existing test: `relayer.test.ts` "sends one claim, not two, when a request's gift lock runs out during its own broadcast and a second request takes the gift over (C47)" | PASS: one claim sent |
 | C48 | Show the agent and the website a mined transaction whose calldata is not the one Moi built, and a gift stored under a claim key Moi did not make. | Existing tests: `chains/bnb/agent/test/gift.test.ts`, the two tests named "(C48)"; `chains/bnb/core/test/client-send.test.ts` "stops when the chain's copy of the swap is not the calldata Moi built (C48), before locking anything", plus the approval tests there (an approval to another spender or with extra bytes stops; less than asked stops with approve_short; more or unlimited carries on, 26 Nov 2026) | PASS: stopped, no link saved, key file kept |
 | C49 | Send a claim body over 8 KB. | Server in-process run | REFUSED 413 body_too_large. The 150-second function limit is hosting config (`maxDuration` in the web API route and `vercel.json`) |
-| C50 | Have two senders pay with the same Permit2 nonce, and one sender reuse theirs. | Existing test: `chains/bnb/core/test/wrap.test.ts` "binds a payment nonce per payer, so two senders paying with the same Permit2 nonce both wrap, and one sender cannot reuse theirs" | PASS: both wrap; the reuse is refused |
+| C50 | (Retired with C24.) Have two senders pay with the same Permit2 nonce, and one sender reuse theirs. | Existing test: `chains/bnb/core/test/wrap.test.ts` "binds a payment nonce per payer, so two senders paying with the same Permit2 nonce both wrap, and one sender cannot reuse theirs" | PASS: both wrap; the reuse is refused |
+| C51 | One sender claims gift after gift until its tenth of the relayer's day is used, then claims once more; then a second sender claims the same day. | Server in-process run of 26 November 2026, [server-2026-11-26.txt](server-2026-11-26.txt); counters and give-backs: `chains/bnb/core/test/relayer.test.ts`, the six tests under "each sender's share of the day (C51)" | REFUSED 429 sender_daily_cap after 2 claims (0.000368 of a 0.000460 BNB share), nothing sent for it; the other sender's gift claimed the same day, and the day's counter equals the two senders' shares |
 
 ## What these runs do not cover
 
 - The server run uses fakes for three outside services: a Privy verifier that reads the access token as the
   user id (`privy.test.ts` covers the real check), a b402 facilitator that does not check the buyer's
   signature (its settle moves real U on the fork, so the receipt checks read a real Transfer), and a Web3 API
-  that replays the recorded live quote answers.
+  that replays the recorded live quote answers. The b402 fake was in the 2026-10-08 run only; since C24
+  was retired nothing on the server asks b402, and the fake Web3 API throws if anything tries.
 - The website's pages, its Content Security Policy and its sign-in round trip are not attacked here; they
   belong to the finishing sweep's live walk and recording-proxy check.
 - The fork is a copy of mainnet at one block. It proves the live code and state refuse each attack; it says

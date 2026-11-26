@@ -9,7 +9,6 @@ import { handleGiftStatus } from "./status.ts";
 import { handleStocks, type GiftStock, type StocksDeps } from "./stocks.ts";
 import { keys, type KvStore } from "./store.ts";
 import type { Web3Api } from "./web3api.ts";
-import { handleWrap, PAYMENT_SIGNATURE_HEADER } from "./wrap.ts";
 
 /**
  * One request as every Moi endpoint sees it, whichever server received it. `path` is the path
@@ -33,17 +32,11 @@ export type ServerDeps = {
   client: PublicClient;
   /** Quotes and the stock list, with the Web3 API client's default 10-second timeout. */
   api: Web3Api;
-  /** b402 for the wrap route only, with a 25-second timeout per call. */
-  wrapApi: Web3Api;
   store: KvStore;
   /** "upstash" for the shared store; "memory" only when MOI_ALLOW_MEMORY_STORE=1 (C38). */
   storeKind: "upstash" | "memory";
   relayer: ReturnType<typeof createRelayer>;
   vault: Address;
-  payTo: Address;
-  sponsor: Address | null;
-  origin: string;
-  wrapPriceUsd: string;
   /**
    * Null when MOI_JUDGE_POOL is unset, which closes POST /api/judge (503 judge_gifts_closed).
    * `code` is MOI_JUDGE_CODE, the code every judge types besides signing in (FA-9).
@@ -270,14 +263,11 @@ async function dispatch(deps: ServerDeps, req: MoiRequest, seen: Seen): Promise<
       const res = await handleGiftStatus({ client: deps.client, vault: deps.vault }, idText);
       return { status: res.status, body: res.body };
     }
-    case "/api/wrap/:id": {
-      const res = await handleWrap(
-        { api: deps.wrapApi, client: deps.client, vault: deps.vault, store: deps.store, origin: deps.origin, payTo: deps.payTo, priceUsd: deps.wrapPriceUsd },
-        idText,
-        headerValue(req.headers, PAYMENT_SIGNATURE_HEADER),
-      );
-      return { status: res.status, body: res.body, headers: res.headers };
-    }
+    case "/api/wrap/:id":
+      // WHY a fixed answer (C24, retired 26 November 2026): there is no wrapping fee any more, so
+      // the route reads no header, asks no payment service and takes nothing. The name stays in the
+      // table so a caller still using it gets a clear refusal and a log line that names the route.
+      return refuse(410, "wrap_retired");
     case "/api/quote": {
       const parsed = parseJson(body);
       if (!parsed.ok) return refuse(400, "bad_json");
@@ -287,11 +277,7 @@ async function dispatch(deps: ServerDeps, req: MoiRequest, seen: Seen): Promise<
     case "/api/claim": {
       const parsed = parseJson(body);
       if (!parsed.ok) return refuse(400, "bad_json");
-      const res = await handleClaim(
-        { client: deps.client, vault: deps.vault, relayer: deps.relayer, store: deps.store, sponsor: deps.sponsor, devAllowUnknownCountry },
-        parsed.value,
-        ctx,
-      );
+      const res = await handleClaim({ client: deps.client, vault: deps.vault, relayer: deps.relayer, devAllowUnknownCountry }, parsed.value, ctx);
       return { status: res.status, body: res.body };
     }
     case "/api/judge": {
@@ -346,8 +332,8 @@ function logRefusal(deps: ServerDeps, seen: Seen, status: number, error: string 
  * 4. the rate limits above: 429 rate_limited with Retry-After, or 502 store_unavailable;
  * 5. POST /api/judge without a judge pool: 503 judge_gifts_closed;
  * 6. a JSON body that is empty or does not parse (quote, claim, judge): 400 bad_json;
- * 7. the handler, with ctx {country, region, clientIp} from the request. The wrap route gets the
- *    PAYMENT-SIGNATURE header and its own headers go back out unchanged.
+ * 7. the handler, with ctx {country, region, clientIp} from the request. POST /api/wrap/<id> has no
+ *    handler: it answers 410 wrap_retired (C24, retired) and reads nothing else of the request.
  * Every response carries the fixed headers of `json`; only a 200 from GET /api/stocks is
  * "public, max-age=30". Anything that throws becomes 500 {ok: false, error: "internal"} (C19).
  * Every status of 400 or more is logged as one JSON line {t, route, status, error, ip}, where ip

@@ -73,6 +73,15 @@ describe("keys", () => {
     expect(() => keys.relayerSpent(RELAYER, 20261007 as unknown as string)).toThrow(RangeError);
     expect(keys.relayerSpent(RELAYER, "2028-02-29")).toBe(`moi:v1:56:${RELAYER}:relayerspent:2028-02-29`);
   });
+
+  it("builds one sender-share key per relayer, checksummed sender and day, and refuses bad parts (C51)", () => {
+    expect(keys.relayerSenderSpent(RELAYER, VAULT, "2026-11-26")).toBe(`moi:v1:56:${RELAYER}:relayersenderspent:${VAULT}-2026-11-26`);
+    expect(keys.relayerSenderSpent(RELAYER.toLowerCase() as Address, VAULT.toLowerCase() as Address, "2026-11-26")).toBe(keys.relayerSenderSpent(RELAYER, VAULT, "2026-11-26"));
+    expect(keys.relayerSenderSpent(RELAYER, VAULT, "2026-11-26")).not.toBe(keys.relayerSenderSpent(RELAYER, OTHER_VAULT, "2026-11-26"));
+    expect(keys.relayerSenderSpent(RELAYER, VAULT, "2026-11-26")).not.toBe(keys.relayerSpent(RELAYER, "2026-11-26"));
+    expect(() => keys.relayerSenderSpent(RELAYER, "0x1234" as Address, "2026-11-26")).toThrow(RangeError);
+    expect(() => keys.relayerSenderSpent(RELAYER, VAULT, "2026-02-30")).toThrow(RangeError);
+  });
 });
 
 describe("createMemoryStore", () => {

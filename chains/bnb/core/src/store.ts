@@ -117,6 +117,11 @@ export const keys = {
   relayerSpent(relayer: Address, dayUtc: string): StoreKey {
     return key(canonicalAddress(relayer), "relayerspent", canonicalDay(dayUtc));
   },
+  // One sending wallet's share of the relayer's day (C51). The sender goes through getAddress like
+  // the relayer, so two spellings of one wallet can never hold two shares.
+  relayerSenderSpent(relayer: Address, sender: Address, dayUtc: string): StoreKey {
+    return key(canonicalAddress(relayer), "relayersenderspent", `${canonicalAddress(sender)}-${canonicalDay(dayUtc)}`);
+  },
   relayerSendLock(relayer: Address): StoreKey {
     return key(canonicalAddress(relayer), "relayersendlock");
   },

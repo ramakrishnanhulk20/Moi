@@ -26,6 +26,7 @@ const CLAIM_WORDS: Readonly<Record<string, RefusalWords>> = {
   cooling_down: { text: 'An earlier try was left unfinished, so there is a short wait. Try again in 15 minutes.', again: false },
   lapsed_too_often: { text: 'Too many tries on this gift were left unfinished, so it can no longer be opened from this account.', again: false },
   relayer_busy: { text: `Moi is sending other gifts right now. ${later}`, again: true },
+  sender_daily_cap: { text: 'Moi has opened as many gifts from this sender as it can for today. Try again after midnight UTC, or ask the sender.', again: true },
   server_error: { text: `Moi's server is not ready. ${later}`, again: true },
 }
 

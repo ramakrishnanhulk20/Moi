@@ -24,6 +24,7 @@ import {
   DailyCapReachedError,
   GasPriceTooHighError,
   RelayerBusyError,
+  SenderCapReachedError,
 } from "../src/relayer.ts";
 import { createMemoryStore, keys, StoreError, type KvStore } from "../src/store.ts";
 import type { VaultErrorName } from "../src/vault.ts";
@@ -38,10 +39,6 @@ const STATE = { None: 0, Open: 1, Claimed: 2, Refunded: 3 } as const;
 // The one claim key every gift in this file stores, so goodBody's signatures match the gift.
 const KEY = newClaimKey();
 
-// Every gift here comes from SENDER, so naming SENDER as the sponsor passes the wrap gate (C24) and
-// leaves the other checks to the tests that target them. The gate's own tests use their own store.
-const SPONSORED = { store: createMemoryStore(), sponsor: SENDER as Address | null };
-
 type World = {
   state: number;
   expiry: bigint;
@@ -49,6 +46,7 @@ type World = {
   code: Record<string, Hex | undefined>;
   compliant: boolean;
   claimKey: Hex;
+  sender?: Address;
   readFails?: Error;
   callDelayMs?: number;
 };
@@ -66,7 +64,7 @@ function fakeClient(w: World, sent: Hex[] = []) {
       rpc.push(functionName);
       if (w.readFails) throw w.readFails;
       if (functionName === "getGift") {
-        return { token: NVDAB, sender: SENDER, claimKey: w.claimKey, expiry: w.expiry, state: w.state, amount: 10n ** 15n, sealedNote: "0x" };
+        return { token: NVDAB, sender: w.sender ?? SENDER, claimKey: w.claimKey, expiry: w.expiry, state: w.state, amount: 10n ** 15n, sealedNote: "0x" };
       }
       if (functionName === "senderIsCompliant") return w.compliant;
       throw new Error(`unexpected read ${functionName}`);
@@ -113,25 +111,32 @@ function countingStore() {
   return { store, locks };
 }
 
-function realRelayer(client: PublicClient, walletClient: WalletClient, store: KvStore = createMemoryStore()) {
+function realRelayer(
+  client: PublicClient,
+  walletClient: WalletClient,
+  store: KvStore = createMemoryStore(),
+  extra: { account?: ReturnType<typeof privateKeyToAccount>; dailyCapWei?: bigint; now?: () => Date } = {},
+) {
   return createRelayer({
-    account: privateKeyToAccount(generatePrivateKey()),
+    account: extra.account ?? privateKeyToAccount(generatePrivateKey()),
     client,
     walletClient,
     vault: VAULT,
     store,
     maxGasPriceWei: 3_000_000_000n,
-    dailyCapWei: 10n ** 16n,
+    dailyCapWei: extra.dailyCapWei ?? 10n ** 16n,
+    now: extra.now,
     allowMemoryStore: true,
   });
 }
 
 type Submitted = { giftId: bigint; recipient: Hex; signature: Hex };
 
-function stubRelayer(outcome: { txHash: Hex; reused: boolean } | Error, seen: Submitted[] = []) {
+function stubRelayer(outcome: { txHash: Hex; reused: boolean } | Error, seen: Submitted[] = [], options: unknown[] = []) {
   return {
-    submitClaim: async (input: Submitted) => {
+    submitClaim: async (input: Submitted, given?: unknown) => {
       seen.push(input);
+      options.push(given);
       if (outcome instanceof Error) throw outcome;
       return outcome;
     },
@@ -160,7 +165,7 @@ describe("handleClaim", () => {
     const seen: Submitted[] = [];
     const body = await goodBody();
     const res = await handleClaim(
-      { client: fakeClient(world()).client, vault: VAULT, ...SPONSORED, relayer: stubRelayer({ txHash: TX_HASH, reused: false }, seen) },
+      { client: fakeClient(world()).client, vault: VAULT, relayer: stubRelayer({ txHash: TX_HASH, reused: false }, seen) },
       { ...body, recipient: body.recipient.toLowerCase(), signature: body.signature.toUpperCase().replace("0X", "0x") },
       IN,
     );
@@ -170,7 +175,7 @@ describe("handleClaim", () => {
 
   it("refuses each malformed field with its own code and never reaches the relayer", async () => {
     const seen: Submitted[] = [];
-    const deps = { client: fakeClient(world()).client, vault: VAULT, ...SPONSORED, relayer: stubRelayer({ txHash: TX_HASH, reused: false }, seen) };
+    const deps = { client: fakeClient(world()).client, vault: VAULT, relayer: stubRelayer({ txHash: TX_HASH, reused: false }, seen) };
     const good = await goodBody();
     const cases: [unknown, number, string][] = [
       [null, 400, "bad_request"],
@@ -201,7 +206,7 @@ describe("handleClaim", () => {
   });
 
   it("refuses restricted and unknown places, and allows an unknown place only with the dev flag", async () => {
-    const deps = { client: fakeClient(world()).client, vault: VAULT, ...SPONSORED, relayer: stubRelayer({ txHash: TX_HASH, reused: false }) };
+    const deps = { client: fakeClient(world()).client, vault: VAULT, relayer: stubRelayer({ txHash: TX_HASH, reused: false }) };
     const body = await goodBody();
     expect(await handleClaim(deps, body, { country: "US" })).toEqual({ status: 403, body: { ok: false, error: "restricted_place" } });
     expect(await handleClaim(deps, body, { country: "UA", region: "43" })).toEqual({ status: 403, body: { ok: false, error: "restricted_place" } });
@@ -212,7 +217,7 @@ describe("handleClaim", () => {
   it("refuses a gift that is not open or has expired by block time", async () => {
     const relayer = stubRelayer({ txHash: TX_HASH, reused: false });
     const body = await goodBody();
-    const run = (w: World) => handleClaim({ client: fakeClient(w).client, vault: VAULT, ...SPONSORED, relayer }, body, IN);
+    const run = (w: World) => handleClaim({ client: fakeClient(w).client, vault: VAULT, relayer }, body, IN);
     expect(await run(world({ state: STATE.None }))).toEqual({ status: 409, body: { ok: false, error: "gift_not_open" } });
     expect(await run(world({ state: STATE.Refunded }))).toEqual({ status: 409, body: { ok: false, error: "gift_not_open" } });
     expect(await run(world({ expiry: NOW }))).toEqual({ status: 409, body: { ok: false, error: "gift_expired" } });
@@ -224,7 +229,7 @@ describe("handleClaim", () => {
     const relayer = stubRelayer({ txHash: TX_HASH, reused: false });
     const body = await goodBody();
     const run = (code: Hex | undefined) =>
-      handleClaim({ client: fakeClient(world({ code: { [body.recipient]: code } })).client, vault: VAULT, ...SPONSORED, relayer }, body, IN);
+      handleClaim({ client: fakeClient(world({ code: { [body.recipient]: code } })).client, vault: VAULT, relayer }, body, IN);
     const delegate = "c0ffee254729296a45a3885639ac7e10f9d54979";
     expect(await run("0x6080604052" as Hex)).toEqual({ status: 400, body: { ok: false, error: "bad_recipient" } });
     expect(await run(`0xef0100${delegate}00` as Hex)).toEqual({ status: 400, body: { ok: false, error: "bad_recipient" } });
@@ -236,7 +241,7 @@ describe("handleClaim", () => {
   });
 
   it("refuses while the vault's compliance check refuses the original sender", async () => {
-    const deps = { client: fakeClient(world({ compliant: false })).client, vault: VAULT, ...SPONSORED, relayer: stubRelayer({ txHash: TX_HASH, reused: false }) };
+    const deps = { client: fakeClient(world({ compliant: false })).client, vault: VAULT, relayer: stubRelayer({ txHash: TX_HASH, reused: false }) };
     expect(await handleClaim(deps, await goodBody(), IN)).toEqual({ status: 409, body: { ok: false, error: "sender_blocked" } });
   });
 
@@ -262,17 +267,18 @@ describe("handleClaim", () => {
       [new ClaimRefusedError(null, "TooManyAttempts"), 409, "too_many_attempts"],
       [new RelayerBusyError(), 429, "busy"],
       [new DailyCapReachedError(), 429, "daily_cap"],
+      [new SenderCapReachedError(), 429, "sender_daily_cap"],
       [new GasPriceTooHighError(), 502, "gas_price_high"],
       [new StoreError(leak), 502, "store_unavailable"],
       [new Error(leak), 502, "chain_unavailable"],
     ];
     const body = await goodBody();
     for (const [err, status, error] of cases) {
-      const res = await handleClaim({ client: fakeClient(world()).client, vault: VAULT, ...SPONSORED, relayer: stubRelayer(err) }, body, IN);
+      const res = await handleClaim({ client: fakeClient(world()).client, vault: VAULT, relayer: stubRelayer(err) }, body, IN);
       expect(res).toEqual({ status, body: { ok: false, error } });
     }
     const readFailure = await handleClaim(
-      { client: fakeClient(world({ readFails: new Error(leak) })).client, vault: VAULT, ...SPONSORED, relayer: stubRelayer({ txHash: TX_HASH, reused: false }) },
+      { client: fakeClient(world({ readFails: new Error(leak) })).client, vault: VAULT, relayer: stubRelayer({ txHash: TX_HASH, reused: false }) },
       body,
       IN,
     );
@@ -281,7 +287,7 @@ describe("handleClaim", () => {
   });
 
   it("refuses a relayer answer that is not a transaction hash", async () => {
-    const deps = { client: fakeClient(world()).client, vault: VAULT, ...SPONSORED, relayer: stubRelayer({ txHash: "0x1234" as Hex, reused: false }) };
+    const deps = { client: fakeClient(world()).client, vault: VAULT, relayer: stubRelayer({ txHash: "0x1234" as Hex, reused: false }) };
     expect(await handleClaim(deps, await goodBody(), IN)).toEqual({ status: 502, body: { ok: false, error: "relayer_unavailable" } });
   });
 
@@ -299,20 +305,20 @@ describe("handleClaim", () => {
       for (const signature of junk) {
         const { client, walletClient, rpc } = fakeClient(world({ state }));
         const { store, locks } = countingStore();
-        const res = await handleClaim({ client, vault: VAULT, ...SPONSORED, relayer: realRelayer(client, walletClient, store) }, { ...good, signature }, IN);
+        const res = await handleClaim({ client, vault: VAULT, relayer: realRelayer(client, walletClient, store) }, { ...good, signature }, IN);
         expect(res).toEqual({ status: 400, body: { ok: false, error: "bad_signature" } });
         expect(locks).toEqual([]);
         expect(rpc).toEqual(["getGift"]);
       }
     }
     // The real signature still passes the same check.
-    expect((await handleClaim({ client: fakeClient(world()).client, vault: VAULT, ...SPONSORED, relayer: stubRelayer({ txHash: TX_HASH, reused: false }) }, good, IN)).status).toBe(200);
+    expect((await handleClaim({ client: fakeClient(world()).client, vault: VAULT, relayer: stubRelayer({ txHash: TX_HASH, reused: false }) }, good, IN)).status).toBe(200);
   });
 
   it("answers gift_expiring, with no simulation and nothing sent, 59 seconds before expiry (C37)", async () => {
     const sent: Hex[] = [];
     const { client, walletClient, rpc } = fakeClient(world({ expiry: NOW + 59n }), sent);
-    const res = await handleClaim({ client, vault: VAULT, ...SPONSORED, relayer: realRelayer(client, walletClient) }, await goodBody(), IN);
+    const res = await handleClaim({ client, vault: VAULT, relayer: realRelayer(client, walletClient) }, await goodBody(), IN);
     expect(res).toEqual({ status: 409, body: { ok: false, error: "gift_expiring" } });
     expect(rpc).not.toContain("call");
     expect(sent).toHaveLength(0);
@@ -324,7 +330,7 @@ describe("handleClaim", () => {
     const relayer = realRelayer(client, walletClient);
     const good = await goodBody();
     const junk = { ...good, signature: (await goodBody(9n, newClaimKey().privateKey)).signature };
-    const results = await Promise.all([junk, junk, good, junk].map((b) => handleClaim({ client, vault: VAULT, ...SPONSORED, relayer }, b, IN)));
+    const results = await Promise.all([junk, junk, good, junk].map((b) => handleClaim({ client, vault: VAULT, relayer }, b, IN)));
     expect(results.map((r) => r.status)).toEqual([400, 400, 200, 400]);
     expect(results[2]?.body).toMatchObject({ ok: true, reused: false });
     expect(sent).toHaveLength(1);
@@ -336,51 +342,50 @@ describe("handleClaim", () => {
     const { client, walletClient } = fakeClient(w, sent);
     const relayer = realRelayer(client, walletClient);
     const body = await goodBody();
-    const first = await handleClaim({ client, vault: VAULT, ...SPONSORED, relayer }, body, IN);
+    const first = await handleClaim({ client, vault: VAULT, relayer }, body, IN);
     expect(first.status).toBe(200);
     w.state = STATE.Claimed;
-    const second = await handleClaim({ client, vault: VAULT, ...SPONSORED, relayer }, body, IN);
+    const second = await handleClaim({ client, vault: VAULT, relayer }, body, IN);
     expect(second).toEqual({ status: 200, body: { ok: true, txHash: (first.body as { txHash: Hex }).txHash, reused: true } });
     expect(sent).toHaveLength(1);
   });
 
-  it("refuses an unwrapped gift with 402 before the signature check, and passes a wrapped or a sponsor gift (C24)", async () => {
+  it("sends a gift nobody paid a wrapping fee for straight to the relayer, with its sender's share applied (C24 retired, C51)", async () => {
     const seen: Submitted[] = [];
-    const good = await goodBody();
-    const junk = { ...good, signature: (await goodBody(9n, newClaimKey().privateKey)).signature };
-    const other = getAddress("0x90f79bf6eb2c4f870365e785982e1f101e93b906");
-    const run = async (gate: { store: KvStore; sponsor: Address | null }, body = good, w = world()) => {
-      const { client, rpc } = fakeClient(w);
-      const res = await handleClaim({ client, vault: VAULT, relayer: stubRelayer({ txHash: TX_HASH, reused: false }, seen), ...gate }, body, IN);
-      return { res, rpc };
-    };
-    const notWrapped = { status: 402, body: { ok: false, error: "gift_not_wrapped" } };
-    const store = createMemoryStore();
-    for (const sponsor of [null, other]) {
-      for (const body of [good, junk]) {
-        const { res, rpc } = await run({ store, sponsor }, body);
-        expect(res).toEqual(notWrapped);
-        expect(rpc).toEqual(["getGift"]);
-      }
-      expect((await run({ store, sponsor }, good, world({ state: STATE.Claimed }))).res).toEqual(notWrapped);
+    const options: unknown[] = [];
+    const relayer = stubRelayer({ txHash: TX_HASH, reused: false }, seen, options);
+    const body = await goodBody();
+    for (const state of [STATE.Open, STATE.Claimed]) {
+      const { client, rpc } = fakeClient(world({ state }));
+      expect(await handleClaim({ client, vault: VAULT, relayer }, body, IN)).toEqual({ status: 200, body: { ok: true, txHash: TX_HASH, reused: false } });
+      expect(rpc).toEqual(state === STATE.Open ? ["getGift", "getBlock", "getCode", "senderIsCompliant"] : ["getGift"]);
     }
-    // A wrap still settling holds a lock under the same key; it is not a wrap.
-    await store.set(keys.wrapped(VAULT, 9n), JSON.stringify({ lock: "6f1c2b4e-8a7d-4c3b-9e2f-1a2b3c4d5e6f", payment: `0x${"0a".repeat(32)}` }));
-    expect((await run({ store, sponsor: null })).res).toEqual(notWrapped);
-    expect(seen).toHaveLength(0);
-
-    const record = { txHash: `0x${"cd".repeat(32)}`, asset: "0xcE24439F2D9C6a2289F741120FE202248B666666", amount: "50000000000000000", settledAt: "2026-10-07T12:00:00.000Z" };
-    await store.set(keys.wrapped(VAULT, 9n), JSON.stringify(record));
-    expect((await run({ store, sponsor: null })).res.status).toBe(200);
-    // The wrapped gift still needs its own claim key's signature.
-    expect((await run({ store, sponsor: null }, junk)).res).toEqual({ status: 400, body: { ok: false, error: "bad_signature" } });
-    // The sponsor's gift passes on an empty store, whatever case the address is written in.
-    expect((await run({ store: createMemoryStore(), sponsor: SENDER.toLowerCase() as Address })).res.status).toBe(200);
     expect(seen).toHaveLength(2);
+    expect(options).toEqual([{ senderShare: true }, { senderShare: true }]);
+  });
 
-    const down: KvStore = { ...createMemoryStore(), get: async () => Promise.reject(new StoreError("store down sk-live-0001")) };
-    const failed = (await run({ store: down, sponsor: null })).res;
-    expect(failed).toEqual({ status: 502, body: { ok: false, error: "store_unavailable" } });
-    expect((await run({ store: down, sponsor: SENDER })).res.status).toBe(200);
+  it("answers 429 sender_daily_cap once a sender has used a tenth of the relayer's day, and still claims another sender's gift that day (C51)", async () => {
+    const w = world();
+    const sent: Hex[] = [];
+    const { client, walletClient } = fakeClient(w, sent);
+    const store = createMemoryStore();
+    const account = privateKeyToAccount(generatePrivateKey());
+    // The fake node estimates 117,000 gas at 0.05 gwei, so with the 30 percent pad one claim reserves this.
+    const cost = ((117_000n * 13n) / 10n) * 50_000_000n;
+    // A tenth of this cap holds two and a half claims.
+    const relayer = realRelayer(client, walletClient, store, { account, dailyCapWei: 25n * cost, now: () => new Date("2026-11-26T12:00:00.000Z") });
+    const claim = async (giftId: bigint) => handleClaim({ client, vault: VAULT, relayer }, await goodBody(giftId), IN);
+    expect((await claim(9n)).status).toBe(200);
+    expect((await claim(10n)).status).toBe(200);
+    expect(await claim(11n)).toEqual({ status: 429, body: { ok: false, error: "sender_daily_cap" } });
+    expect(sent).toHaveLength(2);
+    expect(await store.get(keys.relayerSenderSpent(account.address, SENDER, "2026-11-26"))).toBe((2n * cost).toString());
+
+    const other = getAddress("0x90f79bf6eb2c4f870365e785982e1f101e93b906");
+    w.sender = other;
+    expect((await claim(12n)).status).toBe(200);
+    expect(sent).toHaveLength(3);
+    expect(await store.get(keys.relayerSenderSpent(account.address, other, "2026-11-26"))).toBe(cost.toString());
+    expect(await store.get(keys.relayerSpent(account.address, "2026-11-26"))).toBe((3n * cost).toString());
   });
 });

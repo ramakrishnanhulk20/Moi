@@ -9,11 +9,11 @@ import {
   GasPriceTooHighError,
   RelayerBusyError,
   RelayerInputError,
+  SenderCapReachedError,
   type createRelayer,
 } from "./relayer.ts";
-import { StoreError, type KvStore } from "./store.ts";
+import { StoreError } from "./store.ts";
 import { readGift, readSenderIsCompliant, type VaultErrorName } from "./vault.ts";
-import { isWrapped } from "./wrap.ts";
 
 /** Every error a claim request can get back. Short, fixed, and never built from upstream text (C19). */
 export type ClaimErrorCode =
@@ -25,7 +25,6 @@ export type ClaimErrorCode =
   | "restricted_place"
   | "unknown_place"
   | "gift_not_open"
-  | "gift_not_wrapped"
   | "gift_expired"
   | "gift_expiring"
   | "sender_blocked"
@@ -34,6 +33,7 @@ export type ClaimErrorCode =
   | "too_many_attempts"
   | "busy"
   | "daily_cap"
+  | "sender_daily_cap"
   | "gas_price_high"
   | "relayer_unavailable"
   | "store_unavailable"
@@ -53,7 +53,6 @@ const STATUS: Record<ClaimErrorCode, number> = {
   restricted_place: 403,
   unknown_place: 403,
   gift_not_open: 409,
-  gift_not_wrapped: 402,
   gift_expired: 409,
   gift_expiring: 409,
   sender_blocked: 409,
@@ -62,6 +61,7 @@ const STATUS: Record<ClaimErrorCode, number> = {
   too_many_attempts: 409,
   busy: 429,
   daily_cap: 429,
+  sender_daily_cap: 429,
   gas_price_high: 502,
   relayer_unavailable: 502,
   store_unavailable: 502,
@@ -154,6 +154,7 @@ function errorCode(err: unknown): ClaimErrorCode {
   }
   if (err instanceof RelayerBusyError) return "busy";
   if (err instanceof DailyCapReachedError) return "daily_cap";
+  if (err instanceof SenderCapReachedError) return "sender_daily_cap";
   if (err instanceof GasPriceTooHighError) return "gas_price_high";
   if (err instanceof RelayerInputError) return "bad_request";
   if (err instanceof StoreError) return "store_unavailable";
@@ -172,20 +173,20 @@ function errorCode(err: unknown): ClaimErrorCode {
  *    0x plus 130 hex (400);
  * 3. eligibility for the place and the declaration (403, C30);
  * 4. the gift from chain: Open or Claimed (409 gift_not_open);
- * 5. the gift's wrapping fee has settled (wrap.ts isWrapped reads a settlement record under
- *    keys.wrapped in `store`) or its sender is `sponsor`, the one wallet whose judge gifts ride
- *    free, compared through getAddress; otherwise 402 gift_not_wrapped (C24). A `sponsor` of null
- *    exempts nobody. A store that cannot answer is 502 store_unavailable;
- * 6. the signature recovers, under this vault's claim domain, to the gift's stored claim key, by
+ * 5. the signature recovers, under this vault's claim domain, to the gift's stored claim key, by
  *    the vault's own acceptance rule (400 bad_signature, C36). No lock is taken and no chain call
  *    beyond the gift read is made before this passes. A gift already Claimed then goes to the
  *    relayer, which hands back the claim it stored for it, or refuses after simulation;
- * 7. the latest block is before the gift's expiry (409 gift_expired);
- * 8. the recipient is an externally owned account: no code, or exactly an EIP-7702 delegation (400, C16);
- * 9. the vault's own compliance check on the original sender (409 sender_blocked, C7);
- * 10. the relayer (C17, C18): 200 with the hash, or its refusal mapped to a code (409, 429, 502),
- *    including 409 gift_expiring when less than 60 seconds remain before expiry (C37) and 409
- *    too_many_attempts when the gift's last claims all reverted on chain.
+ * 6. the latest block is before the gift's expiry (409 gift_expired);
+ * 7. the recipient is an externally owned account: no code, or exactly an EIP-7702 delegation (400, C16);
+ * 8. the vault's own compliance check on the original sender (409 sender_blocked, C7);
+ * 9. the relayer (C17, C18), with the sender's share of the day applied (C51): 200 with the hash,
+ *    or its refusal mapped to a code (409, 429, 502), including 409 gift_expiring when less than
+ *    60 seconds remain before expiry (C37), 409 too_many_attempts when the gift's last claims all
+ *    reverted on chain, and 429 sender_daily_cap when the gift's sender has used its tenth of the
+ *    relayer's day.
+ * No wrapping fee is asked for (C24 retired 26 November 2026): Moi pays the gas, bounded by the
+ * daily cap and each sender's share of it.
  * Never throws and never returns upstream, chain or store text: every failure is one of the fixed
  * ClaimErrorCode values (C19). A 200 means "submitted", not "claimed"; the page must confirm the
  * receipt with confirmClaim (C16).
@@ -195,8 +196,6 @@ export async function handleClaim(
     client: PublicClient;
     vault: Address;
     relayer: ReturnType<typeof createRelayer>;
-    store: KvStore;
-    sponsor: Address | null;
     devAllowUnknownCountry?: boolean;
   },
   body: unknown,
@@ -230,7 +229,7 @@ export async function handleClaim(
 
   try {
     const submit = async (): Promise<ClaimResponse> => {
-      const result = await deps.relayer.submitClaim({ giftId, recipient, signature });
+      const result = await deps.relayer.submitClaim({ giftId, recipient, signature }, { senderShare: true });
       if (typeof result?.txHash !== "string" || !TX_HASH_TEXT.test(result.txHash) || typeof result.reused !== "boolean") {
         return fail("relayer_unavailable");
       }
@@ -239,10 +238,6 @@ export async function handleClaim(
 
     const gift = await readGift(deps.client, deps.vault, giftId);
     if (gift.state !== "Open" && gift.state !== "Claimed") return fail("gift_not_open");
-    // C24: the relayer spends Moi's gas only on gifts whose wrapping fee settled, or on the
-    // sponsor's own judge gifts. Checked before the signature so an unpaid gift costs no more work.
-    const sponsored = deps.sponsor !== null && getAddress(gift.sender) === getAddress(deps.sponsor);
-    if (!sponsored && !(await isWrapped(deps.store, deps.vault, giftId))) return fail("gift_not_wrapped");
     // WHY (C36): checked against the stored claim key before the relayer is called, so a junk
     // signature never takes the gift's lock, a simulation, or any relayer time from the real one.
     if (!(await signedByClaimKey(deps.vault, giftId, recipient, signature, gift.claimKey))) return fail("bad_signature");

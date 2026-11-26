@@ -11,9 +11,6 @@ import { createMemoryStore, createUpstashStore, type KvStore } from "./store.ts"
 import { readRelayer } from "./vault.ts";
 import { createWeb3Api } from "./web3api.ts";
 
-// b402 settle is polled for up to 25 seconds inside one wrap request, so its client may wait that
-// long for one answer; the default 10 seconds stays on quotes and the stock list.
-const WRAP_API_TIMEOUT_MS = 25_000;
 // The same rule privy.ts applies to an app id, checked here so a bad value stops boot rather than
 // failing every judge request.
 const PRIVY_APP_ID_TEXT = /^[A-Za-z0-9]{1,64}$/;
@@ -102,8 +99,8 @@ async function checkRelayerMatches(client: PublicClient, vault: Address, relayer
  *   hashes alike without a second secret to set, and nothing can be undone to the key.
  * - C43: the vault's relayer() read on chain must equal RELAYER_PRIVATE_KEY's address.
  * - The public client (createBscClient, 5 s timeout, or `opts.client`), a Web3 API client for quotes
- *   and stocks (10 s) and a dedicated one for wrap (25 s), the relayer with its own wallet client,
- *   the payee, sponsor, origin and wrap price from env, and a 60-second stocks cache.
+ *   and stocks (10 s), the relayer with its own wallet client, and a 60-second stocks cache. No wrap
+ *   payment service, payee, sponsor or wrap price: /api/wrap is retired (C24).
  * Throws EnvError naming only the variables that are missing or malformed, and BootError for C43.
  * No message carries a key, a seed, a token or an RPC address.
  */
@@ -157,15 +154,10 @@ export async function createServerDeps(
   return {
     client,
     api: createWeb3Api({ apiKey: env.OC_API_KEY, secretKey: env.OC_SECRET_KEY }),
-    wrapApi: createWeb3Api({ apiKey: env.OC_API_KEY, secretKey: env.OC_SECRET_KEY, timeoutMs: WRAP_API_TIMEOUT_MS }),
     store,
     storeKind,
     relayer,
     vault,
-    payTo: env.MOI_PAYOUT_ADDRESS,
-    sponsor: env.MOI_SPONSOR_ADDRESS ?? null,
-    origin: env.MOI_PUBLIC_ORIGIN,
-    wrapPriceUsd: env.MOI_WRAP_PRICE_USD,
     judge,
     privyAppId,
     clientHashKey,

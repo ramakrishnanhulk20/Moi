@@ -87,11 +87,6 @@ export type GiftAndClaimDeps = {
   log: (line: string) => void;
   /** Called with the claim key as soon as it exists, so the caller can redact it from every line. */
   onSecret?: (secret: string) => void;
-  /**
-   * MOI_SPONSOR_ADDRESS, the wallet whose gifts the relayer delivers without a wrapping fee, or
-   * null. This run's gift is unwrapped, so handleClaim refuses it unless `sender` is the sponsor.
-   */
-  sponsor: Address | null;
 };
 
 export type GiftAndClaimResult = {
@@ -184,7 +179,7 @@ export async function giftAndClaim(deps: GiftAndClaimDeps, stock: Address, amoun
   });
   log(`Claim request country: ${deps.country} (a stated value for this run, not a lookup)`);
   const answer = await handleClaim(
-    { client, vault, relayer, store: deps.store, sponsor: deps.sponsor },
+    { client, vault, relayer },
     { giftId: giftId.toString(), recipient, signature, declaration: true },
     { country: deps.country },
   );
@@ -311,7 +306,6 @@ async function main(): Promise<number> {
       linkFile: LINK_FILE,
       log: say,
       onSecret: (s) => secrets.push(s),
-      sponsor: env.MOI_SPONSOR_ADDRESS ?? null,
     },
     NVDAB,
     buy.received,

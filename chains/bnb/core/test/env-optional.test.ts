@@ -76,13 +76,19 @@ describe("parseEnv optional settings", () => {
     const env = parseEnv(good);
     expect(env.MOI_WRAP_PRICE_USD).toBe("0.05");
     expect(env.MOI_PAYOUT_ADDRESS).toBeUndefined();
-    expect(env.MOI_SPONSOR_ADDRESS).toBeUndefined();
     expect(env.MOI_PUBLIC_ORIGIN).toBeUndefined();
-    const set = parseEnv({ ...good, MOI_PAYOUT_ADDRESS: VAULT_LOWER, MOI_SPONSOR_ADDRESS: VAULT_LOWER, MOI_PUBLIC_ORIGIN: "http://localhost:3000" });
-    expect([set.MOI_PAYOUT_ADDRESS, set.MOI_SPONSOR_ADDRESS, set.MOI_PUBLIC_ORIGIN]).toEqual([VAULT, VAULT, "http://localhost:3000"]);
+    const set = parseEnv({ ...good, MOI_PAYOUT_ADDRESS: VAULT_LOWER, MOI_PUBLIC_ORIGIN: "http://localhost:3000" });
+    expect([set.MOI_PAYOUT_ADDRESS, set.MOI_PUBLIC_ORIGIN]).toEqual([VAULT, "http://localhost:3000"]);
     expect(failureOf({ ...good, MOI_PUBLIC_ORIGIN: "http://moi.example" }).variables).toEqual(["MOI_PUBLIC_ORIGIN"]);
     expect(failureOf({ ...good, MOI_WRAP_PRICE_USD: "five cents" }).variables).toEqual(["MOI_WRAP_PRICE_USD"]);
-    expect(failureOf({ ...good, MOI_SPONSOR_ADDRESS: "0x1234" }).variables).toEqual(["MOI_SPONSOR_ADDRESS"]);
+  });
+
+  it("loads with MOI_SPONSOR_ADDRESS set, even malformed, or absent, and returns it nowhere (C24 retired)", () => {
+    const keysOf = (source: Record<string, string | undefined>) => Object.keys(parseEnv(source)).sort();
+    const without = keysOf(good);
+    expect(without).not.toContain("MOI_SPONSOR_ADDRESS");
+    expect(keysOf({ ...good, MOI_SPONSOR_ADDRESS: VAULT_LOWER })).toEqual(without);
+    expect(keysOf({ ...good, MOI_SPONSOR_ADDRESS: "0x1234" })).toEqual(without);
   });
 
   it("refuses an Upstash URL that is not an https origin, and a token with whitespace, without echoing either", () => {

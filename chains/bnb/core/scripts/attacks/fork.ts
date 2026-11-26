@@ -29,15 +29,11 @@ import { newClaimKey, sealNote, signKeyProof } from "../../src/gift.ts";
 export const NVDAB = getAddress("0x02fca66c1d1afb4e2a7884261eb00f63598a7436");
 export const TSLAB = getAddress("0x5b1910eaad6450e50f816082aa078c41f10c292f");
 export const USDT = getAddress("0x55d398326f99059ff775485246999027b3197955");
-// United Stables, the first wrap asset (wrap.ts WRAP_ASSETS).
-export const U = getAddress("0xce24439f2d9c6a2289f741120fe202248b666666");
 export const COMPLIANCE = getAddress("0x53dba7aabde774787a1f57236b235567da8e14f4");
 // Holds OPS_ROLE on the bStock Compliance contract (the fork tests check it with hasRole).
 export const BLOCKLIST_OPS = getAddress("0xa4e4975433038361edc07d726022cb29a6aabc3e");
-// Real holders, impersonated on the fork only to fund the fresh accounts: the Venus vNVDAB market
-// and a contract holding about 3.5 million U.
+// A real holder, impersonated on the fork only to fund the fresh accounts: the Venus vNVDAB market.
 const NVDAB_HOLDER = getAddress("0xeb8ca841cbe1bc4832a10b15c7dab1081edad371");
-const U_HOLDER = getAddress("0x238a358808379702088667322f80ac48bad5e6c4");
 
 const ANVIL = join(homedir(), ".foundry", "bin", process.platform === "win32" ? "anvil.exe" : "anvil");
 // Not the ports the fork tests use (8546, 8548), so a test run and an attack run never collide.
@@ -84,7 +80,8 @@ export type Fork = {
   relayer: PrivateKeyAccount;
   relayerKey: Hex;
   sponsor: PrivateKeyAccount;
-  payer: PrivateKeyAccount;
+  /** A second gift sender, so a rule kept per sender can be seen holding one sender and not another. */
+  secondSender: PrivateKeyAccount;
   /** Every claim key this run made, so the sweeps can prove none of them leaked. */
   secrets: string[];
   mined(hash: Hex): Promise<void>;
@@ -151,13 +148,13 @@ export async function startFork(): Promise<Fork> {
     const forkBlock = await client.getBlockNumber();
 
     const relayerKey = generatePrivateKey();
-    const [owner, relayer, sponsor, payer] = [generatePrivateKey(), relayerKey, generatePrivateKey(), generatePrivateKey()].map((k) => privateKeyToAccount(k)) as [
+    const [owner, relayer, sponsor, secondSender] = [generatePrivateKey(), relayerKey, generatePrivateKey(), generatePrivateKey()].map((k) => privateKeyToAccount(k)) as [
       PrivateKeyAccount,
       PrivateKeyAccount,
       PrivateKeyAccount,
       PrivateKeyAccount,
     ];
-    for (const a of [owner, relayer, sponsor, payer]) await test.setBalance({ address: a.address, value: GAS_BNB });
+    for (const a of [owner, relayer, sponsor, secondSender]) await test.setBalance({ address: a.address, value: GAS_BNB });
     const wallet = (account: PrivateKeyAccount) => createWalletClient({ account, chain: bsc, transport });
     const receiptOf = async (hash: Hex) => {
       const deadline = Date.now() + RECEIPT_WAIT_MS;
@@ -188,10 +185,9 @@ export async function startFork(): Promise<Fork> {
     const deployed = await receiptOf(deployHash);
     const vault = getAddress(deployed.contractAddress ?? "");
 
-    for (const to of [sponsor.address, payer.address]) {
+    for (const to of [sponsor.address, secondSender.address]) {
       await asImpersonated(NVDAB_HOLDER, (w) => w.writeContract({ account: NVDAB_HOLDER, chain: bsc, address: NVDAB, abi: erc20Abi, functionName: "transfer", args: [to, 20n * GIFT_AMOUNT] }));
     }
-    await asImpersonated(U_HOLDER, (w) => w.writeContract({ account: U_HOLDER, chain: bsc, address: U, abi: erc20Abi, functionName: "transfer", args: [payer.address, parseUnits("1", 18)] }));
 
     const secrets: string[] = [relayerKey];
     const makeGift: Fork["makeGift"] = async (from, opts = {}) => {
@@ -219,7 +215,7 @@ export async function startFork(): Promise<Fork> {
       relayer,
       relayerKey,
       sponsor,
-      payer,
+      secondSender,
       secrets,
       mined,
       makeGift,

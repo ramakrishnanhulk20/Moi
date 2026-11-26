@@ -37,6 +37,8 @@ import {
   GasPriceTooHighError,
   RelayerBusyError,
   RelayerInputError,
+  SENDER_SHARE_DIVISOR,
+  SenderCapReachedError,
 } from "../src/relayer.ts";
 import { createMemoryStore, createUpstashStore, isSharedStore, keys, StoreError, type KvStore } from "../src/store.ts";
 import { decodeVaultError } from "../src/vault.ts";
@@ -74,7 +76,7 @@ function revertError(data: Hex): Error {
 }
 
 // A node and a vault in one fake. Every broadcast transaction is pending until a test gives it a
-// receipt or drops it; `gift` is what getGift answers for any id. `tried` is every send attempt,
+// receipt or drops it; `gift` is what getGift answers for any id, its sender included. `tried` is every send attempt,
 // `sent` every one the node took; `node.pending`, when set, is the pending count it reports.
 // The mined count is `node.latest` when set, else 7 plus the receipts given, and the node refuses
 // any send below it with "nonce too low", as a real one does.
@@ -87,7 +89,7 @@ function fakeChain(o: FakeOptions = {}) {
   const calls: unknown[] = [];
   const receipts = new Map<Hex, "success" | "reverted">();
   const dropped = new Set<Hex>();
-  const gift = { state: STATE.Open as number, expiry: BLOCK_TIME + 86_400n };
+  const gift = { state: STATE.Open as number, expiry: BLOCK_TIME + 86_400n, sender: VAULT as Hex };
   const block = { timestamp: BLOCK_TIME };
   let nonce = 7;
   let revertedOnce = false;
@@ -124,7 +126,7 @@ function fakeChain(o: FakeOptions = {}) {
     },
     readContract: async ({ functionName }: { functionName: string }) => {
       if (functionName !== "getGift") throw new Error(`unexpected read ${functionName}`);
-      return { token: VAULT, sender: VAULT, claimKey: VAULT, expiry: gift.expiry, state: gift.state, amount: 1n, sealedNote: "0x" };
+      return { token: VAULT, sender: gift.sender, claimKey: VAULT, expiry: gift.expiry, state: gift.state, amount: 1n, sealedNote: "0x" };
     },
     getBlock: async () => ({ timestamp: block.timestamp }),
   } as unknown as PublicClient;
@@ -473,8 +475,10 @@ describe("submitClaim", () => {
     const chain = fakeChain();
     const cost = PADDED_GAS * GAS_PRICE;
     const relayer = relayerFor(chain, store, { dailyCapWei: cost + cost / 2n });
-    await relayer.submitClaim(await claimInput(1n));
-    await expect(relayer.submitClaim(await claimInput(2n))).rejects.toBeInstanceOf(DailyCapReachedError);
+    // A tenth of a cap this small is below one claim, so the sender share (C51) would refuse first.
+    // It is switched off here to hold the day's cap alone; the share has its own tests below.
+    await relayer.submitClaim(await claimInput(1n), { senderShare: false });
+    await expect(relayer.submitClaim(await claimInput(2n), { senderShare: false })).rejects.toBeInstanceOf(DailyCapReachedError);
     expect(await store.get(keys.relayerSpent(relayerAccount.address, "2026-10-07"))).toBe(cost.toString());
     expect(chain.sent).toHaveLength(1);
     expect(await store.get(keys.claimLock(VAULT, 2n))).toBeNull();
@@ -728,6 +732,119 @@ describe("submitClaim", () => {
     const chain = fakeChain();
     expect(() => relayerFor(chain, createMemoryStore(), { dailyCapWei: 0n })).toThrow();
     expect(() => relayerFor(chain, createMemoryStore(), { maxGasPriceWei: 0n })).toThrow();
+  });
+});
+
+describe("submitClaim: each sender's share of the day (C51)", () => {
+  const COST = PADDED_GAS * GAS_PRICE;
+  // A tenth of this cap holds two and a half claims, so a sender's third claim is the first refused.
+  const CAP = 25n * COST;
+  const SENDER_A = getAddress("0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc");
+  const SENDER_B = getAddress("0x90f79bf6eb2c4f870365e785982e1f101e93b906");
+  const dayKey = keys.relayerSpent(relayerAccount.address, "2026-10-07");
+  const shareKey = (sender: Hex) => keys.relayerSenderSpent(relayerAccount.address, sender, "2026-10-07");
+
+  it("holds one sender to a tenth of the day's cap, gives both counters back on the refusal, and still claims for another sender", async () => {
+    expect(SENDER_SHARE_DIVISOR).toBe(10n);
+    const store = createMemoryStore();
+    const chain = fakeChain();
+    const relayer = relayerFor(chain, store, { dailyCapWei: CAP });
+    chain.gift.sender = SENDER_A.toLowerCase() as Hex;
+    for (const giftId of [1n, 2n]) await relayer.submitClaim(await claimInput(giftId));
+    await expect(relayer.submitClaim(await claimInput(3n))).rejects.toBeInstanceOf(SenderCapReachedError);
+    expect(await store.get(shareKey(SENDER_A))).toBe((2n * COST).toString());
+    expect(await store.get(dayKey)).toBe((2n * COST).toString());
+    expect(await store.get(keys.claimLock(VAULT, 3n))).toBeNull();
+    expect(chain.sent).toHaveLength(2);
+
+    chain.gift.sender = SENDER_B;
+    expect((await relayer.submitClaim(await claimInput(4n))).reused).toBe(false);
+    expect(await store.get(shareKey(SENDER_B))).toBe(COST.toString());
+    expect(await store.get(dayKey)).toBe((3n * COST).toString());
+    expect(chain.sent).toHaveLength(3);
+  });
+
+  it("gives the sender's reservation back with the day's when the send lock stays busy", async () => {
+    vi.useFakeTimers();
+    const store = createMemoryStore();
+    const chain = fakeChain();
+    const relayer = relayerFor(chain, store);
+    await relayer.submitClaim(await claimInput(1n));
+    await store.setNx(keys.relayerSendLock(relayerAccount.address), "someone-else", 60);
+    const outcome = expect(relayer.submitClaim(await claimInput(2n))).rejects.toBeInstanceOf(RelayerBusyError);
+    await vi.advanceTimersByTimeAsync(15_500);
+    await outcome;
+    expect(await store.get(shareKey(VAULT))).toBe(COST.toString());
+    expect(await store.get(dayKey)).toBe(COST.toString());
+    expect(chain.sent).toHaveLength(1);
+  });
+
+  it("gives the sender's reservation back with the day's when another request's record is the answer (C47)", async () => {
+    vi.useFakeTimers();
+    const store = createMemoryStore();
+    const slow: FakeOptions = { callDelayMs: 59_500, sendDelayMs: 2_000 };
+    const chain = fakeChain(slow);
+    const relayer = relayerFor(chain, store);
+    const input = await claimInput();
+    const p1 = relayer.submitClaim(input);
+    await vi.advanceTimersByTimeAsync(60_200);
+    slow.callDelayMs = 0;
+    const p2 = relayer.submitClaim(input);
+    await vi.runAllTimersAsync();
+    const [, second] = await Promise.all([p1, p2]);
+    expect(second.reused).toBe(true);
+    expect(chain.sent).toHaveLength(1);
+    expect(await store.get(shareKey(VAULT))).toBe(COST.toString());
+    expect(await store.get(dayKey)).toBe(COST.toString());
+  });
+
+  it("gives the sender's reservation back with the day's when the send fails before broadcast", async () => {
+    const store = createMemoryStore();
+    const options: FakeOptions = {};
+    const chain = fakeChain(options);
+    const relayer = relayerFor(chain, store);
+    await relayer.submitClaim(await claimInput(1n));
+    options.nonceFails = true;
+    await expect(relayer.submitClaim(await claimInput(2n))).rejects.toBeInstanceOf(HttpRequestError);
+    expect(await store.get(shareKey(VAULT))).toBe(COST.toString());
+    expect(await store.get(dayKey)).toBe(COST.toString());
+    expect(chain.sent).toHaveLength(1);
+  });
+
+  it("refuses the claim when the store cannot add the sender's share, gives the day's reservation back, and sends nothing", async () => {
+    const inner = createMemoryStore();
+    let shareDown = false;
+    const store: KvStore = {
+      ...inner,
+      incrBy: async (k, n, ttl) => {
+        if (shareDown && k.includes(":relayersenderspent:")) throw new StoreError("store timed out");
+        return inner.incrBy(k, n, ttl);
+      },
+    };
+    const chain = fakeChain();
+    const relayer = relayerFor(chain, store);
+    await relayer.submitClaim(await claimInput(1n));
+    shareDown = true;
+    await expect(relayer.submitClaim(await claimInput(2n))).rejects.toBeInstanceOf(StoreError);
+    expect(await inner.get(dayKey)).toBe(COST.toString());
+    expect(await inner.get(keys.claimLock(VAULT, 2n))).toBeNull();
+    expect(chain.sent).toHaveLength(1);
+  });
+
+  it("never holds a claim sent with senderShare false to the share, and holds every other option value to it", async () => {
+    const store = createMemoryStore();
+    const chain = fakeChain();
+    const relayer = relayerFor(chain, store, { dailyCapWei: CAP });
+    for (const giftId of [1n, 2n, 3n]) await relayer.submitClaim(await claimInput(giftId), { senderShare: false });
+    expect(chain.sent).toHaveLength(3);
+    expect(await store.get(shareKey(VAULT))).toBeNull();
+    expect(await store.get(dayKey)).toBe((3n * COST).toString());
+    // Only an explicit false skips the share: no option, an option of the wrong type and an empty one all count.
+    await relayer.submitClaim(await claimInput(4n));
+    await relayer.submitClaim(await claimInput(5n), { senderShare: "false" as unknown as boolean });
+    expect(await store.get(shareKey(VAULT))).toBe((2n * COST).toString());
+    await expect(relayer.submitClaim(await claimInput(6n), {})).rejects.toBeInstanceOf(SenderCapReachedError);
+    expect(chain.sent).toHaveLength(5);
   });
 });
 

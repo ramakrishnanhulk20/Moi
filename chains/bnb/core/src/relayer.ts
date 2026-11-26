@@ -37,6 +37,9 @@ const CLAIM_WAIT_MS = 15_000;
 const SEND_LOCK_SECONDS = 30;
 const SEND_LOCK_WAIT_MS = 15_000;
 const SPENT_TTL_SECONDS = 2 * 24 * 60 * 60;
+// WHY a tenth (C51, Ram's call of 26 November 2026): one sending wallet may use at most a tenth of
+// a UTC day's cap, so one person's gifts can never use up the day for everyone else.
+export const SENDER_SHARE_DIVISOR = 10n;
 const RELAYER_TX_TTL_SECONDS = 24 * 60 * 60;
 // WHY 5: every refilled nonce is one store read and one node round trip under the 30-second send
 // lock, and five keeps the worst case well inside it. A wider gap is refilled five nonces per
@@ -135,6 +138,16 @@ export class DailyCapReachedError extends RelayerError {
   }
 }
 
+/**
+ * This gift's sender has used its tenth of today's spend cap (C51). Nothing was sent. Try again
+ * after midnight UTC.
+ */
+export class SenderCapReachedError extends RelayerError {
+  constructor() {
+    super("SenderCapReachedError", "This gift's sender has used its share of the relayer's daily spend cap.");
+  }
+}
+
 /** The node's gas price is above the ceiling. Try again later. */
 export class GasPriceTooHighError extends RelayerError {
   constructor() {
@@ -150,6 +163,15 @@ export class RelayerInputError extends RelayerError {
 }
 
 export type ClaimInput = { giftId: bigint; recipient: Address; signature: Hex };
+
+/**
+ * `senderShare` true (the default) holds the claim to its sender's tenth of the day's cap (C51).
+ * Only the judge route passes false.
+ */
+export type ClaimOptions = { senderShare?: boolean };
+
+/** A parsed claim and whether its sender's share applies. */
+type Claim = ClaimInput & { senderShare: boolean };
 
 function parseInput(input: ClaimInput): ClaimInput {
   if (typeof input !== "object" || input === null) throw new RelayerInputError("Claim input is missing.");
@@ -219,7 +241,7 @@ export function createRelayer(opts: {
   claimGasCap?: bigint;
   now?: () => Date;
   allowMemoryStore?: boolean;
-}): { submitClaim(input: ClaimInput): Promise<{ txHash: Hex; reused: boolean }> } {
+}): { submitClaim(input: ClaimInput, options?: ClaimOptions): Promise<{ txHash: Hex; reused: boolean }> } {
   const { account, client, walletClient, store, maxGasPriceWei, dailyCapWei } = opts;
   const claimGasCap = opts.claimGasCap ?? DEFAULT_CLAIM_GAS_CAP;
   const now = opts.now ?? (() => new Date());
@@ -365,7 +387,7 @@ export function createRelayer(opts: {
   // `stale` is the record this request already found replaceable (reverted on an Open gift, or
   // dead). Seeing it again means the holder has not replaced it yet, so it is never the answer.
   async function waitForOtherRequest(
-    claim: { giftId: bigint; recipient: Address; signature: Hex },
+    claim: Claim,
     claimKey: StoreKey,
     lockKey: StoreKey,
     stale: Stale | null,
@@ -462,13 +484,13 @@ export function createRelayer(opts: {
   }
 
   async function claimUnderLock(
-    claim: { giftId: bigint; recipient: Address; signature: Hex },
+    claim: Claim,
     claimKey: StoreKey,
     lockKey: StoreKey,
     lockToken: string,
     stale: Stale | null,
   ): Promise<{ txHash: Hex; reused: boolean }> {
-    const { giftId, recipient, signature } = claim;
+    const { giftId, recipient, signature, senderShare } = claim;
     let releaseClaimLock = true;
     try {
       await assertChain();
@@ -520,16 +542,45 @@ export function createRelayer(opts: {
       if (gasPrice <= 0n || gasPrice > maxGasPriceWei) throw new GasPriceTooHighError();
 
       const cost = gas * gasPrice;
-      const spentKey = keys.relayerSpent(relayer, now().toISOString().slice(0, 10));
+      const day = now().toISOString().slice(0, 10);
+      const spentKey = keys.relayerSpent(relayer, day);
       const spent = await store.incrBy(spentKey, cost, SPENT_TTL_SECONDS);
       if (spent > dailyCapWei) {
         await store.incrBy(spentKey, -cost, SPENT_TTL_SECONDS);
         throw new DailyCapReachedError();
       }
+      // WHY (C51): the sender is the vault's own record of who funded the gift, so a caller cannot
+      // name another wallet to spend that wallet's share instead of its own.
+      const senderKey = senderShare ? keys.relayerSenderSpent(relayer, getAddress(gift.sender), day) : null;
+      // The sender's share goes back wherever the day's reservation does. Both are tried, so one
+      // failed give-back cannot keep the other counter high; the first failure is then thrown.
+      const giveBack = async (): Promise<void> => {
+        const results = await Promise.allSettled([
+          store.incrBy(spentKey, -cost, SPENT_TTL_SECONDS),
+          ...(senderKey === null ? [] : [store.incrBy(senderKey, -cost, SPENT_TTL_SECONDS)]),
+        ]);
+        const failed = results.find((r) => r.status === "rejected");
+        if (failed !== undefined) throw failed.reason;
+      };
+      if (senderKey !== null) {
+        let senderSpent: bigint;
+        try {
+          senderSpent = await store.incrBy(senderKey, cost, SPENT_TTL_SECONDS);
+        } catch (err) {
+          // A store that cannot count the share refuses the claim (fail closed). An add that threw
+          // may still have landed, so only the day's reservation is given back.
+          await store.incrBy(spentKey, -cost, SPENT_TTL_SECONDS).catch(() => undefined);
+          throw err;
+        }
+        if (senderSpent > dailyCapWei / SENDER_SHARE_DIVISOR) {
+          await giveBack();
+          throw new SenderCapReachedError();
+        }
+      }
 
       const sendToken = newToken();
       if (!(await takeSendLock(sendToken))) {
-        await store.incrBy(spentKey, -cost, SPENT_TTL_SECONDS);
+        await giveBack();
         throw new RelayerBusyError();
       }
       let txHash: Hex;
@@ -546,7 +597,7 @@ export function createRelayer(opts: {
         // the answer for this gift, and nothing new is signed.
         const written = await readRecord(claimKey, giftId, false);
         if (written !== null && written.hash !== current?.hash) {
-          await store.incrBy(spentKey, -cost, SPENT_TTL_SECONDS).catch(() => undefined);
+          await giveBack().catch(() => undefined);
           return { txHash: written.hash, reused: true };
         }
         // WHY (C39): one read of a load-balanced node can lag behind a claim another instance just
@@ -591,7 +642,7 @@ export function createRelayer(opts: {
       } catch (err) {
         // Before the broadcast nothing was spent, so the reservation goes back. After it, the
         // transaction may be live, so the reservation stays (the cap errs toward spending less).
-        if (releaseClaimLock) await store.incrBy(spentKey, -cost, SPENT_TTL_SECONDS).catch(() => undefined);
+        if (releaseClaimLock) await giveBack().catch(() => undefined);
         throw err;
       } finally {
         await releaseQuietly(keys.relayerSendLock(relayer), sendToken);
@@ -623,11 +674,15 @@ export function createRelayer(opts: {
    * 7. the gas limit comes from gasLimitFor under claimGasCap, and the node's gas price must be at
    *    most maxGasPriceWei (else GasPriceTooHighError);
    * 8. gas x price is added to today's UTC spend; past dailyCapWei it is taken back off and
-   *    DailyCapReachedError is thrown;
+   *    DailyCapReachedError is thrown. Unless `options.senderShare` is exactly false, the same
+   *    cost is then added to the gift's sender's spend for that day (the sender read from the
+   *    vault, through getAddress); past a tenth of dailyCapWei both are taken back off and
+   *    SenderCapReachedError is thrown (C51). A store error on that add refuses the claim and
+   *    gives the day's reservation back;
    * 9. under the relayer-wide send lock (30 s, waited for up to 15 s) the gift lock must still hold
-   *    this request's own token, else the spend reservation goes back and RelayerBusyError is
+   *    this request's own token, else the spend reservations go back and RelayerBusyError is
    *    thrown with nothing signed or sent (C41); and the gift's record is read once more: one that
-   *    another request wrote in between is returned with reused true, the reservation given back
+   *    another request wrote in between is returned with reused true, the reservations given back
    *    and nothing signed (C47). Then the nonce is the node's
    *    pending count, or the relayer's stored counter when that is higher (C39). In that case the
    *    stored signed bytes for the nonces in between, at most five, are sent again first, lowest
@@ -638,11 +693,13 @@ export function createRelayer(opts: {
    *    released;
    * 10. the gift lock is released.
    * Throws RelayerInputError for bad input, StoreError when the store fails, and the RPC's own
-   * error when the node fails. Once a send may have happened, the gift lock is left to expire
-   * rather than released, so a failure can never lead straight to a second broadcast.
+   * error when the node fails. A failure before the broadcast gives both spend reservations back.
+   * Once a send may have happened, the gift lock is left to expire and the reservations stay,
+   * so a failure can never lead straight to a second broadcast.
    */
-  async function submitClaim(input: ClaimInput): Promise<{ txHash: Hex; reused: boolean }> {
-    const claim = parseInput(input);
+  async function submitClaim(input: ClaimInput, options?: ClaimOptions): Promise<{ txHash: Hex; reused: boolean }> {
+    // Anything but an explicit false keeps the share, so a missing or odd option fails closed.
+    const claim: Claim = { ...parseInput(input), senderShare: options?.senderShare !== false };
     const claimKey = keys.claim(vault, claim.giftId);
     const lockKey = keys.claimLock(vault, claim.giftId);
 

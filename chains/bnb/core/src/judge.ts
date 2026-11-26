@@ -668,7 +668,9 @@ async function judgeClaim(deps: JudgeDeps, body: unknown, ctx: JudgeCtx): Promis
     // everything: nothing can have been sent yet.
     const signature = await signClaim(chosen.claimKey, vault, CHAIN_ID, chosen.giftId, recipient);
     try {
-      const result = await deps.relayer.submitClaim({ giftId: chosen.giftId, recipient, signature });
+      // WHY no sender share (C51): every pool gift comes from the one wallet that made the pool, so
+      // a tenth of the day would stop judges after a few gifts. The hourly cap above bounds them.
+      const result = await deps.relayer.submitClaim({ giftId: chosen.giftId, recipient, signature }, { senderShare: false });
       if (typeof result?.txHash !== "string" || !TX_HASH_TEXT.test(result.txHash) || typeof result.reused !== "boolean") {
         await releaseAll([chosen.taken]);
         return fail("relayer_unavailable");

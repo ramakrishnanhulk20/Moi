@@ -25,8 +25,6 @@ const BASE: Record<string, string> = {
   OC_SECRET_KEY: "test-secret-abcdef",
   RELAYER_PRIVATE_KEY: RELAYER_KEY,
   MOI_VAULT_ADDRESS: VAULT.toLowerCase(),
-  MOI_PAYOUT_ADDRESS: "0x96e854abddc5c618ca843956d1303017b586ab75",
-  MOI_PUBLIC_ORIGIN: "https://moi.example",
 };
 const UPSTASH = { UPSTASH_REDIS_REST_URL: "https://eu1-fake-store.upstash.io", UPSTASH_REDIS_REST_TOKEN: "fake-upstash-token-0001" };
 
@@ -74,22 +72,21 @@ async function bootError(values: Record<string, string>, relayer: string | Error
 }
 
 describe("createServerDeps", () => {
-  it("boots on the shared store and builds every dependency from config", async () => {
-    const { deps, warnings, calls } = await boot({ ...BASE, ...UPSTASH });
+  it("boots on the shared store and builds every dependency from config, with no wrap settings (C24 retired)", async () => {
+    // The retired settings may still sit in a host's environment; they are read by no one.
+    const retired = { MOI_PAYOUT_ADDRESS: "0x96e854abddc5c618ca843956d1303017b586ab75", MOI_PUBLIC_ORIGIN: "https://moi.example", MOI_SPONSOR_ADDRESS: OTHER_RELAYER, MOI_WRAP_PRICE_USD: "0.05" };
+    const { deps, warnings, calls, reads } = await boot({ ...BASE, ...UPSTASH, ...retired });
     expect(deps.storeKind).toBe("upstash");
     expect(isSharedStore(deps.store)).toBe(true);
     expect(warnings).toEqual([]);
     expect(deps).toMatchObject({
       vault: VAULT,
-      payTo: "0x96E854aBDdc5C618ca843956d1303017b586aB75",
-      sponsor: null,
-      origin: "https://moi.example",
-      wrapPriceUsd: "0.05",
       judge: null,
       privyAppId: null,
       devAllowUnknownCountry: false,
     });
-    expect(deps.api).not.toBe(deps.wrapApi);
+    for (const name of ["wrapApi", "payTo", "sponsor", "origin", "wrapPriceUsd"]) expect(name in deps).toBe(false);
+    for (const name of Object.keys(retired)) expect(reads.has(name)).toBe(false);
     expect(typeof deps.relayer.submitClaim).toBe("function");
     expect(typeof deps.getStocks).toBe("function");
     expect(calls).toEqual([{ address: VAULT, functionName: "relayer" }]);

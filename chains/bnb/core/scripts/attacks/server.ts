@@ -1,9 +1,9 @@
 // The Moi server the attacks hit: the real route(), handlers and relayer, built by hand instead of
 // createServerDeps so no .env is read and no shared store is touched. The store is an in-process
-// memory store keyed to this run's fresh vault. The Binance Web3 API and b402 are fakes the
-// attacks steer; every chain read and write goes to the anvil fork.
+// memory store keyed to this run's fresh vault. The Binance Web3 API is a fake the attacks steer;
+// every chain read and write goes to the anvil fork.
 import { readFileSync } from "node:fs";
-import { createWalletClient, getAddress, http, parseAbi, type Address, type Hex } from "viem";
+import { createWalletClient, http, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { bsc } from "viem/chains";
 import { clientFromHeaders, route, type MoiRequest, type ServerDeps } from "../../src/http.ts";
@@ -13,12 +13,9 @@ import { createRelayer } from "../../src/relayer.ts";
 import { createStocksCache } from "../../src/stocks.ts";
 import { createMemoryStore, type KvStore } from "../../src/store.ts";
 import type { ApiPath, Web3Api } from "../../src/web3api.ts";
-import { NVDAB, U, type Fork, type Gift } from "./fork.ts";
+import { NVDAB, type Fork, type Gift } from "./fork.ts";
 
-/** Ram's payout wallet (DECISIONS.md), the payee every wrap payment must reach. */
-export const PAYOUT = getAddress("0x96e854abddc5c618ca843956d1303017b586ab75");
 export const ORIGIN = "http://localhost:3000";
-export const WRAP_PRICE_USD = "0.05";
 // A judge code in the real format, made up for this run. The real one lives only in server secrets.
 export const JUDGE_CODE = "MOI-R7KD-Q3WX";
 export const FIXTURE = JSON.parse(readFileSync(new URL("../../test/fixtures/plan-buy.json", import.meta.url), "utf8")) as {
@@ -29,25 +26,13 @@ export const FIXTURE = JSON.parse(readFileSync(new URL("../../test/fixtures/plan
   rwaPrice: unknown[];
 };
 
-// The U eip3009 kind from b402's live /supported answer of 2026-10-07 (claim.fork.test.ts).
-const U_EIP3009_KIND = {
-  x402Version: 2,
-  scheme: "exact",
-  network: "eip155:56",
-  extra: { name: "United Stables", version: "1", assetTransferMethod: "eip3009", signerAddress: "0x34F7a661160780Ce1346e6D7B96D2bE244590899" },
-};
-
-const erc20Abi = parseAbi(["function transfer(address to, uint256 amount) returns (bool)"]);
-
-/** What the fake Binance Web3 API and b402 answer. Each attack sets the field it steers. */
+/** What the fake Binance Web3 API answers. Each attack sets the field it steers. */
 export type UpstreamPlan = {
   approve: unknown;
   swap: unknown;
   simulation: unknown;
   logoUrl: string | null;
   quoteFault: Error | null;
-  /** "pay": settle moves the asked amount from the payer on the fork. "answer": settle names this hash. */
-  settle: { mode: "pay" } | { mode: "answer"; hash: Hex };
 };
 
 export type RecordedResponse = { status: number; headers: Record<string, string>; body: string };
@@ -55,7 +40,7 @@ export type RecordedResponse = { status: number; headers: Record<string, string>
 export type Server = {
   deps: ServerDeps;
   plan: UpstreamPlan;
-  /** Every Web3 API and b402 path called, in order. */
+  /** Every Web3 API path called, in order. */
   upstreamCalls: string[];
   /** Every response route() gave, for the C19 sweep. */
   responses: RecordedResponse[];
@@ -97,12 +82,11 @@ function recordingStore(writes: string[]): KvStore {
 }
 
 /**
- * The fake upstream. Quotes replay the recorded live 1 USDT to NVDAB answers; the stock list answers
- * NVDAB with the plan's logo URL; b402 lists the U kind, verifies every payment, and settles as the
- * plan says. It does not check the buyer's signature: the attacks target Moi's own checks.
+ * The fake upstream. Quotes replay the recorded live 1 USDT to NVDAB answers and the stock list
+ * answers NVDAB with the plan's logo URL. Any other path, a b402 one included, throws: nothing on the
+ * server may ask a payment service any more (C24 retired).
  */
-function fakeUpstream(fork: Fork, plan: UpstreamPlan, calls: string[]): Web3Api {
-  const payerWallet = createWalletClient({ account: fork.payer, chain: bsc, transport: http(fork.rpc) });
+function fakeUpstream(plan: UpstreamPlan, calls: string[]): Web3Api {
   return {
     async get(path: ApiPath) {
       calls.push(path);
@@ -118,19 +102,9 @@ function fakeUpstream(fork: Fork, plan: UpstreamPlan, calls: string[]): Web3Api 
       }
       throw new Error(`unexpected GET ${path}`);
     },
-    async post(path: ApiPath, body: unknown) {
+    async post(path: ApiPath) {
       calls.push(path);
       if (path === "/api/v1/dex/pre-transaction/simulate") return structuredClone(plan.simulation);
-      if (path === "/api/v2/b402/supported") return { kinds: [U_EIP3009_KIND] };
-      if (path === "/api/v2/b402/verify") return { isValid: true, payer: fork.payer.address };
-      if (path === "/api/v2/b402/settle") {
-        const asked = (body as { body: { paymentRequirements: { asset: Address; payTo: Address; amount: string } } }).body.paymentRequirements;
-        if (plan.settle.mode === "answer") return { success: true, transaction: plan.settle.hash, payer: fork.payer.address, network: "eip155:56", amount: asked.amount };
-        if (getAddress(asked.asset) !== U) throw new Error("the fake settle pays in U only");
-        const hash = await payerWallet.writeContract({ address: asked.asset, abi: erc20Abi, functionName: "transfer", args: [asked.payTo, BigInt(asked.amount)] });
-        await fork.mined(hash);
-        return { success: true, transaction: hash, payer: fork.payer.address, network: "eip155:56", amount: asked.amount };
-      }
       throw new Error(`unexpected POST ${path}`);
     },
   };
@@ -138,7 +112,7 @@ function fakeUpstream(fork: Fork, plan: UpstreamPlan, calls: string[]): Web3Api 
 
 /** Builds the server on the fork. Judge pool gifts are made here, so the pool exists before boot. */
 export async function startServer(fork: Fork): Promise<Server> {
-  const plan: UpstreamPlan = { approve: FIXTURE.approve, swap: FIXTURE.swap, simulation: null, logoUrl: null, quoteFault: null, settle: { mode: "pay" } };
+  const plan: UpstreamPlan = { approve: FIXTURE.approve, swap: FIXTURE.swap, simulation: null, logoUrl: null, quoteFault: null };
   const upstreamCalls: string[] = [];
   const responses: RecordedResponse[] = [];
   const logLines: string[] = [];
@@ -156,7 +130,7 @@ export async function startServer(fork: Fork): Promise<Server> {
     pool.set(gift.giftId, index);
   }
 
-  const upstream = fakeUpstream(fork, plan, upstreamCalls);
+  const upstream = fakeUpstream(plan, upstreamCalls);
   const relayer = createRelayer({
     account: fork.relayer,
     client: fork.client,
@@ -174,15 +148,10 @@ export async function startServer(fork: Fork): Promise<Server> {
   const deps: ServerDeps = {
     client: fork.client,
     api: upstream,
-    wrapApi: upstream,
     store,
     storeKind: "memory",
     relayer,
     vault: fork.vault,
-    payTo: PAYOUT,
-    sponsor: fork.sponsor.address,
-    origin: ORIGIN,
-    wrapPriceUsd: WRAP_PRICE_USD,
     judge: { seed: judgeSeed, pool, code: JUDGE_CODE },
     privyAppId: "moiattackrun",
     clientHashKey: await deriveClientHashKey(fork.relayerKey),
