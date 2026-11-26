@@ -516,10 +516,11 @@ function matchPayment(
   return null;
 }
 
-type SettleOutcome = { kind: "settled"; txHash: Hex } | { kind: "failed" } | { kind: "pending" } | { kind: "unexpected" };
+type SettleOutcome = { kind: "settled"; txHash: Hex } | { kind: "failed"; reason: string } | { kind: "pending" } | { kind: "unexpected" };
 
 const settleDataSchema = z.object({
   success: z.boolean(),
+  errorReason: z.string().max(200).optional(),
   transaction: z.string().max(256),
   network: z.string().max(64).optional(),
   amount: z.string().max(80).optional(),
@@ -539,7 +540,12 @@ function classifySettle(data: unknown, requirement: PaymentRequirementsV2): Sett
     if (s.amount !== undefined && s.amount !== requirement.amount) return { kind: "unexpected" };
     return { kind: "settled", txHash: s.transaction.toLowerCase() as Hex };
   }
-  return s.transaction === "" ? { kind: "failed" } : { kind: "pending" };
+  return s.transaction === "" ? { kind: "failed", reason: plainReason(s.errorReason) } : { kind: "pending" };
+}
+
+// b402's own words never reach a response (C19); only a short code made of safe characters reaches the log.
+function plainReason(text: string | undefined): string {
+  return text !== undefined && /^[A-Za-z0-9_.:\- ]{1,120}$/.test(text) ? text : "none_given";
 }
 
 type OnChain = { kind: "pending" } | { kind: "unexpected" } | { kind: "paid"; positions: number[] };
@@ -840,6 +846,8 @@ async function wrap(deps: WrapDeps, giftIdText: string, paymentHeader: string | 
     // Nothing was broadcast, so the gift is free for a fresh payment. This payment stays bound:
     // b402 answers a repeat of it from its cache.
     await releaseIfOurs(deps.store, wrappedKey, lockMark);
+    // The operator needs b402's reason to tell a bad payment from a facilitator fault; the sender gets only the code.
+    console.log(JSON.stringify({ event: "b402_settle_failed", gift: giftId.toString(), reason: outcome.reason }));
     return paymentRequired("payment_failed");
   }
   if (outcome.kind === "pending") return retryLater("settlement_pending", STATUS.settlement_pending);
