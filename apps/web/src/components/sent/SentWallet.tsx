@@ -1,9 +1,10 @@
 'use client'
 
-import { useConnectWallet, usePrivy, useWallets } from '@privy-io/react-auth'
+import { usePrivy } from '@privy-io/react-auth'
 import { useState } from 'react'
 import { getAddress, type Address, type Hex } from 'viem'
 import { OwnWallet } from '@/components/wallet/OwnWallet.tsx'
+import { usePayingWallet } from '@/components/wallet/usePayingWallet.ts'
 import { revertName, waitMined } from '@/lib/sendChain.ts'
 import { backFaultWords, backRevertWords } from '@/lib/sentWords.ts'
 import type { WalletCall } from '@/lib/takeBack.ts'
@@ -25,8 +26,7 @@ type Props = Readonly<{
 
 function Sender({ chainId, chain, call, must, coin, yes, onDone, onCancel }: Props) {
   const { ready } = usePrivy()
-  const { wallets, ready: walletsReady } = useWallets()
-  const { connectWallet } = useConnectWallet()
+  const { wallet, ready: walletsReady, connect } = usePayingWallet({ must })
   const [busy, setBusy] = useState<'no' | 'wallet' | 'chain'>('no')
   const [said, setSaid] = useState<string | null>(null)
 
@@ -38,7 +38,6 @@ function Sender({ chainId, chain, call, must, coin, yes, onDone, onCancel }: Pro
     )
   }
 
-  const wallet = wallets.find((entry) => entry.walletClientType !== 'privy') ?? null
   const leave = (
     <button type="button" className="sent-link" disabled={busy !== 'no'} onClick={onCancel}>
       Leave it
@@ -48,7 +47,7 @@ function Sender({ chainId, chain, call, must, coin, yes, onDone, onCancel }: Pro
   if (wallet === null) {
     return (
       <div className="sent-ask">
-        <button type="button" className="btn btn-small btn-dark" onClick={() => connectWallet({ walletChainType: 'ethereum-only' })}>
+        <button type="button" className="btn btn-small btn-dark" onClick={() => connect({ walletChainType: 'ethereum-only' })}>
           Connect a wallet
         </button>
         {leave}
@@ -62,7 +61,7 @@ function Sender({ chainId, chain, call, must, coin, yes, onDone, onCancel }: Pro
         <p>
           This drop was sent from {shortAddress(must)}, and only that wallet can close it. The one connected is {shortAddress(wallet.address)}.
         </p>
-        <button type="button" className="btn btn-small btn-dark-line" onClick={() => void wallet.disconnect()}>
+        <button type="button" className="btn btn-small btn-dark-line" onClick={() => connect({ walletChainType: 'ethereum-only' })}>
           Use another wallet
         </button>
         {leave}
