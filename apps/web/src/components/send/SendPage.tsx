@@ -241,6 +241,7 @@ function Form() {
             note={note}
             waitSeconds={chosenWait ?? wait}
             agreed={agreed}
+            held={!noteOk ? NOTE_TOO_LONG : chosenWait === undefined ? noNewGiftsWords(BASE_MAINNET_SERVICE_END) : undefined}
             formKey={formKey}
             onPhase={setPhase}
             onExact={setExact}

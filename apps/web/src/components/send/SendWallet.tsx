@@ -51,6 +51,8 @@ type WalletProps = Readonly<{
   note: string
   waitSeconds: number
   agreed: boolean
+  /** Why the page holds the check back when the amount itself is fine, such as a note too long or no wait left. */
+  held?: string | undefined
   /** Everything the sender has chosen, as one string: a price check is good only for the form it was made for. */
   formKey: string
   onPhase: (phase: SendPhase) => void
@@ -108,7 +110,7 @@ async function priced(ask: GiftAsk, intent: GiftIntent): Promise<Readonly<{ bund
   return { bundle, counts: { gift, each, change } }
 }
 
-function Steps({ stock, total, people, note, waitSeconds, agreed, formKey, onPhase, onExact }: WalletProps) {
+function Steps({ stock, total, people, note, waitSeconds, agreed, held, formKey, onPhase, onExact }: WalletProps) {
   const { ready } = usePrivy()
   const { wallet, ready: walletsReady, connect, drop, lastDropped } = usePayingWallet()
   const [checking, setChecking] = useState(false)
@@ -391,7 +393,7 @@ function Steps({ stock, total, people, note, waitSeconds, agreed, formKey, onPha
         {checking ? (
           <p className="send-said">Moi is pricing the gift and trying the purchase out. Nothing is spent by checking.</p>
         ) : !canCheck ? (
-          <p className="send-said">{stock === undefined ? 'Pick a stock first.' : total === undefined ? 'Set the amount first.' : 'Tick the declaration first.'}</p>
+          <p className="send-said">{stock === undefined ? 'Pick a stock first.' : total === undefined ? (held ?? 'Set the amount first.') : 'Tick the declaration first.'}</p>
         ) : null}
         {refusal === null ? null : <p className="send-alert">{refusal.text}</p>}
       </div>
