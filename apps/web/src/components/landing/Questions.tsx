@@ -52,7 +52,7 @@ export function Questions() {
         </Question>
         <Question ask="What if they never open it?">
           <p>
-            Nothing is lost. You choose how long the gift waits, from one hour to 90 days. After that the shares
+            Nothing is lost. You choose how long the gift waits, from one day to 90 days. After that the shares
             go back to the wallet that sent them. On Base that happens by itself. On BNB Chain you press one
             button.
           </p>
