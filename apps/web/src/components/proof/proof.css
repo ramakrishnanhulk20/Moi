@@ -1,0 +1,419 @@
+/* The proof page: the number in a wine card, then ledgers on paper. */
+.proof {
+  max-width: 920px;
+  padding: 24px 0 96px;
+}
+
+.proof-kicker {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  color: var(--gold-deep);
+  font: 500 12px / 1 var(--font-mono);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+.proof-title {
+  margin: 20px 0 0;
+  font-family: var(--font-display);
+  font-size: clamp(36px, 4.6vw, 72px);
+  font-weight: var(--display-weight);
+  letter-spacing: var(--display-tracking);
+  line-height: 1.05;
+}
+
+.proof-lead {
+  max-width: 34em;
+  margin: 18px 0 0;
+  color: var(--ink-dark-muted);
+  font-size: 19px;
+  line-height: 1.45;
+}
+
+/* Each block arrives with a fade and a 24px rise, once, as it comes into view. */
+.proof-rise {
+  opacity: 0;
+  translate: 0 24px;
+  transition:
+    opacity 480ms var(--ease-out),
+    translate 480ms var(--ease-out);
+}
+
+.proof-rise[data-seen='true'] {
+  opacity: 1;
+  translate: 0 0;
+}
+
+/* One line of plain words: waiting, a failure, or a sentence under a table. */
+.proof-said {
+  max-width: 44em;
+  margin: 24px 0 0;
+  color: var(--ink-dark-muted);
+  font-size: 17px;
+  line-height: 1.5;
+}
+
+.proof a,
+.proof-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-dark);
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--gold-deep);
+  text-underline-offset: 3px;
+  cursor: pointer;
+  transition: color 180ms ease;
+}
+
+.proof a:hover,
+.proof-link:hover {
+  color: var(--gold-deep);
+}
+
+/* The number */
+.proof-stage {
+  margin-top: 40px;
+  padding: clamp(28px, 4vw, 48px);
+  border-radius: var(--radius-stage);
+  background: radial-gradient(110% 80% at 50% 30%, #4a1420 0%, #2c0f17 45%, #16090c 85%);
+  color: var(--ink);
+}
+
+.proof-figure {
+  display: block;
+  color: var(--gold);
+  font-family: var(--font-display);
+  font-size: clamp(64px, 9vw, 128px);
+  font-weight: var(--display-weight);
+  letter-spacing: var(--display-tracking);
+  /* Every digit the same width, so the figure holds still while it counts. */
+  font-variant-numeric: tabular-nums;
+  line-height: 0.9;
+}
+
+.proof-sentence {
+  margin: 20px 0 0;
+  color: var(--ink-muted);
+  font-size: 19px;
+  line-height: 1.4;
+}
+
+.proof-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px 32px;
+  margin: 36px 0 0;
+}
+
+.proof-facts dt {
+  color: var(--gold);
+  font: 500 11px / 1 var(--font-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.proof-facts dd {
+  margin: 10px 0 0;
+  color: var(--ink);
+  font-size: 17px;
+  line-height: 1.4;
+}
+
+.proof-counting {
+  margin: 24px 0 0;
+  color: var(--ink-muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+/* The sections on paper */
+.proof-part {
+  margin-top: 56px;
+  padding-top: 28px;
+  border-top: 1px solid var(--paper-line);
+}
+
+.proof-h2 {
+  margin: 0 0 18px;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+}
+
+.proof-h3 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+}
+
+.proof-how {
+  max-width: 44em;
+  margin: 0;
+  padding-left: 1.6em;
+  /* The page's base styles strip list numbers, and this list is numbered. */
+  list-style: decimal;
+  font-size: 17px;
+  line-height: 1.6;
+}
+
+.proof-how li {
+  padding-left: 6px;
+}
+
+.proof-how li + li {
+  margin-top: 10px;
+}
+
+.proof-how li::marker {
+  color: var(--gold-deep);
+  font-family: var(--font-mono);
+}
+
+.proof-chain {
+  margin-top: 36px;
+}
+
+.proof-chain-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+}
+
+.proof-note {
+  margin: 0;
+  color: var(--ink-dark-muted);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.proof-chain .proof-said {
+  margin-top: 16px;
+}
+
+/* A ledger: one opening or one stock to a row. */
+.proof-table {
+  width: 100%;
+  margin: 20px 0 0;
+  border-top: 1px solid var(--ink-dark);
+  border-collapse: collapse;
+  font-size: 15px;
+  text-align: left;
+}
+
+.proof-table th,
+.proof-table td {
+  padding: 14px 12px;
+  border-bottom: 1px solid var(--paper-line);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.proof-table th {
+  color: var(--ink-dark-muted);
+  font: 500 11px / 1 var(--font-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.proof-mono {
+  font-family: var(--font-mono);
+  font-size: 14px;
+}
+
+.proof-block {
+  color: var(--ink-dark-muted);
+}
+
+.proof-who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.proof-last {
+  white-space: nowrap;
+}
+
+.proof-chip {
+  padding: 5px 9px;
+  border-radius: 6px;
+  font: 600 11px / 1 var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.proof-chip[data-tone='back'],
+.proof-chip[data-tone='over'] {
+  background: rgba(26, 16, 18, 0.07);
+  color: var(--ink-dark-muted);
+}
+
+.proof-chip[data-tone='covered'] {
+  background: rgba(63, 184, 166, 0.18);
+  color: #1c6a5f;
+}
+
+.proof-chip[data-tone='short'] {
+  background: rgba(196, 106, 134, 0.14);
+  color: #8a3552;
+}
+
+/* Said to a screen reader and kept off the page. */
+.proof-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The team's wallets: the address in full, what the wallet is for, and the chains it is on. */
+.proof-team {
+  margin: 24px 0 0;
+  padding: 0;
+  border-top: 1px solid var(--ink-dark);
+  list-style: none;
+}
+
+.proof-team li {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 0.6fr);
+  gap: 8px 24px;
+  padding: 14px 12px;
+  border-bottom: 1px solid var(--paper-line);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.proof-address {
+  overflow-wrap: anywhere;
+  font: 400 14px / 1.5 var(--font-mono);
+}
+
+.proof-where {
+  color: var(--ink-dark-muted);
+}
+
+.proof-end {
+  margin-top: 48px;
+}
+
+.proof-foot {
+  max-width: 44em;
+  margin: 0;
+  color: var(--ink-dark-muted);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+@media (max-width: 1023px) {
+  .proof {
+    padding: 12px 12px 64px;
+  }
+}
+
+@media (max-width: 599px) {
+  .proof-facts {
+    flex-direction: column;
+    gap: 20px;
+  }
+
+  /* Each ledger row becomes a small card: the first cell and the last on one line, then a label and value to a line. */
+  .proof-table,
+  .proof-table tbody,
+  .proof-table tr,
+  .proof-table td {
+    display: block;
+  }
+
+  .proof-table {
+    border-top: 0;
+  }
+
+  .proof-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .proof-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    margin-top: 12px;
+    padding: 8px 14px;
+    border: 1px solid var(--paper-line);
+    border-radius: 12px;
+    background: var(--paper-raised);
+  }
+
+  .proof-table td {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 8px 0;
+    border: 0;
+  }
+
+  .proof-table td::before {
+    flex: none;
+    color: var(--ink-dark-muted);
+    font: 500 11px / 1 var(--font-mono);
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    content: attr(data-label);
+  }
+
+  .proof-table td:not([data-label])::before {
+    content: none;
+  }
+
+  .proof-table .proof-who {
+    justify-content: flex-end;
+    text-align: right;
+  }
+
+  .proof-table tr > .proof-first {
+    grid-column: 1;
+    grid-row: 1;
+    font-weight: 600;
+  }
+
+  .proof-table tr > .proof-last {
+    grid-column: 2;
+    grid-row: 1;
+    justify-content: flex-end;
+  }
+
+  .proof-team li {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 14px 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .proof-rise {
+    opacity: 1;
+    translate: none;
+    transition: none;
+  }
+
+  .proof a,
+  .proof-link {
+    transition: none;
+  }
+}
