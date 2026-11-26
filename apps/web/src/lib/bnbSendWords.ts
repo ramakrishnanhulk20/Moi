@@ -47,6 +47,9 @@ export const BNB_NO_BALANCES_WORDS = 'Moi could not read your balances on BNB Ch
 /** The button on a checked BNB Chain gift. It starts the run. */
 export const BNB_SEND_WORDS = 'Send it'
 
+/** The line shown while the page reads the wallet of a BNB Chain gift. Reading asks the wallet for nothing. */
+export const BNB_CHECKING_WORDS = 'Moi is checking your wallet holds enough USDT and BNB for this gift. Nothing is spent by checking.'
+
 /** The sender's own words for the dollars they pay, in the checked gift and the preview: `$25 in USDT`. */
 export const usdtText = (dollars: string): string => `${dollars} in USDT`
 

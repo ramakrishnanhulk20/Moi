@@ -1,4 +1,4 @@
-import { BNB_SEND_WORDS, bnbStopWords, usdtText } from '@/lib/bnbSendWords.ts'
+import { bnbStopWords, usdtText } from '@/lib/bnbSendWords.ts'
 import type { BnbStop } from '@/lib/bnbSendRun.ts'
 import { sharesText } from '@/lib/giftView.ts'
 import type { SendStopped } from '@/lib/sendRun.ts'
@@ -107,7 +107,7 @@ export function CheckedBnbGift({ name, total, shares, busy, onSend }: { name: st
         </div>
       </dl>
       <button type="button" className="btn btn-gold" disabled={busy} onClick={onSend}>
-        {BNB_SEND_WORDS}
+        Send this {dollarsText(total)} gift
       </button>
       <p className="send-checked-said">The gift&rsquo;s link is made in this browser, so keep this tab open until the link shows.</p>
     </div>

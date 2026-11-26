@@ -4,11 +4,12 @@ import type { GiftRoute } from '@moi/base/link'
 import type { SendStep } from '@moi/bnb/client/send'
 import type { WalletSigner } from '@moi/bnb/client/x402'
 import { usePrivy } from '@privy-io/react-auth'
-import { useEffect, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { formatUnits, getAddress, type Hex } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { OwnWallet } from '@/components/wallet/OwnWallet.tsx'
 import { usePayingWallet } from '@/components/wallet/usePayingWallet.ts'
+import { AUTO_CHECK_PAUSE_MS, shouldAutoCheck } from '@/lib/autoCheck.ts'
 import { bnbAfford, readBnbBalances, usdtForDollars } from '@/lib/bnbAfford.ts'
 import { BNB_CHAIN_ID, bnbReader } from '@/lib/bnbChain.ts'
 import { bnbPorts, bnbStore, recoverBnbGift, runBnbSend, type BnbSendOutcome, type BnbStop } from '@/lib/bnbSendRun.ts'
@@ -16,6 +17,7 @@ import {
   BNB_AFFORD_WORDS,
   BNB_BASE_ONLY_WORDS,
   BNB_CHAIN_NAME,
+  BNB_CHECKING_WORDS,
   BNB_NO_BALANCES_WORDS,
   BNB_NO_PRICE_WORDS,
   BNB_WALLET_WORDS,
@@ -57,6 +59,7 @@ const FRESH_ROOM = 150n
 
 const LOST_TOUCH: RefusalWords = { text: 'This page lost touch with Moi before it heard back. Nothing was spent. Try again.', again: true }
 const NO_CLOCK: RefusalWords = { text: 'The chain did not answer, so the gift could not be timed. Nothing was spent. Try again in a minute.', again: true }
+const CHECK_BROKE: RefusalWords = { text: 'Moi could not finish checking this gift. Nothing was spent.', again: true }
 const NO_COUNT: RefusalWords = { text: 'The chain did not answer, so the shares in this gift could not be counted. Nothing was spent. Try again in a minute.', again: true }
 const WONT_SWITCH: RefusalWords = { text: 'Your wallet did not switch to the chain this stock is on. Nothing was spent. Switch it there and try again.', again: true }
 const NO_WALLET: RefusalWords = { text: 'Your wallet could not be reached. Nothing was spent. Open your wallet, or connect it again, and try again.', again: true }
@@ -158,6 +161,8 @@ function Steps({ stock, total, people, note, waitSeconds, agreed, held, formKey,
   const { wallet, ready: walletsReady, connect, drop, lastDropped } = usePayingWallet()
   const [checking, setChecking] = useState(false)
   const [refusal, setRefusal] = useState<RefusalWords | null>(null)
+  // The form and wallet whose last check was refused. That refusal is shown once and not asked again for the same key.
+  const [triedKey, setTriedKey] = useState<string | null>(null)
   const [checked, setChecked] = useState<Checked | null>(null)
   const [bnbChecked, setBnbChecked] = useState<BnbChecked | null>(null)
   const [run, setRunState] = useState<Run>(IDLE)
@@ -192,6 +197,8 @@ function Steps({ stock, total, people, note, waitSeconds, agreed, held, formKey,
 
   // Closing the tab while a wallet is signing cannot lose the gift, but it does leave it half made.
   const sending = run.phase === 'sending' || bnbRun.phase === 'sending'
+  // A stopped or finished run owns the screen too, so nothing is checked behind it.
+  const running = run.phase !== 'idle' || bnbRun.phase !== 'idle'
   useEffect(() => {
     if (!sending) return undefined
     const warn = (event: BeforeUnloadEvent) => event.preventDefault()
@@ -201,6 +208,8 @@ function Steps({ stock, total, people, note, waitSeconds, agreed, held, formKey,
 
   // The wallet that pays is the sender's own, never one Moi made: the money in a gift never passes through Moi.
   const walletAddress = wallet === null ? null : getAddress(wallet.address)
+  // What a check is for: the form as the sender has filled it, and the wallet that pays.
+  const key = `${formKey}|${walletAddress}`
   // A check was priced for one sender. When the paying wallet changes, it and any refusal that came with it go.
   const [pricedFor, setPricedFor] = useState(walletAddress)
   if (pricedFor !== walletAddress) {
@@ -209,22 +218,32 @@ function Steps({ stock, total, people, note, waitSeconds, agreed, held, formKey,
     setBnbChecked(null)
     setRefusal(null)
   }
+  // Any change to the form or the wallet is a new gift to check, so the old refusal and the note that it was tried go.
+  const [seenKey, setSeenKey] = useState(key)
+  if (seenKey !== key) {
+    setSeenKey(key)
+    setRefusal(null)
+    setTriedKey(null)
+  }
+  // A check that is still running reads this to find out whether the form moved on while it waited.
+  const liveKey = useRef(key)
+  useEffect(() => {
+    liveKey.current = key
+  })
   // The newcomer path is for Base's main network, and a wallet on it is either none yet or the passkey wallet.
   const onBase = stock?.chainId === BASE_MAINNET
   const onBnb = stock?.bnb === true
   const passkey = wallet !== null && wallet.walletClientType === PASSKEY_WALLET
   const sponsor = useSponsor(onBase && (wallet === null || passkey), walletAddress, run.phase === 'idle')
 
-  if (!ready || !walletsReady) {
-    return (
-      <p className="send-status" role="status">
-        Getting wallets ready.
-      </p>
-    )
-  }
+  const bnbPriced = stock?.bnb !== true || stock.priceUsd8 !== null
+  // The Base passkey wallet is a Base account: it cannot send on BNB Chain, so it is told so before anything is checked.
+  const baseOnly = onBnb && passkey
+  const canCheck = stock !== undefined && total !== undefined && agreed && bnbPriced && !baseOnly
+  const checkedKey = (onBnb ? bnbChecked : checked)?.formKey ?? null
 
-  const current = checked !== null && checked.formKey === `${formKey}|${walletAddress}` ? checked : null
-  const currentBnb = bnbChecked !== null && bnbChecked.formKey === `${formKey}|${walletAddress}` ? bnbChecked : null
+  const current = checked !== null && checked.formKey === key ? checked : null
+  const currentBnb = bnbChecked !== null && bnbChecked.formKey === key ? bnbChecked : null
 
   const onEvent = (event: SendEvent) => {
     setRunState((now) => (now.phase === 'sending' ? { ...now, sheet: applyEvent(now.sheet ?? newSheet('plain'), event) } : now))
@@ -279,14 +298,21 @@ function Steps({ stock, total, people, note, waitSeconds, agreed, held, formKey,
     }
   }
 
-  const check = async () => {
+  const runCheck = async () => {
     if (stock === undefined || total === undefined || walletAddress === null) return
+    // The sender can change the form or the wallet while this waits. Its answer is then for a gift that is no longer
+    // on the page, so it is dropped, and the page checks the new one.
+    const stale = () => liveKey.current !== key
     setChecking(true)
     setRefusal(null)
+    setTriedKey(null)
     setChecked(null)
     setBnbChecked(null)
     const fail = (words: RefusalWords) => {
-      setRefusal(words)
+      if (!stale()) {
+        setRefusal(words)
+        setTriedKey(key)
+      }
       setChecking(false)
     }
     if (stock.bnb === true) {
@@ -299,7 +325,7 @@ function Steps({ stock, total, people, note, waitSeconds, agreed, held, formKey,
         return fail({ text: BNB_NO_BALANCES_WORDS, again: true })
       }
       if (answer !== 'ok') return fail({ text: BNB_AFFORD_WORDS[answer], again: true })
-      setBnbChecked({ formKey: `${formKey}|${walletAddress}`, stock, total, shares: sharesForUsdc(total, stock.priceUsd8) })
+      if (!stale()) setBnbChecked({ formKey: key, stock, total, shares: sharesForUsdc(total, stock.priceUsd8) })
       setChecking(false)
       return
     }
@@ -326,9 +352,49 @@ function Steps({ stock, total, people, note, waitSeconds, agreed, held, formKey,
     const intent = await intentOf(ask, vault)
     const result = await priced(ask, intent)
     if ('text' in result) return fail(result)
-    setChecked({ formKey: `${formKey}|${walletAddress}`, stock, ask, intent, bundle: result.bundle, counts: result.counts, moved: false })
-    onExact({ formKey, shares: sharesText(result.counts.each, STOCK_DECIMALS) })
+    if (!stale()) {
+      setChecked({ formKey: key, stock, ask, intent, bundle: result.bundle, counts: result.counts, moved: false })
+      onExact({ formKey, shares: sharesText(result.counts.each, STOCK_DECIMALS) })
+    }
     setChecking(false)
+  }
+
+  // A check that breaks unexpectedly must not leave the page saying it is still checking, with nothing to press.
+  const check = async () => {
+    try {
+      await runCheck()
+    } catch {
+      setChecking(false)
+      if (liveKey.current === key) {
+        setRefusal(CHECK_BROKE)
+        setTriedKey(key)
+      }
+    }
+  }
+
+  const checkAgain = () => {
+    setTriedKey(null)
+    void check()
+  }
+
+  // The check starts on its own once the form has sat still for a moment. It reads the latest form, so the timer
+  // below restarts only when the key or the state around it changes, not on every render.
+  const startCheck = useEffectEvent(() => {
+    void check()
+  })
+  useEffect(() => {
+    const walletReady = ready && walletsReady && walletAddress !== null
+    if (!shouldAutoCheck({ canCheck, walletReady, busy: checking || running, key, checkedKey, triedKey })) return undefined
+    const timer = setTimeout(() => startCheck(), AUTO_CHECK_PAUSE_MS)
+    return () => clearTimeout(timer)
+  }, [ready, walletsReady, walletAddress, canCheck, checking, running, key, checkedKey, triedKey])
+
+  if (!ready || !walletsReady) {
+    return (
+      <p className="send-status" role="status">
+        Getting wallets ready.
+      </p>
+    )
   }
 
   const send = async (start: Checked) => {
@@ -539,12 +605,6 @@ function Steps({ stock, total, people, note, waitSeconds, agreed, held, formKey,
     )
   }
 
-  const bnbPriced = stock?.bnb !== true || stock.priceUsd8 !== null
-  // The Base passkey wallet is a Base account: it cannot send on BNB Chain, so it is told so before anything is checked.
-  const baseOnly = onBnb && passkey
-  const canCheck = stock !== undefined && total !== undefined && agreed && bnbPriced && !baseOnly
-  const checkShown = onBnb ? currentBnb !== null : current !== null
-
   return (
     <div className="send-wallet">
       {unfinished}
@@ -560,22 +620,27 @@ function Steps({ stock, total, people, note, waitSeconds, agreed, held, formKey,
       </p>
       {baseOnly ? <p className="send-said">{BNB_BASE_ONLY_WORDS}</p> : null}
       {onBase && passkey && walletAddress !== null ? <Newcomer key="newcomer" address={walletAddress} total={total} sponsor={sponsor} /> : null}
-      {checkShown ? null : (
-        <button type="button" className="btn btn-dark" disabled={!canCheck || checking} onClick={() => void check()}>
-          {checking ? 'Checking the gift' : total === undefined ? 'Check this gift' : `Check this ${dollarsText(total)} gift`}
-        </button>
-      )}
       <div role="status">
-        {checking ? (
-          onBnb ? null : (
-            <p className="send-said">Moi is pricing the gift and trying the purchase out. Nothing is spent by checking.</p>
-          )
-        ) : !canCheck && !baseOnly ? (
+        {!canCheck && !baseOnly ? (
           <p className="send-said">
             {stock === undefined ? 'Pick a stock first.' : total === undefined ? (held ?? 'Set the amount first.') : !agreed ? 'Tick the declaration first.' : BNB_NO_PRICE_WORDS}
           </p>
+        ) : checking ? (
+          <p className="send-said">{onBnb ? BNB_CHECKING_WORDS : 'Moi is pricing the gift and trying the purchase out. Nothing is spent by checking.'}</p>
         ) : null}
-        {refusal === null ? null : <p className="send-alert">{refusal.text}</p>}
+        {refusal === null ? null : (
+          <p className="send-alert">
+            {refusal.text}
+            {refusal.again ? (
+              <>
+                {' '}
+                <button type="button" className="send-link" onClick={checkAgain}>
+                  Check again
+                </button>
+              </>
+            ) : null}
+          </p>
+        )}
       </div>
       {currentBnb === null || !canCheck || !onBnb ? null : (
         <CheckedBnbGift name={currentBnb.stock.name} total={currentBnb.total} shares={currentBnb.shares} busy={checking} onSend={() => void sendBnb(currentBnb)} />
