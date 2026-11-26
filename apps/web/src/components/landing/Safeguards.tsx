@@ -152,8 +152,8 @@ function NoteCard() {
       </div>
       <h3 className="guard-title">A note only they can read.</h3>
       <p className="guard-text">
-        The note on a gift is locked on your device with the key inside the link. On the chain it is noise. Only
-        someone holding the link can read it.
+        A note to one friend is locked on your device with the key inside the link. On the chain it is noise.
+        Only someone holding the link can read it.
       </p>
     </Guard>
   )
