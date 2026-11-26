@@ -86,7 +86,7 @@ export function moiErrorText(code: string | null, table: Readonly<Record<string,
   return "Moi's server refused the request. Try again in a minute.";
 }
 
-const QUOTE_TEXT = {
+export const QUOTE_TEXT = {
   bad_request: "Moi could not read that gift request. Check the stock and the amount.",
   bad_stock: "That stock is not one Moi can gift.",
   bad_wallet: "Moi could not read your wallet address. Reconnect your wallet and try again.",
@@ -142,6 +142,7 @@ export type SendGiftErrorCode =
   | "wrap_refused"
   | "wrap_pending"
   | "gift_not_found"
+  | "batch_unproven"
   | "unexpected";
 
 /**
@@ -186,7 +187,7 @@ export type WrapStep = { kind: "wrap"; stage: "pay" | "settling"; fee: WrapFee }
 export type PendingGift = { senderAddress: Address; claimKey: Hex; sealedNote: Hex; createdAt: number; landsBefore: number };
 
 // The vault's own MIN_LIFETIME: createGift reverts when expiry < block.timestamp + 1 hour.
-const VAULT_MIN_LIFETIME_S = 3_600;
+export const VAULT_MIN_LIFETIME_S = 3_600;
 
 /**
  * The steps of sendGift, in order. A step that carries `tx` is yielded right before the wallet is
@@ -226,7 +227,7 @@ export type SendGiftDeps = Omit<WrapGiftDeps, "payTo"> & { vault: Address; payTo
 export type SendGiftInput = { stock: Address; usdAmount: string; note: string; expiryDays?: number };
 
 // The server quotes, builds and simulates upstream before it answers.
-const QUOTE_TIMEOUT_MS = 45_000;
+export const QUOTE_TIMEOUT_MS = 45_000;
 // One wrap request may wait 25 s on settlement and 25 s more on b402 (C49).
 const WRAP_TIMEOUT_MS = 60_000;
 const RECEIPT_TIMEOUT_MS = 180_000;
@@ -236,24 +237,24 @@ const SETTLE_WAIT_MS = 180_000;
 const MIN_RETRY_S = 2;
 const MAX_RETRY_S = 15;
 const DEFAULT_RETRY_S = 5;
-const MAX_EXPIRY_DAYS = 90;
-const DAY_SECONDS = 86_400n;
+export const MAX_EXPIRY_DAYS = 90;
+export const DAY_SECONDS = 86_400n;
 const BALANCE_READS = 3;
-const TX_HASH_TEXT = /^0x[0-9a-fA-F]{64}$/;
+export const TX_HASH_TEXT = /^0x[0-9a-fA-F]{64}$/;
 
-const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+export const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-type Stop = (code: SendGiftErrorCode, message: string) => SendGiftError;
-type FlowState = { held: string; giftId: bigint | null; claimKey: Hex | null };
+export type Stop = (code: SendGiftErrorCode, message: string) => SendGiftError;
+export type FlowState = { held: string; giftId: bigint | null; claimKey: Hex | null };
 
-function usableAddress(value: unknown): Address {
+export function usableAddress(value: unknown): Address {
   const address = getAddress(value as string);
   if (address === zeroAddress) throw new TypeError("zero address");
   return address;
 }
 
 // Token symbols come from the token contract, so they are cut to plain short text before a sentence holds them.
-function shown(symbol: string): string {
+export function shown(symbol: string): string {
   return symbol.replace(/[^\x20-\x7e]/g, "").slice(0, 16);
 }
 
@@ -272,7 +273,7 @@ function roundUpTo(amount: bigint, decimals: number, places: number): bigint {
   return ((amount + step - 1n) / step) * step;
 }
 
-function isUserRejection(err: unknown): boolean {
+export function isUserRejection(err: unknown): boolean {
   let node: unknown = err;
   for (let depth = 0; depth < 8 && typeof node === "object" && node !== null; depth += 1) {
     const { code, name } = node as { code?: unknown; name?: unknown };
@@ -284,7 +285,7 @@ function isUserRejection(err: unknown): boolean {
 
 // C12: whatever went wrong, an error that carries the claim key in any form is replaced, and
 // anything that is not already a typed refusal becomes one with what the sender holds.
-function typedError(err: unknown, state: FlowState): SendGiftError {
+export function typedError(err: unknown, state: FlowState): SendGiftError {
   const bare = state.claimKey?.slice(2).toLowerCase() ?? null;
   const unexpected = new SendGiftError("unexpected", "Something unexpected went wrong, so Moi stopped here.", state.held, state.giftId);
   if (!(err instanceof SendGiftError)) return unexpected;
@@ -398,11 +399,11 @@ async function sendApproval(
   return approved.allowed;
 }
 
-const addressText = z.custom<Address>((v) => typeof v === "string" && isAddress(v));
-const uintText = z.string().regex(/^(0|[1-9][0-9]{0,77})$/);
+export const addressText = z.custom<Address>((v) => typeof v === "string" && isAddress(v));
+export const uintText = z.string().regex(/^(0|[1-9][0-9]{0,77})$/);
 // A swap's calldata is a few KB; a far longer one is not a swap Moi built.
 const calldataText = z.custom<Hex>((v) => typeof v === "string" && v.length <= 32_768 && /^0x([0-9a-fA-F]{2})+$/.test(v));
-const handedTxSchema = z.strictObject({ to: addressText, data: calldataText, value: z.literal("0") });
+export const handedTxSchema = z.strictObject({ to: addressText, data: calldataText, value: z.literal("0") });
 const quoteReplySchema = z.discriminatedUnion("step", [
   z.strictObject({ ok: z.literal(true), step: z.literal("approve"), approveTx: handedTxSchema }),
   z.strictObject({
@@ -432,7 +433,7 @@ async function requestQuote(deps: SendGiftDeps, body: { stock: Address; usdAmoun
   return parsed.data;
 }
 
-async function balanceAt(client: PublicClient, token: Address, owner: Address, blockNumber?: bigint): Promise<bigint> {
+export async function balanceAt(client: PublicClient, token: Address, owner: Address, blockNumber?: bigint): Promise<bigint> {
   return client.readContract({ address: token, abi: erc20Abi, functionName: "balanceOf", args: [owner], ...(blockNumber === undefined ? {} : { blockNumber }) });
 }
 

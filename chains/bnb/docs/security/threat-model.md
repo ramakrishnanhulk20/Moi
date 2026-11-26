@@ -280,6 +280,8 @@ logs, the wallet provider or a sign-in redirect. Once the claim page reads it, t
 bar and lives only in that tab until the claim confirms. Then it is erased. Proof: run the full claim
 flow, Google sign-in included, through a recording proxy. Search every request URL, header and body for
 the key in hex, with and without 0x. Zero hits.
+On the one-confirmation path the key exists before any wallet prompt, and a wallet vendor's relay or
+bundler sees only the key's address, its proof and the sealed note.
 
 C13. No response under /g/ redirects to another origin. Nothing navigates the claim tab to another origin
 while the key is still in its URL.
@@ -342,7 +344,8 @@ C21. Every transaction Moi hands a sender is checked as if the sender had typed 
   unlimited. One exception, decided 26 November 2026: the website asks the vault approval for what arrived
   rounded up to 4 decimal places (at most 0.0001 token more), because wallets show the figure shortened
   and OKX makes the sender type it. GiftVault.sol:182 pulls exactly the gift amount from msg.sender, so the
-  spare allowance is usable only by the sender's own createGift
+  spare allowance is usable only by the sender's own createGift. On the one-confirmation path the vault
+  approval is exactly G, with no round-up, and the call list falls under C53
 - the swap's output token is the requested stock, and its recipient is the sender's own address
 - a minimum output within a stated slippage of the quote. The quote's reported minimum is checked
   against Moi's own floor, but the router's calldata is not decoded, so neither that minimum nor any
@@ -433,12 +436,16 @@ transaction cannot be registered first by anyone else. This keeps C3's one-key-o
 C33. No swap is handed to a sender until it passes the swap simulation check (wallet pays exactly the
 amount, gains at least the minimum of the requested stock, loses nothing else, gains no allowance) on
 current state. When an approval is still needed, the approval goes out alone and the swap is quoted
-again after it is mined.
+again after it is mined. This is unchanged for the plain path. On the one-confirmation path, when the
+router allowance already covers the gift, the server's Binance simulation of the swap still runs. When
+it is short, the swap reverts in a one-transaction simulation until the approval is mined, so the
+server hands out the approval and the swap together only after one eth_simulateV1 of the pair from the
+sender on Moi's node passes the same checks (batchSim.ts proveBuy). C61 adds the full-batch simulation.
 
 C34. Gas limits and gas prices in any transaction Moi sends or hands out come from Moi's own rule, never
 from an upstream response: a handed-out transaction carries no gas fields (the wallet estimates), and a
 transaction Moi sends uses max(upstream, eth_estimateGas) x 1.3 under a cap and the node's price under a
-ceiling.
+ceiling. A handed-out transaction includes every call in wallet_sendCalls: no gas fields, no paymaster.
 
 C35. A stored claim hash counts only while its transaction is pending or succeeded. A claim that reverted
 or was dropped while the gift is still Open may be retried: the relayer rebroadcasts the same signed
@@ -512,6 +519,7 @@ Permit2, retired with C24) to the same rule except the amount (sendApproval): on
 encodes back to the same bytes, on the same token, from the sender, with no value, on chain 56, to the
 same spender, for at least the amount Moi asked. More, up to unlimited, is the sender's own choice and
 carries on; less stops with approve_short. What Moi asks for is still exact (C21).
+On the one-confirmation path the chain's-copy match gives way to C56; the plain path is untouched.
 
 C49. Every hosted route carries the same body cap as http.ts (8 KB) and a function time limit above the
 work it does. The 150 seconds were first set for /api/wrap, which polled a b402 settlement; that route
@@ -529,6 +537,59 @@ senders can both sign nonce 0; a mark without the payer would call the second se
 C51. No gift sender, read from the vault through getAddress, uses more than a tenth of a UTC day's
 relayer cap; the share is reserved and given back with the global cap, and a store error refuses the
 claim. Judge claims are exempt.
+
+### Added for the one-confirmation send (26 November 2026)
+C52. A batch is offered only when the wallet's answer for chain 56, read by one parser, is atomic status
+supported or ready. Any error, other value or unknown shape means the plain path. wallet_sendCalls always
+carries atomicRequired true, from set to the quoted wallet, chainId 0x38, no gas fields and no capability
+Moi did not name (C34).
+
+C53. The call list is an output, checked like an input, exact and in order: [approve(EXPECTED_ROUTER,
+exact amount) on USDT, only when the allowance is short]; the swap, to EXPECTED_ROUTER, value 0;
+approve(vault, G) on the stock; createGift(stock, G, keyAddress, expiry, sealedNote, keyProof) on the
+vault. The page encodes every call except the swap from Moi's constants and the vault's own token list.
+No call targets the sender's own address or any other contract. Any mismatch stops the run before the
+wallet opens.
+
+C54. A batch makes a gift only from stock its own swap delivered: if the swap delivers less than G the
+whole batch reverts. createGift's exact pull proves this only when the sender held none of that stock
+beforehand, so the batch runs only when (i) the router calldata's own minimum is decoded and is at least
+minOut, or (ii) the sender's balance of that stock at quote time is zero. Otherwise the plain path. Test:
+the sender holds the stock and the swap is short, so the batch path is refused.
+
+C55. One value, one parse: minOut is parsed once into a bigint G, and that same G feeds the vault
+approval, createGift and the read-back. (No round-up on the batch path: the batch's approvals are typed
+by nobody unless the wallet offers an edit, and a lowered one reverts the whole batch.)
+
+C56. On the batch path no link exists until Moi's own node shows: a successful chain-56 receipt for a
+hash the wallet named; in it, a GiftCreated log emitted by the pinned vault (getAddress on both sides)
+for this sender and this key; and the vault's record of that gift: Open, from the wallet, in this stock,
+under this key, amount exactly G (the send.ts read-back rule, not Base's readBackGift, which checks
+less). This replaces C48's match on the batch path only; the plain path keeps C48.
+
+C57. Wallet replies are leads, not proof. Ids, statuses and receipts are capped in length and parsed.
+Success with no receipt, another chain, more than one transaction, or atomic false all count as "not
+proven", and the page reads claimKeyUsed and balances itself. A gift id from wallet logs is only a hint
+for C56.
+
+C58. The key is minted (C11), its proof signed and its record saved before wallet_sendCalls; if the save
+fails the wallet is never asked. On the batch path a key is let go only when the vault says it was never
+used and chain time is past landsBefore. A wallet "no" never shortens that wait (apps/web
+sendRecovery.ts STOPPED_WAIT must not apply to batch records).
+
+C59. One gift, at most one purchase in flight. The plain path follows a batch only after an EIP-5792
+code meaning nothing was sent (walletFault.ts), and starts from a fresh quote. After "unknown" or any
+other error the run stops as in flight.
+
+C60. Moi never builds, requests or names a 7702 authorization or delegate. If an upgrade happens it is
+the wallet's own prompt, and the page says so before the wallet opens. A vendor that calls the vault
+from its own address fails the key proof (GiftVault.sol:176) and the whole batch reverts.
+
+C61. The whole batch, run in order from the sender with no storage overrides, passes one eth_simulateV1
+on current state before the wallet opens. It must show exactly the USDT amount leaving, at least G
+arriving before createGift, vault liabilities rising by exactly G, the expected GiftCreated, and no
+allowance raised beyond the batch's own exact approvals. A node that refuses the method, or any failed
+check, means the plain path.
 
 ### The five general standards, applied to Moi
 1. Primitives over lists. Where Moi keeps a list, it is the only one, and its gaps are named here.

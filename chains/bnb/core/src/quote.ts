@@ -1,6 +1,7 @@
 import { getAddress, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
 import { z } from "zod";
 import { parseAmount } from "./amounts.ts";
+import { proveBuy, simulateBatch } from "./batchSim.ts";
 import { BuyRefusedError, planBuy, simulate, type SimulationResult } from "./buy.ts";
 import { readTokenInfo, USDT } from "./chain.ts";
 import { checkSwapSimulation } from "./checks.ts";
@@ -67,7 +68,25 @@ export type QuoteSwap = {
   priceUsd: string;
 };
 
-export type QuoteOk = QuoteApprove | QuoteSwap;
+/**
+ * For a wallet that sends calls in one batch: the exact USDT approval and the swap, handed out
+ * together only after both passed one eth_simulateV1 from this wallet on current state (C61, proven
+ * by batchSim.ts proveBuy). The page adds the vault approval and createGift itself. Every bigint is
+ * a decimal string, as on the swap step.
+ */
+export type QuoteBatch = {
+  ok: true;
+  step: "batch";
+  stock: Address;
+  usdAmount: string;
+  approveTx: HandedTx;
+  swapTx: HandedTx;
+  expectedOut: string;
+  minOut: string;
+  priceUsd: string;
+};
+
+export type QuoteOk = QuoteApprove | QuoteSwap | QuoteBatch;
 
 export type QuoteResponse = { status: 200; body: QuoteOk } | { status: number; body: { ok: false; error: QuoteErrorCode } };
 
@@ -77,6 +96,7 @@ const bodySchema = z.strictObject({
   stock: z.string().max(42),
   usdAmount: z.string().max(40),
   wallet: z.string().max(42),
+  batch: z.boolean().optional(),
 });
 
 const fail = (error: QuoteErrorCode): QuoteResponse => ({ status: STATUS[error], body: { ok: false, error } });
@@ -93,7 +113,7 @@ function errorCode(err: unknown): QuoteErrorCode {
  * size); `ctx` is the country and ISO 3166-2 region the hosting platform reports for the caller.
  * Checks, in order, and answers with the first that fails:
  * 1. the caller's place (403 restricted_place or unknown_place, C30);
- * 2. shape: exactly {stock, usdAmount, wallet} as strings (400);
+ * 2. shape: exactly {stock, usdAmount, wallet} as strings, plus an optional boolean `batch` (400);
  * 3. stock and wallet through getAddress, wallet not zero (400);
  * 4. the stock is in vault.listedTokens() read from chain (400 not_listed, C22);
  * 5. usdAmount through parseAmount with USDT decimals read from chain, from 1 USDT to
@@ -101,7 +121,13 @@ function errorCode(err: unknown): QuoteErrorCode {
  * 6. buy.ts planBuy: every C21 check on the approval and swap, and the price band (422
  *    quote_refused; 502 upstream_unavailable when the Web3 API fails).
  * When the wallet's allowance to the router is short, answers 200 {step: "approve", approveTx}
- * and nothing else; the client sends it, waits for it to be mined and asks again (C33).
+ * and nothing else; the client sends it, waits for it to be mined and asks again (C33). When the
+ * allowance is short and `batch` is true, the approval and the swap are first simulated together
+ * from the wallet on Moi's node (batchSim.ts simulateBatch); only when that passes proveBuy (all
+ * calls succeed, exactly the USDT amount leaves, at least minOut arrives, nothing else leaves, no
+ * other allowance) does it answer 200 {step: "batch", stock, usdAmount, approveTx, swapTx,
+ * expectedOut, minOut, priceUsd}. A node that refuses or times out, or a simulation that fails,
+ * gets the approve step instead, so the page falls back to separate steps.
  * Otherwise:
  * 7. the exact swap handed out is simulated for this wallet on current state and must pass
  *    checks.ts checkSwapSimulation: the wallet pays exactly the USDT amount, gains at least minOut
@@ -165,6 +191,31 @@ export async function handleQuote(
       // WHY (C33): a swap cannot be simulated while its approval is unmined, and an unsimulated
       // swap is never handed out, so the approval goes alone and the swap is quoted afresh after.
       const approveTx: HandedTx = { to: plan.approveTx.to, data: plan.approveTx.data, value: "0" };
+      if (shape.data.batch === true) {
+        // WHY (C61): Binance's simulation runs one transaction on current state, where this swap
+        // reverts for want of the approval, so the pair is proved together on Moi's own node.
+        const swapTx: HandedTx = { to: plan.swapTx.to, data: plan.swapTx.data, value: "0" };
+        const sim = await simulateBatch(deps.client, wallet, [
+          { to: approveTx.to, data: approveTx.data },
+          { to: swapTx.to, data: swapTx.data },
+        ]);
+        if (sim !== null && proveBuy(sim, { wallet, usdtAmount, stock, minOut: plan.minOut })) {
+          return {
+            status: 200,
+            body: {
+              ok: true,
+              step: "batch",
+              stock,
+              usdAmount: shape.data.usdAmount,
+              approveTx,
+              swapTx,
+              expectedOut: plan.expectedOut.toString(),
+              minOut: plan.minOut.toString(),
+              priceUsd: plan.referenceUsdPrice,
+            },
+          };
+        }
+      }
       return { status: 200, body: { ok: true, step: "approve", approveTx } };
     }
 

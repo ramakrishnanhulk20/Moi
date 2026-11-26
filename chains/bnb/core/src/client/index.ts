@@ -13,6 +13,7 @@ export type { BuiltPayment, PaymentRequired, Permit2Approval, WalletSigner } fro
 
 export { callMoi, errorCodeOf, moiErrorText, recoverPendingGift, sendGift, SendGiftError, wrapGift } from "./send.ts";
 export type {
+  AllowAmount,
   MoiApi,
   MoiReply,
   PendingGift,
@@ -24,6 +25,9 @@ export type {
   WrapGiftDeps,
   WrapStep,
 } from "./send.ts";
+
+export { batchAllowed, checkBatchCalls, sendGiftBatch } from "./batch.ts";
+export type { BatchCall, BatchOutcome, BatchStep, BatchWallet, PlainReason } from "./batch.ts";
 
 export { claimGift, ClaimFlowError, confirmClaimed, loadGift, readLinkFromLocation } from "./claim.ts";
 export type { ClaimFlowErrorCode, GiftView, LoadedGift } from "./claim.ts";

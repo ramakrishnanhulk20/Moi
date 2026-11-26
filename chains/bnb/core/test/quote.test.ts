@@ -1,9 +1,10 @@
 // Covers the /api/quote handler: the place gate, the vault token list, the amount range, the
-// approve-then-swap steps, the swap simulation gate (C33), the gas-free handed-out transactions
-// (C34) and the mapping of every failure to a fixed code. Not covered here: the live Web3 API and
-// RPC (a fake api replays the recorded live 1 USDT to NVDAB responses and a simulation built for
-// the fixture wallet), what changes on chain between the simulation and the wallet's signature,
-// and the HTTP layer's body cap.
+// approve-then-swap steps, the swap simulation gate (C33), the batch step proven on Moi's node
+// (C61), the gas-free handed-out transactions (C34) and the mapping of every failure to a fixed
+// code. Not covered here: the live Web3 API and RPC (a fake api replays the recorded live 1 USDT to
+// NVDAB responses, a simulation built for the fixture wallet and a scripted eth_simulateV1 answer),
+// what changes on chain between the simulation and the wallet's signature, and the HTTP layer's
+// body cap.
 import { readFileSync } from "node:fs";
 import {
   createPublicClient,
@@ -21,6 +22,7 @@ import { NVDAB, USDT } from "../src/chain.ts";
 import { EXPECTED_ROUTER } from "../src/checks.ts";
 import { handleQuote } from "../src/quote.ts";
 import { Web3ApiError, type ApiPath, type Web3Api } from "../src/web3api.ts";
+import { answerSimulateV1, approvalLog, POOL, rawCall, transferLog, type SimAnswer } from "./batch-chain.ts";
 
 const fx = JSON.parse(readFileSync(new URL("./fixtures/plan-buy.json", import.meta.url), "utf8"));
 const VAULT = getAddress("0x5fbdb2315678afecb367f032d93f642f64180aa3");
@@ -40,14 +42,18 @@ const SEL = {
   listedTokens: toFunctionSelector("listedTokens()"),
 };
 
-function fakeClient(opts: { listed?: string[]; broken?: boolean; allowance?: bigint } = {}) {
-  const counter = { requests: 0 };
+function fakeClient(opts: { listed?: string[]; broken?: boolean; allowance?: bigint; simulate?: SimAnswer } = {}) {
+  const counter = { requests: 0, simulations: [] as unknown[] };
   const transport = custom(
     {
       async request({ method, params }: { method: string; params?: unknown }) {
         counter.requests += 1;
         if (opts.broken) throw new Error("node is down");
         if (method === "eth_chainId") return "0x38";
+        if (method === "eth_simulateV1" && opts.simulate !== undefined) {
+          counter.simulations.push(params);
+          return answerSimulateV1(params, opts.simulate);
+        }
         if (method !== "eth_call") throw new Error(`unexpected ${method}`);
         const call = (params as [{ to?: string; data?: string; input?: string }])[0];
         const sel = (call.data ?? call.input ?? "").slice(0, 10);
@@ -244,5 +250,92 @@ describe("handleQuote", () => {
     const dead = await handleQuote({ api: fakeApi().api, client: fakeClient({ broken: true }).client, vault: VAULT }, body(), IN);
     expect(dead).toEqual({ status: 502, body: { ok: false, error: "chain_unavailable" } });
     expect(JSON.stringify([upstream, refused, dead])).not.toContain("secret");
+  });
+});
+
+// Moi's node answering the fixture's approval and swap together: the approval, then a swap that
+// takes the USDT (announcing the spent allowance as Binance-Peg USDT does) and delivers `deliver`.
+function nodeBuying(deliver: bigint): SimAnswer {
+  return async (calls) =>
+    calls.map((call, i) => {
+      const swap = getAddress(call.to) === EXPECTED_ROUTER;
+      const logs = swap
+        ? [transferLog(getAddress(USDT), call.from, EXPECTED_ROUTER, ONE_USDT), approvalLog(getAddress(USDT), call.from, EXPECTED_ROUTER, 0n), transferLog(STOCK, POOL, call.from, deliver)]
+        : [approvalLog(getAddress(USDT), call.from, EXPECTED_ROUTER, ONE_USDT)];
+      return rawCall({ ok: true, returnData: swap ? "0x" : encodeAbiParameters([{ type: "uint256" }], [1n]), logs, gasUsed: swap ? 310_000n : 46_000n }, i);
+    });
+}
+
+describe("handleQuote with batch: true", () => {
+  const short = ONE_USDT - 1n;
+
+  it("answers step batch with the exact approval and the swap only after both pass one simulation on Moi's node", async () => {
+    const { api, posts } = fakeApi();
+    const { client, counter } = fakeClient({ allowance: short, simulate: nodeBuying(EXPECTED_OUT) });
+    const res = await handleQuote({ api, client, vault: VAULT }, body({ batch: true }), IN);
+    expect(res).toEqual({
+      status: 200,
+      body: {
+        ok: true,
+        step: "batch",
+        stock: STOCK,
+        usdAmount: "1",
+        approveTx: { to: getAddress(USDT), data: fx.approve[0].data, value: "0" },
+        swapTx: { to: EXPECTED_ROUTER, data: fx.swap.tx.data, value: "0" },
+        expectedOut: EXPECTED_OUT.toString(),
+        minOut: MIN_OUT.toString(),
+        priceUsd: "239.27000000",
+      },
+    });
+    // The pair was simulated from the wallet in that order; Binance's one-transaction simulation
+    // was not asked, because the swap reverts there until the approval is mined.
+    expect(counter.simulations).toHaveLength(1);
+    const [sim] = counter.simulations as [[{ blockStateCalls: { calls: { from: string; to: string; data: string }[] }[] }, string]];
+    expect(sim[1]).toBe("latest");
+    expect(sim[0].blockStateCalls[0]!.calls.slice(0, 2).map((c) => [getAddress(c.from), getAddress(c.to), c.data])).toEqual([
+      [getAddress(fx.wallet), getAddress(USDT), fx.approve[0].data],
+      [getAddress(fx.wallet), EXPECTED_ROUTER, fx.swap.tx.data],
+    ]);
+    expect(posts).toHaveLength(0);
+    // C34: no gas field anywhere, and each handed-out transaction is only to, data and value.
+    expect(keysIn(res.body).filter((k) => /gas/i.test(k))).toEqual([]);
+    if (!res.body.ok || res.body.step !== "batch") throw new Error("not a batch");
+    expect(Object.keys(res.body.approveTx).sort()).toEqual(["data", "to", "value"]);
+    expect(Object.keys(res.body.swapTx).sort()).toEqual(["data", "to", "value"]);
+  });
+
+  it("answers the approve step instead when the node refuses eth_simulateV1", async () => {
+    const refusing: SimAnswer = async () => {
+      throw Object.assign(new Error("the method eth_simulateV1 does not exist/is not available"), { code: -32601 });
+    };
+    const res = await handleQuote({ api: fakeApi().api, client: fakeClient({ allowance: short, simulate: refusing }).client, vault: VAULT }, body({ batch: true }), IN);
+    expect(res).toEqual({ status: 200, body: { ok: true, step: "approve", approveTx: { to: getAddress(USDT), data: fx.approve[0].data, value: "0" } } });
+  });
+
+  it("answers the approve step instead when the simulation delivers less than minOut", async () => {
+    const { client, counter } = fakeClient({ allowance: short, simulate: nodeBuying(MIN_OUT - 1n) });
+    const res = await handleQuote({ api: fakeApi().api, client, vault: VAULT }, body({ batch: true }), IN);
+    expect(res.body).toMatchObject({ ok: true, step: "approve" });
+    expect(counter.simulations).toHaveLength(1);
+  });
+
+  it("leaves the answer unchanged without batch, with batch false, and when the allowance is not short", async () => {
+    for (const extra of [{}, { batch: false }]) {
+      const { client, counter } = fakeClient({ allowance: short, simulate: nodeBuying(EXPECTED_OUT) });
+      const res = await handleQuote({ api: fakeApi().api, client, vault: VAULT }, body(extra), IN);
+      expect(res).toEqual({ status: 200, body: { ok: true, step: "approve", approveTx: { to: getAddress(USDT), data: fx.approve[0].data, value: "0" } } });
+      expect(counter.simulations).toHaveLength(0);
+    }
+    const { api, posts } = fakeApi();
+    const swap = await handleQuote({ api, client: fakeClient({ allowance: ONE_USDT, simulate: nodeBuying(EXPECTED_OUT) }).client, vault: VAULT }, body({ batch: true }), IN);
+    expect(swap.body).toMatchObject({ ok: true, step: "swap" });
+    expect(posts.map((p) => p.path)).toEqual(["/api/v1/dex/pre-transaction/simulate"]);
+  });
+
+  it("refuses a batch field that is not a boolean", async () => {
+    const deps = { api: fakeApi().api, client: fakeClient().client, vault: VAULT };
+    for (const batch of ["true", 1, null]) {
+      expect((await handleQuote(deps, body({ batch }), IN)).body).toEqual({ ok: false, error: "bad_request" });
+    }
   });
 });
