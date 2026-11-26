@@ -1,17 +1,17 @@
-import { recoverPendingGift, sendGift, SendGiftError, wrapGift, type PendingGift, type SendGiftErrorCode, type SendStep, type WrapStep } from '@moi/bnb/client/send'
+import { recoverPendingGift, sendGift, SendGiftError, type PendingGift, type SendGiftErrorCode, type SendStep } from '@moi/bnb/client/send'
 import type { WalletSigner } from '@moi/bnb/client/x402'
-import { parseGiftId, parseLink } from '@moi/bnb/gift'
+import { parseLink } from '@moi/bnb/gift'
 import { formatUnits, getAddress, type Address, type Hex, type PublicClient } from 'viem'
 import { DOLLAR_PLACES, bnbAfford, readBnbBalances, usdtForDollars, type BnbAffordance } from './bnbAfford.ts'
 import { BNB_CHAIN_ID, BNB_VAULT, WRAP_PAY_TO, bnbReader } from './bnbChain.ts'
 import { bnbGiftLink } from './bnbLink.ts'
 import { STOPPED_WAIT } from './sendRecovery.ts'
-import { dropMaking, finishMaking, keepMaking, markWrapped, patchMaking, storageWorks, type MakingGift, type SentGift } from './sentGifts.ts'
+import { dropMaking, finishMaking, keepMaking, patchMaking, storageWorks, type MakingGift } from './sentGifts.ts'
 
 // A BNB Chain gift from the sender's own wallet. The BNB core's send code builds, checks and orders every call
 // and every payment; this file only drives it and keeps the browser's records in step with it. The order is
-// fixed by the claim key: it is saved before the wallet is asked to make the gift, the gift goes on the sent list
-// before the link is shown, and the wrap is recorded only once Moi's server has settled it.
+// fixed by the claim key: it is saved before the wallet is asked to make the gift, and the gift goes on the sent
+// list before the link is shown. A gift is finished the moment its link exists: Moi pays the fee to open it.
 
 /** The browser's records, as the run uses them. Each call answers whether the browser kept the change. */
 export type BnbStore = Readonly<{
@@ -20,7 +20,6 @@ export type BnbStore = Readonly<{
   /** The wallet refused the gift's own call: the key is let go later, once the chain says it was never used. */
   stopped: (claimKey: Hex, at: number) => boolean
   finish: (making: MakingGift, giftId: bigint) => boolean
-  wrapped: (giftId: bigint) => boolean
   drop: (claimKey: Hex) => boolean
 }>
 
@@ -29,8 +28,7 @@ export const bnbStore: BnbStore = {
   works: storageWorks,
   keep: keepMaking,
   stopped: (claimKey, at) => patchMaking(claimKey, { stoppedAt: at }),
-  finish: (making, giftId) => finishMaking(making, giftId, false),
-  wrapped: (giftId) => markWrapped(BNB_CHAIN_ID, giftId.toString()),
+  finish: (making, giftId) => finishMaking(making, giftId),
   drop: dropMaking,
 }
 
@@ -41,7 +39,7 @@ export type BnbPorts = Readonly<{
   fetch: typeof fetch
   /** The page's own origin: Moi's API is asked there, and gift links are written for it. */
   origin: string
-  /** Milliseconds since the epoch. Times only the wait on a wrap's settlement. */
+  /** Milliseconds since the epoch. The core's send code asks for a clock; nothing in a run waits on it. */
   now: () => number
   sleep?: (ms: number) => Promise<void>
   store: BnbStore
@@ -58,9 +56,6 @@ export type BnbSendInput = Readonly<{ stock: Address; ticker: string; name: stri
 /** Why a run stopped, in the core's words, and what the sender holds at that moment. */
 export type BnbStop = Readonly<{ code: SendGiftErrorCode | 'no_storage'; message: string; stillHeld: string }>
 
-/** How a wrap ended. `marked` is false when it was paid but the browser would not record it. */
-export type BnbWrapOutcome = Readonly<{ kind: 'wrapped'; txHash: Hex; marked: boolean }> | Readonly<{ kind: 'unwrapped'; stop: BnbStop }>
-
 /**
  * How a run ended. 'short': the wallet cannot pay for the whole gift, so nothing was asked of it. 'stopped': no
  * link exists; `keySaved` says a key is saved that recoverBnbGift may still turn into a gift. 'sent': the gift is
@@ -70,7 +65,7 @@ export type BnbWrapOutcome = Readonly<{ kind: 'wrapped'; txHash: Hex; marked: bo
 export type BnbSendOutcome =
   | Readonly<{ kind: 'short'; answer: Exclude<BnbAffordance, 'ok'> }>
   | Readonly<{ kind: 'stopped'; stop: BnbStop; keySaved: boolean }>
-  | Readonly<{ kind: 'sent'; giftId: bigint; link: string; kept: boolean; wrap: BnbWrapOutcome }>
+  | Readonly<{ kind: 'sent'; giftId: bigint; link: string; kept: boolean }>
 
 /** What looking for a saved key came to, as Base's settleMaking answers. */
 export type BnbRecovery =
@@ -103,6 +98,7 @@ function coreDeps(ports: BnbPorts) {
     // reader is the same object at run time.
     publicClient: ports.reader as unknown as Parameters<typeof sendGift>[0]['publicClient'],
     vault: BNB_VAULT,
+    // The BNB core's sendGift still requires a payee until its wrap is removed; this run stops at link-ready, so nothing is ever paid to it.
     payTo: WRAP_PAY_TO,
     now: ports.now,
     ...(ports.sleep === undefined ? {} : { sleep: ports.sleep }),
@@ -144,12 +140,13 @@ function makingOf(input: BnbSendInput, pending: PendingGift): MakingGift {
 
 /**
  * Makes a BNB Chain gift. First, with nothing signed: the browser must keep records, and the wallet must hold the
- * USDT, a 5-cent wrap and the BNB for fees (bnbAfford). Then the core's sendGift runs, and `onStep` hears each of
- * its steps in its order, unchanged except that link-ready and done carry the /g/bnb link in place of the core's
- * first-form one. Around them: key-pending is saved before `onStep` hears it and before the core may ask for the
- * gift's own call (if the browser will not keep it, the run stops there); link-ready puts the gift on the sent list
- * as unwrapped before `onStep` hears it; done marks it wrapped. A refusal of the gift's own call marks the saved
- * key stopped, so recoverBnbGift lets it go once the chain confirms it was never used.
+ * USDT and the BNB for fees (bnbAfford). Then the core's sendGift runs, and `onStep` hears each of its steps in its
+ * order, unchanged except that link-ready carries the /g/bnb link in place of the core's first-form one. Around
+ * them: key-pending is saved before `onStep` hears it and before the core may ask for the gift's own call (if the
+ * browser will not keep it, the run stops there); link-ready puts the gift on the sent list before `onStep` hears
+ * it, and then the run ends: the core is told to return, so it never reaches the steps it keeps after the link.
+ * A refusal of the gift's own call marks the saved key stopped, so recoverBnbGift lets it go once the chain
+ * confirms it was never used.
  */
 export async function runBnbSend(input: BnbSendInput, ports: BnbPorts, onStep: (step: SendStep) => void): Promise<BnbSendOutcome> {
   if (!ports.store.works()) return stopped('no_storage', 'This browser will not keep the gift key, so Moi will not start a gift here.', NOTHING_SPENT, false)
@@ -175,7 +172,7 @@ export async function runBnbSend(input: BnbSendInput, ports: BnbPorts, onStep: (
   try {
     for (;;) {
       const next = await flow.next()
-      if (next.done === true) throw new Error('The send ended without its last step.')
+      if (next.done === true) throw new Error('The send ended before its link.')
       const step = next.value
       last = step.kind
       if (step.kind === 'key-pending') {
@@ -190,51 +187,23 @@ export async function runBnbSend(input: BnbSendInput, ports: BnbPorts, onStep: (
         const link = bnbLinkOf(step.link, step.giftId, making.claimKey)
         made = { giftId: step.giftId, link, kept: ports.store.finish(making, step.giftId) }
         onStep({ ...step, link })
-      } else if (step.kind === 'done') {
-        if (made === null) throw new Error('The send ended before its link.')
-        const marked = ports.store.wrapped(made.giftId)
-        onStep({ ...step, link: made.link })
-        return { kind: 'sent', ...made, wrap: { kind: 'wrapped', txHash: step.wrapTxHash, marked } }
+        await flow.return()
+        return { kind: 'sent', ...made }
       } else {
         onStep(step)
       }
     }
   } catch (error) {
+    if (made !== null) return { kind: 'sent', ...made }
     const stop = stopOf(error)
-    if (made !== null) return { kind: 'sent', ...made, wrap: { kind: 'unwrapped', stop } }
     if (making !== null && last === 'create' && NOTHING_MADE.has(stop.code)) ports.store.stopped(making.claimKey, making.madeAt)
     return { kind: 'stopped', stop, keySaved: making !== null }
   }
 }
 
 /**
- * Pays the wrap of a BNB Chain gift on the sent list, for a run that stopped after its link or a gift found by
- * its key. `onStep` hears the core's wrapGift steps unchanged. The record is marked wrapped only once Moi's server
- * answers with the settlement; a gift already wrapped answers at once and is charged nothing.
- */
-export async function finishBnbWrap(record: SentGift, ports: BnbPorts, onStep: (step: WrapStep) => void): Promise<BnbWrapOutcome> {
-  let giftId: bigint
-  try {
-    if (record.chainId !== BNB_CHAIN_ID) throw new RangeError('Not a BNB Chain gift.')
-    giftId = parseGiftId(record.giftId)
-  } catch {
-    return { kind: 'unwrapped', stop: { code: 'bad_input', message: 'That is not a BNB Chain gift this page can wrap.', stillHeld: 'Nothing was paid.' } }
-  }
-  const flow = wrapGift(coreDeps(ports), giftId)
-  try {
-    for (;;) {
-      const next = await flow.next()
-      if (next.done === true) return { kind: 'wrapped', txHash: next.value, marked: ports.store.wrapped(giftId) }
-      onStep(next.value)
-    }
-  } catch (error) {
-    return { kind: 'unwrapped', stop: stopOf(error) }
-  }
-}
-
-/**
  * Settles a saved BNB Chain key through the core's recoverPendingGift. A gift made with it goes on the sent list
- * as unwrapped and its saved key is let go ('found'). The key is let go with no gift ('gone') only on the chain's
+ * and its saved key is let go ('found'). The key is let go with no gift ('gone') only on the chain's
  * word: never used, and either its run stopped at least STOPPED_WAIT ago or the chain is past the last moment the
  * gift's own call could land. Otherwise it stays: 'quiet' just after a stop, 'in_flight' while a gift could still
  * land, 'unreadable' when the chain did not answer.

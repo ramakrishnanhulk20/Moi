@@ -46,8 +46,8 @@ export function Questions() {
         <Question ask="What does it cost?">
           <p>
             Your friend pays nothing to open a gift: Moi pays the network fee for them. As the sender you pay the
-            market price of the shares and the network fee on your own transaction. On BNB Chain there is also a
-            5-cent gift wrap fee. On Base, Moi charges no fee.
+            market price of the shares and the network fee on your own transaction. Moi charges no fee on either
+            chain.
           </p>
         </Question>
         <Question ask="What if they never open it?">

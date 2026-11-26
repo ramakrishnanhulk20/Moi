@@ -91,7 +91,6 @@ function asSent(value: unknown, sender: string): SentGift | null {
     // The first site timed its links by the device clock in milliseconds.
     madeAt: Math.floor(v.createdAt / 1000),
     final,
-    wrapped: false,
   }
 }
 
@@ -99,9 +98,8 @@ function asSent(value: unknown, sender: string): SentGift | null {
  * Every gift the first BNB Chain site kept in this browser, for every sender it kept them for: its unfinished
  * keys (`moi:pending:<sender>`) as gifts being made, and its links (`moi:links:<sender>`) as sent gifts. The first
  * site kept no stock address, no name and no dollar figure, so on every record here `stock` is the zero address,
- * `name` is empty and `usdcIn` is '0', which is not an amount to show. It kept no wrap state either, so every sent
- * gift reads as unwrapped: wrapping a gift that is already wrapped costs nothing. A link whose key does not read,
- * or whose gift number differs from its record's, is left out, as is anything else this file does not recognise.
+ * `name` is empty and `usdcIn` is '0', which is not an amount to show. A link whose key does not read, or whose
+ * gift number differs from its record's, is left out, as is anything else this file does not recognise.
  * Answers nothing at all when the browser's storage cannot be read.
  */
 export function oldBnbGifts(): OldBnbGifts {

@@ -13,7 +13,7 @@ import { sharesText } from '@/lib/giftView.ts'
 import { waitMined } from '@/lib/sendChain.ts'
 import { linkFor } from '@/lib/sendPorts.ts'
 import { dollarsText } from '@/lib/sendTerms.ts'
-import { dropSent, keepSent, type SentGift } from '@/lib/sentGifts.ts'
+import { dropSent, type SentGift } from '@/lib/sentGifts.ts'
 import type { ChainReading, SentReading } from '@/lib/sentRead.ts'
 import { BACK_LOST_TOUCH, BNB_SENT_WORDS, BNB_TAKE_BACK_WORDS, bnbFactsLine, bnbSentChip, bnbSentStanding, sentChip, TAKE_BACK_WORDS, type SentChip } from '@/lib/sentWords.ts'
 import { bnbRefundCall, bnbTakeBackWay, closeCall, declineCall, refundCall, takeBackWay, type WalletCall } from '@/lib/takeBack.ts'
@@ -227,14 +227,10 @@ function bnbLinkOrNull(origin: string, giftId: bigint | null, claimKey: SentGift
 
 /**
  * One BNB Chain gift: read from the BNB vault, with its own states. A gift that ran out is taken back with the
- * vault's one door, refund, which any wallet may send and which pays the sender. A gift whose wrap is unpaid
- * cannot be opened by the friend, so the row says so and offers to finish the wrap.
+ * vault's one door, refund, which any wallet may send and which pays the sender.
  */
 function BnbSentRow({ sent, readings, fromOldSite, onChanged }: { sent: SentGift; readings: BnbSentReadings | undefined; fromOldSite: boolean; onChanged: () => void }) {
   const [back, setBack] = useState<BnbBack>('idle')
-  const [wrapping, setWrapping] = useState(false)
-  // Set when a wrap is paid in this page, so the line goes even where the browser would not keep the record.
-  const [wrapDone, setWrapDone] = useState(false)
   const [copied, setCopied] = useState<'no' | 'yes' | 'by_hand'>('no')
   const timer = useRef<number | null>(null)
   const origin = useSyncExternalStore(
@@ -271,7 +267,6 @@ function BnbSentRow({ sent, readings, fromOldSite, onChanged }: { sent: SentGift
   const chip = checked === undefined ? UNCHECKED : bnbSentChip(checked.gift, checked.now)
   const way = checked === undefined || giftId === null ? null : bnbTakeBackWay(checked.gift, checked.now)
   const open = standing === 'waiting'
-  const wrapPending = open && sent.wrapped !== true && !wrapDone
   const link = bnbLinkOrNull(origin, giftId, sent.claimKey)
 
   const copy = async () => {
@@ -302,7 +297,6 @@ function BnbSentRow({ sent, readings, fromOldSite, onChanged }: { sent: SentGift
         <p className="sent-facts">{bnbFactsLine(sent.usdcIn, dayText(sent.madeAt), chain)}</p>
         {open && checked !== undefined ? <p className="sent-facts">{BNB_SENT_WORDS.waits(dayText(checked.gift.expiry))}</p> : null}
         {standing === 'ran_out' ? <p className="sent-facts">{BNB_SENT_WORDS.ranOut}</p> : null}
-        {wrapPending ? <p className="sent-facts">{fromOldSite ? BNB_SENT_WORDS.oldSiteWrap : BNB_SENT_WORDS.notWrapped}</p> : null}
         {gift === undefined || chainNow === undefined ? <p className="sent-facts">The chain did not answer for this one. Look again in a minute.</p> : null}
 
         <div className="sent-actions">
@@ -320,11 +314,6 @@ function BnbSentRow({ sent, readings, fromOldSite, onChanged }: { sent: SentGift
           {way !== null && back === 'idle' ? (
             <button type="button" className="sent-link" onClick={() => setBack('asking')}>
               {BNB_TAKE_BACK_WORDS.offer}
-            </button>
-          ) : null}
-          {wrapPending && !wrapping ? (
-            <button type="button" className="sent-link" onClick={() => setWrapping(true)}>
-              {BNB_SENT_WORDS.finishWrap}
             </button>
           ) : null}
           {sent.final !== null && !fromOldSite ? (
@@ -365,24 +354,6 @@ function BnbSentRow({ sent, readings, fromOldSite, onChanged }: { sent: SentGift
               onChanged()
             }}
             onCancel={() => setBack('idle')}
-          />
-        ) : null}
-        {wrapPending && wrapping ? (
-          <SentWallet
-            chainId={BNB_CHAIN_ID}
-            chain={chain}
-            wrap={sent}
-            must={null}
-            coin={coin}
-            yes={BNB_SENT_WORDS.finishWrap}
-            onDone={() => {
-              setWrapDone(true)
-              setWrapping(false)
-              // A record only the first BNB site's keys hold has nowhere to mark the wrap, so it is kept here, and
-              // this list's own record then stands for the gift. The first site's keys are never written.
-              if (fromOldSite) keepSent({ ...sent, wrapped: true })
-            }}
-            onCancel={() => setWrapping(false)}
           />
         ) : null}
       </div>

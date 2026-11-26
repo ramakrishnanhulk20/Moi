@@ -8,18 +8,16 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { Hex } from 'viem'
 import { BNB_VAULT, bnbReader } from '@/lib/bnbChain.ts'
 import { bnbGiftPath } from '@/lib/bnbLink.ts'
-import { BNB_TRY_WRAP_WORDS, BNB_WRAP_FAILED_WORDS, bnbHoldsWords } from '@/lib/bnbSendWords.ts'
+import { bnbHoldsWords } from '@/lib/bnbSendWords.ts'
 import { readGiftSnapshot, type GiftSnapshot } from '@/lib/giftRead.ts'
 import { sharesText, tokenLabel } from '@/lib/giftView.ts'
 import { linkFor } from '@/lib/sendPorts.ts'
-import type { RowState } from '@/lib/sendRun.ts'
-import { rowStateText } from '@/lib/sendWords.ts'
 
 const DAY = { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' } as const
 const HIDDEN = '•'.repeat(10)
 const nothingToWatch = () => () => undefined
 
-/** The gift a card is for. A BNB Chain gift arrives with its finished link, and says whether its gift wrap is paid. */
+/** The gift a card is for. A BNB Chain gift arrives with its finished link. */
 export type LinkTarget =
   | Readonly<{ kind: 'base'; route: GiftRoute; claimKey: Hex }>
   | Readonly<{
@@ -28,15 +26,6 @@ export type LinkTarget =
       link: string
       /** The stock's name, for what the gift holds. */
       name: string
-      wrap: Readonly<{
-        /** False while the gift wrap is not paid: the friend cannot open the gift until it is. */
-        done: boolean
-        /** Where a wrap being paid now has got to, or null when none is running. */
-        row: RowState | null
-        /** Why the last try at the wrap stopped, in the BNB core's words. */
-        message: string | null
-        onTry: () => void
-      }>
     }>
 
 /** What a BNB Chain gift holds and when it runs out, read from the vault and not remembered. Null when the chain does not answer. */
@@ -168,16 +157,6 @@ export function LinkCard({ target, kept, people, chain, onAgain }: { target: Lin
       </div>
       {origin !== '' && link === null ? (
         <p className="send-alert">This page is not on a secure address, so the link cannot be written out here. The gift is safe: open Moi on its own address and look under your gifts.</p>
-      ) : null}
-      {target.kind === 'bnb' && !target.wrap.done ? (
-        <>
-          <p className="send-alert">{BNB_WRAP_FAILED_WORDS}</p>
-          {target.wrap.message === null ? null : <p className="send-alert">{target.wrap.message}</p>}
-          <button type="button" className="btn btn-dark" disabled={target.wrap.row !== null} onClick={target.wrap.onTry}>
-            {BNB_TRY_WRAP_WORDS}
-          </button>
-          <div role="status">{target.wrap.row === null ? null : <p className="send-said">{rowStateText(target.wrap.row, chain)}</p>}</div>
-        </>
       ) : null}
       <div role="status">
         {sentence !== null ? (

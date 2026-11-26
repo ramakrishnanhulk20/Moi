@@ -127,10 +127,7 @@ export function bnbSentChip(gift: Pick<BnbGift, 'state' | 'expiry'>, chainNow: b
 export const BNB_SENT_WORDS = {
   waits: (day: string) => `Waits until ${day}. After that you can take it back here.`,
   ranOut: 'It ran out of time. Take it back to the wallet that sent it.',
-  notWrapped: 'The gift wrap did not go through yet, so your friend cannot open it.',
-  finishWrap: 'Finish the gift wrap',
   oldSite: 'from the old Moi site',
-  oldSiteWrap: 'Made on the old Moi site. If your friend cannot open it, finish the gift wrap here.',
 } as const
 
 /** The one door a BNB Chain gift has back to its sender: what is offered, what is asked first, and the yes. */

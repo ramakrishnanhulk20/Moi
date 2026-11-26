@@ -19,7 +19,6 @@ import {
   failBnbSheet,
   markBnbSent,
   newBnbSheet,
-  wrapStepState,
   type BnbSheet,
 } from '../src/lib/bnbSendWords.ts'
 import { BNB_LIMITS, BASE_LIMITS, WAITS, checkBnbTerms, checkTerms, waitsWithin } from '../src/lib/sendTerms.ts'
@@ -175,13 +174,21 @@ describe('the sentences the page adds for BNB Chain', () => {
     expect(words.BNB_PAYS_WORDS).toBe('You pay in USDT from your own wallet, at the market price of the moment.')
     expect(words.BNB_NO_GROUP_WORDS).toBe('Drops are on Base only for now.')
     expect(words.BNB_NO_PRICE_WORDS).toBe('No price right now')
-    expect(words.BNB_WALLET_WORDS).toBe('The wallet that pays. It needs USDT on BNB Chain, 5 cents more for the gift wrap, and a little BNB for the network fee.')
-    expect(words.BNB_WRAP_ROW).toEqual({ label: 'Gift wrap', value: '5 cents, paid by you' })
+    expect(words.BNB_WALLET_WORDS).toBe('The wallet that pays. It needs USDT on BNB Chain for the gift and a little BNB for the network fee.')
     expect(words.BNB_SEND_WORDS).toBe('Send it')
     expect(words.usdtText('$25')).toBe('$25 in USDT')
-    expect(words.BNB_WRAP_FAILED_WORDS).toBe('Your link is saved, but the gift wrap did not go through yet. Your friend can open the gift once it is wrapped.')
-    expect(words.BNB_TRY_WRAP_WORDS).toBe('Try the wrap again')
-    expect(words.BNB_FINISH_WRAP_WORDS).toBe('Finish the gift wrap')
+  })
+
+  it('has no gift wrap anywhere in its exports or its sentences', () => {
+    expect(Object.keys(words).filter((name) => /wrap/i.test(name))).toEqual([])
+    const strings: string[] = []
+    const collect = (value: unknown) => {
+      if (typeof value === 'string') strings.push(value)
+      else if (Array.isArray(value)) value.forEach(collect)
+      else if (typeof value === 'object' && value !== null) Object.values(value).forEach(collect)
+    }
+    collect(words)
+    for (const text of strings) expect(text).not.toMatch(/wrap|5 cents|permit2/i)
   })
 
   it('numbers the guide in three lines', () => {
@@ -227,17 +234,15 @@ describe('the sentences the page adds for BNB Chain', () => {
 describe('the answers of the balance check', () => {
   const E18 = 10n ** 18n
   const GIFT = 5n * E18
-  const FEE = 5n * 10n ** 16n
-  const held = (patch: Partial<BnbBalances> = {}): BnbBalances => ({ usdt: GIFT, u: FEE, usd1: 0n, usdc: 0n, bnb: LEAST_GAS_BNB, ...patch })
-  const nothing: BnbBalances = { usdt: 0n, u: 0n, usd1: 0n, usdc: 0n, bnb: 0n }
+  const held = (patch: Partial<BnbBalances> = {}): BnbBalances => ({ usdt: GIFT, bnb: LEAST_GAS_BNB, ...patch })
+  const nothing: BnbBalances = { usdt: 0n, bnb: 0n }
 
   it('has words for every answer but ok, and only those', () => {
-    expect(Object.keys(BNB_AFFORD_WORDS).sort()).toEqual(['short_gas', 'short_money', 'short_wrap'])
+    expect(Object.keys(BNB_AFFORD_WORDS).sort()).toEqual(['short_gas', 'short_money'])
   })
 
   it('says each shortfall in its own words', () => {
     expect(BNB_AFFORD_WORDS.short_money).toBe('This wallet holds less USDT on BNB Chain than the gift. Add USDT on BNB Chain and check again.')
-    expect(BNB_AFFORD_WORDS.short_wrap).toBe('After the gift, this wallet needs 5 cents more for the gift wrap, in USDT, USDC, U or USD1 on BNB Chain.')
     expect(BNB_AFFORD_WORDS.short_gas).toBe('This wallet needs a little BNB for the network fee, about 0.0005 BNB.')
     expect(words.BNB_NO_BALANCES_WORDS).toBe('Moi could not read your balances on BNB Chain just now. Try again in a minute.')
   })
@@ -245,7 +250,6 @@ describe('the answers of the balance check', () => {
   it('finds the words that match what bnbAfford answers, for each shortfall in the order it checks', () => {
     const cases: [BnbBalances, BnbAffordance, string][] = [
       [nothing, 'short_money', 'This wallet holds less USDT on BNB Chain than the gift.'],
-      [held({ u: 0n, usdt: GIFT }), 'short_wrap', 'After the gift, this wallet needs 5 cents more for the gift wrap'],
       [held({ bnb: 0n }), 'short_gas', 'This wallet needs a little BNB for the network fee'],
     ]
     for (const [balances, expected, start] of cases) {
@@ -259,7 +263,7 @@ describe('the answers of the balance check', () => {
 
 describe('the progress list', () => {
   const naming = { name: 'NVIDIA Corp', dollars: '$25' }
-  const label = (id: Parameters<typeof bnbRowLabel>[0]['id'], coin: string | null = null) => bnbRowLabel({ id, coin }, naming)
+  const label = (id: Parameters<typeof bnbRowLabel>[0]['id']) => bnbRowLabel({ id }, naming)
   const tx = { to: '0x0000000000000000000000000000000000000001', data: '0x', value: 0n } as const
   const fee = { symbol: 'USDT', amount: '0.05' }
   const pending = { senderAddress: '0x0000000000000000000000000000000000000001', claimKey: '0x01', sealedNote: '0x', createdAt: 1, landsBefore: 2 } as const
@@ -271,6 +275,7 @@ describe('the progress list', () => {
     keyPending: { kind: 'key-pending', pending },
     create: { kind: 'create', tx },
     linkReady: { kind: 'link-ready', giftId: 14n, link: 'https://moi.example/g/14#key' },
+    // The core still has these steps in its type. A run never reaches them, and the list must ignore them.
     pay: { kind: 'wrap', stage: 'pay', fee },
     permit2: { kind: 'approve-permit2', tx, allow: { amount: '0.05', symbol: 'USDT' } },
     settling: { kind: 'wrap', stage: 'settling', fee },
@@ -287,8 +292,6 @@ describe('the progress list', () => {
     expect(label('swap')).toBe('Buy NVIDIA Corp')
     expect(label('approve-vault')).toBe('Let the vault take the shares')
     expect(label('create')).toBe('Lock the gift in the vault')
-    expect(label('wrap', 'U')).toBe('Gift wrap, 5 cents in U')
-    expect(label('approve-permit2', 'USDT')).toBe('Let the gift wrap take 5 cents of USDT')
   })
 
   it('starts with the four lines every gift needs, all waiting', () => {
@@ -316,21 +319,14 @@ describe('the progress list', () => {
     expect(states(later)).toEqual(['quote:done', 'swap:done', 'approve-vault:done', 'create:done'])
   })
 
-  it('draws the wrap with its coin once the core names it, then settling, then done', () => {
-    const paying = play(newBnbSheet(), ...toLink, steps.pay)
-    expect(states(paying).at(-1)).toBe('wrap:in_wallet')
-    expect(paying.rows.at(-1)?.coin).toBe('USDT')
-    const settling = play(paying, steps.settling)
-    expect(states(settling).at(-1)).toBe('wrap:confirming')
-    expect(states(play(settling, steps.done)).at(-1)).toBe('wrap:done')
-  })
-
-  it('puts the Permit2 approval ahead of the wrap, which waits for it and is then asked again', () => {
-    const approving = play(newBnbSheet(), ...toLink, steps.pay, steps.permit2)
-    expect(states(approving).slice(-2)).toEqual(['approve-permit2:in_wallet', 'wrap:waiting'])
-    expect(approving.rows.find((entry) => entry.id === 'approve-permit2')?.coin).toBe('USDT')
-    const again = play(approving, steps.pay)
-    expect(states(again).slice(-2)).toEqual(['approve-permit2:done', 'wrap:in_wallet'])
+  it('draws no line for the core\'s wrap steps, and leaves the list exactly as it was', () => {
+    const linked = play(newBnbSheet(), ...toLink)
+    expect(states(linked)).toEqual(['quote:done', 'swap:done', 'approve-vault:done', 'create:done'])
+    for (const step of [steps.pay, steps.permit2, steps.settling]) expect(applyBnbStep(linked, step)).toBe(linked)
+    const after = play(linked, steps.pay, steps.permit2, steps.settling, steps.done)
+    expect(states(after)).toEqual(states(linked))
+    expect(after.rows.map((entry) => entry.id)).not.toContain('wrap')
+    expect(after.rows.map((entry) => entry.id)).not.toContain('approve-permit2')
   })
 
   it('shows the transaction as on its way, with its hash, once the wallet has sent it', () => {
@@ -339,18 +335,15 @@ describe('the progress list', () => {
     expect(sheet.rows.find((entry) => entry.id === 'quote')?.hash).toBeNull()
   })
 
-  it('keeps the exact amount an approval asks the wallet to allow, on the three approval lines only', () => {
+  it('keeps the exact amount an approval asks the wallet to allow, on the two approval lines only', () => {
     const asked = (sheet: BnbSheet, id: string) => sheet.rows.find((entry) => entry.id === id)?.allow
     const usdt = play(newBnbSheet(), steps.quote, steps.approveUsdt)
     expect(asked(usdt, 'approve-usdt')).toEqual({ amount: '25', symbol: 'USDT' })
     const vault = play(newBnbSheet(), steps.quote, steps.swap, steps.approveVault)
     expect(asked(vault, 'approve-vault')).toEqual({ amount: '0.13793103448275862', symbol: 'NVDAon' })
-    const permit2 = play(newBnbSheet(), ...toLink, steps.pay, steps.permit2)
-    expect(asked(permit2, 'approve-permit2')).toEqual({ amount: '0.05', symbol: 'USDT' })
     const withAllow = (sheet: BnbSheet) => sheet.rows.filter((entry) => entry.allow !== null).map((entry) => entry.id)
     expect(withAllow(usdt)).toEqual(['approve-usdt'])
     expect(withAllow(vault)).toEqual(['approve-vault'])
-    expect(withAllow(permit2)).toEqual(['approve-vault', 'approve-permit2'])
     expect(newBnbSheet().rows.every((entry) => entry.allow === null)).toBe(true)
     expect(play(newBnbSheet(), steps.quote, steps.swap).rows.every((entry) => entry.allow === null)).toBe(true)
   })
@@ -360,8 +353,6 @@ describe('the progress list', () => {
     expect(sent.rows.find((entry) => entry.id === 'approve-vault')).toMatchObject({ state: 'confirming', hash: '0xabc', allow: { amount: '0.13793103448275862', symbol: 'NVDAon' } })
     const onward = play(sent, steps.keyPending)
     expect(onward.rows.find((entry) => entry.id === 'approve-vault')).toMatchObject({ state: 'done', allow: { amount: '0.13793103448275862', symbol: 'NVDAon' } })
-    const again = play(newBnbSheet(), ...toLink, steps.pay, steps.permit2, steps.pay)
-    expect(again.rows.find((entry) => entry.id === 'approve-permit2')).toMatchObject({ state: 'done', allow: { amount: '0.05', symbol: 'USDT' } })
   })
 
   it('marks the line being worked on as failed when the run stops, or the next waiting one', () => {
@@ -370,12 +361,6 @@ describe('the progress list', () => {
     const afterKey = play(midway, steps.keyPending)
     expect(states(failBnbSheet(afterKey))).toEqual(['quote:done', 'swap:done', 'approve-vault:done', 'create:failed'])
     expect(states(failBnbSheet(newBnbSheet()))[0]).toBe('quote:failed')
-  })
-
-  it('tells a wrap in the wallet from one being settled', () => {
-    expect(wrapStepState(steps.pay)).toBe('in_wallet')
-    expect(wrapStepState(steps.permit2)).toBe('in_wallet')
-    expect(wrapStepState(steps.settling)).toBe('confirming')
   })
 })
 

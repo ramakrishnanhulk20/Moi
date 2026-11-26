@@ -9,8 +9,9 @@ import type { NextRequest } from 'next/server'
 // it is. The Base routes live under /api/base and never reach this file.
 
 export const runtime = 'nodejs'
-// A wrap polls its settlement for 25 seconds and may wait on its payment service for 25 more per call, so a
-// shorter platform limit would cut it off after the payment settled.
+// Kept for the claim route. A claim may wait 15 seconds for another request on the same gift and 15 more for the
+// relayer's send lock, and each node read in between is allowed 5 seconds plus one retry, so a shorter platform
+// limit could cut a claim off after its transaction was sent.
 export const maxDuration = 150
 export const dynamic = 'force-dynamic'
 

@@ -11,7 +11,7 @@ import { OwnWallet } from '@/components/wallet/OwnWallet.tsx'
 import { usePayingWallet } from '@/components/wallet/usePayingWallet.ts'
 import { bnbAfford, readBnbBalances, usdtForDollars } from '@/lib/bnbAfford.ts'
 import { BNB_CHAIN_ID, bnbReader } from '@/lib/bnbChain.ts'
-import { bnbPorts, bnbStore, finishBnbWrap, recoverBnbGift, runBnbSend, type BnbSendOutcome, type BnbStop } from '@/lib/bnbSendRun.ts'
+import { bnbPorts, bnbStore, recoverBnbGift, runBnbSend, type BnbSendOutcome, type BnbStop } from '@/lib/bnbSendRun.ts'
 import {
   BNB_AFFORD_WORDS,
   BNB_BASE_ONLY_WORDS,
@@ -24,7 +24,6 @@ import {
   failBnbSheet,
   markBnbSent,
   newBnbSheet,
-  wrapStepState,
   type BnbSheet,
 } from '@/lib/bnbSendWords.ts'
 import { bnbSigner } from '@/lib/bnbSigner.ts'
@@ -37,7 +36,7 @@ import { bundleFault, type GiftIntent } from '@/lib/sendCheck.ts'
 import { askOf, intentOf, livePorts, liveRecovery } from '@/lib/sendPorts.ts'
 import { settleMaking } from '@/lib/sendRecovery.ts'
 import { requestGift, type GiftAsk, type GiftBundle } from '@/lib/sendRequest.ts'
-import { applyEvent, newSheet, runSend, type RowState, type SendEvent, type SendJob, type SendOutcome, type SendStopped, type Sheet } from '@/lib/sendRun.ts'
+import { applyEvent, newSheet, runSend, type SendEvent, type SendJob, type SendOutcome, type SendStopped, type Sheet } from '@/lib/sendRun.ts'
 import { dollarsText } from '@/lib/sendTerms.ts'
 import { MISMATCH, rowLabel, sendRefusal } from '@/lib/sendWords.ts'
 import { dropMaking, listMaking, listSent, type MakingGift, type SentGift } from '@/lib/sentGifts.ts'
@@ -50,7 +49,7 @@ import { LinkCard } from './LinkCard.tsx'
 import { BnbNewcomer, ComingSoon, Newcomer, useSponsor } from './Newcomer.tsx'
 import { CheckedBnbGift, CheckedGift, STOCK_DECIMALS, StoppedBnbGift, StoppedGift, type ShareCounts } from './SendPanels.tsx'
 import { SendSheet } from './SendSheet.tsx'
-import { Unfinished, type BnbLine, type UnfinishedLine, type WrapProgress } from './Unfinished.tsx'
+import { Unfinished, type BnbLine, type UnfinishedLine } from './Unfinished.tsx'
 
 // A purchase has five minutes from its price check to land. With less than this many seconds left, the gift is
 // priced again before the wallet is asked, so nobody signs for a purchase that is about to run out of time.
@@ -107,9 +106,6 @@ type Run =
 
 const IDLE: Run = { phase: 'idle' }
 
-/** Where the 5-cent gift wrap of a BNB Chain gift stands on the link card. */
-type BnbWrapView = Readonly<{ done: boolean; row: RowState | null; message: string | null }>
-
 type BnbNaming = Readonly<{ name: string; ticker: string; dollars: string }>
 
 // A BNB Chain gift is a run of its own: the BNB core's steps, not Base's bundle, so it has its own state.
@@ -117,7 +113,7 @@ type BnbRun =
   | Readonly<{ phase: 'idle' }>
   | (BnbNaming & Readonly<{ phase: 'sending'; sheet: BnbSheet }>)
   | (BnbNaming & Readonly<{ phase: 'stopped'; sheet: BnbSheet; stop: BnbStop }>)
-  | (BnbNaming & Readonly<{ phase: 'linked'; giftId: bigint; link: string; kept: boolean; wrap: BnbWrapView }>)
+  | (BnbNaming & Readonly<{ phase: 'linked'; giftId: bigint; link: string; kept: boolean }>)
 
 const IDLE_BNB: BnbRun = { phase: 'idle' }
 
@@ -167,8 +163,6 @@ function Steps({ stock, total, people, note, waitSeconds, agreed, held, formKey,
   const [run, setRunState] = useState<Run>(IDLE)
   const [bnbRun, setBnbRunState] = useState<BnbRun>(IDLE_BNB)
   const [lines, setLines] = useState<readonly UnfinishedLine[]>([])
-  // The gift wrap of each found BNB Chain gift, by gift number, while it is being paid or once it has been.
-  const [wraps, setWraps] = useState<Readonly<Record<string, WrapProgress>>>({})
   // Bumped to make the page ask the chain again about gifts whose making did not finish.
   const [looks, setLooks] = useState(0)
 
@@ -401,41 +395,7 @@ function Steps({ stock, total, people, note, waitSeconds, agreed, held, formKey,
       onPhase('sending')
       return
     }
-    const wrap: BnbWrapView = outcome.wrap.kind === 'wrapped' ? { done: true, row: null, message: null } : { done: false, row: null, message: outcome.wrap.stop.message }
-    setBnbRun({ ...naming, phase: 'linked', giftId: outcome.giftId, link: outcome.link, kept: outcome.kept, wrap })
-  }
-
-  // Pays the 5-cent wrap of a gift already on the chain, from the connected wallet. `onRow` hears where it has got to.
-  const payWrap = async (record: SentGift, onRow: (row: RowState) => void): Promise<Readonly<{ wrapped: boolean; message: string | null }>> => {
-    if (wallet === null) {
-      connect({ walletChainType: 'ethereum-only' })
-      return { wrapped: false, message: null }
-    }
-    const signer = await bnbWallet(() => onRow('confirming'))
-    if ('text' in signer) return { wrapped: false, message: signer.text }
-    const outcome = await finishBnbWrap(record, bnbPorts(signer, window.location.origin), (step) => onRow(wrapStepState(step)))
-    return outcome.kind === 'wrapped' ? { wrapped: true, message: null } : { wrapped: false, message: outcome.stop.message }
-  }
-
-  const tryWrap = async () => {
-    if (bnbRun.phase !== 'linked' || walletAddress === null) {
-      if (wallet === null) connect({ walletChainType: 'ethereum-only' })
-      return
-    }
-    const { giftId, name, ticker } = bnbRun
-    const show = (patch: Partial<BnbWrapView>) => setBnbRunState((now) => (now.phase === 'linked' && now.giftId === giftId ? { ...now, wrap: { ...now.wrap, ...patch } } : now))
-    const gift: SentGift = sentRecord(giftId) ?? { chainId: BNB_CHAIN_ID, giftId: giftId.toString(), sender: walletAddress, claimKey: null, ticker, name, usdcIn: '0', people: 1, madeAt: 0, final: null, wrapped: false }
-    show({ row: 'working', message: null })
-    const result = await payWrap(gift, (row) => show({ row }))
-    show({ row: null, done: result.wrapped, message: result.message })
-  }
-
-  const wrapFound = async (sent: SentGift) => {
-    const id = sent.giftId
-    const show = (patch: WrapProgress) => setWraps((all) => ({ ...all, [id]: patch }))
-    show({ row: 'working', done: false, message: null })
-    const result = await payWrap(sent, (row) => show({ row, done: false, message: null }))
-    show({ row: null, done: result.wrapped, message: result.message })
+    setBnbRun({ ...naming, phase: 'linked', giftId: outcome.giftId, link: outcome.link, kept: outcome.kept })
   }
 
   const finish = async (making: MakingGift) => {
@@ -459,22 +419,20 @@ function Steps({ stock, total, people, note, waitSeconds, agreed, held, formKey,
       lines={lines.filter((line) => !('making' in line) || run.phase === 'idle' || line.making.claimKey !== run.claimKey)}
       wallet={walletAddress}
       busy={sending}
-      wraps={wraps}
       onFinish={(making) => void finish(making)}
       onForget={(making) => {
         dropMaking(making.claimKey)
         setLooks((count) => count + 1)
       }}
       onLook={() => setLooks((count) => count + 1)}
-      onWrap={(sent) => void wrapFound(sent)}
     />
   )
 
   if (bnbRun.phase === 'linked') {
-    const { giftId, link, name, wrap } = bnbRun
+    const { giftId, link, name } = bnbRun
     return (
       <div className="send-wallet">
-        <LinkCard target={{ kind: 'bnb', giftId, link, name, wrap: { ...wrap, onTry: () => void tryWrap() } }} kept={bnbRun.kept} people={1} chain={BNB_CHAIN_NAME} onAgain={back} />
+        <LinkCard target={{ kind: 'bnb', giftId, link, name }} kept={bnbRun.kept} people={1} chain={BNB_CHAIN_NAME} onAgain={back} />
       </div>
     )
   }

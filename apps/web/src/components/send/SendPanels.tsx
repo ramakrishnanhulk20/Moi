@@ -1,4 +1,4 @@
-import { BNB_SEND_WORDS, BNB_WRAP_ROW, bnbStopWords, usdtText } from '@/lib/bnbSendWords.ts'
+import { BNB_SEND_WORDS, bnbStopWords, usdtText } from '@/lib/bnbSendWords.ts'
 import type { BnbStop } from '@/lib/bnbSendRun.ts'
 import { sharesText } from '@/lib/giftView.ts'
 import type { SendStopped } from '@/lib/sendRun.ts'
@@ -104,10 +104,6 @@ export function CheckedBnbGift({ name, total, shares, busy, onSend }: { name: st
         <div>
           <dt>You pay</dt>
           <dd>{usdtText(dollarsText(total))}, and the network fee</dd>
-        </div>
-        <div>
-          <dt>{BNB_WRAP_ROW.label}</dt>
-          <dd>{BNB_WRAP_ROW.value}</dd>
         </div>
       </dl>
       <button type="button" className="btn btn-gold" disabled={busy} onClick={onSend}>

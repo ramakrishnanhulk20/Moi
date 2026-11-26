@@ -12,7 +12,6 @@ import {
   keepSent,
   listMaking,
   listSent,
-  markWrapped,
   patchMaking,
   sealEnded,
   sentGiftsVersion,
@@ -175,20 +174,25 @@ describe('gifts that were sent', () => {
     expect(listSent().find((entry) => entry.giftId === '41')?.claimKey).toBeNull()
   })
 
-  it('keeps a BNB Chain gift\'s wrap and making window, and reads records written before either existed', () => {
+  it('keeps a BNB Chain gift\'s making window, and reads records written before it existed', () => {
     keepMaking(making({ chainId: 56, landsBefore: 1_802_588_400 }))
     expect(listMaking()[0]?.landsBefore).toBe(1_802_588_400)
-    expect(finishMaking(making({ chainId: 56 }), 7n, false)).toBe(true)
-    expect(listSent()[0]).toEqual(sent({ chainId: 56, giftId: '7', wrapped: false }))
-    expect(markWrapped(56, '7')).toBe(true)
-    expect(listSent()[0]?.wrapped).toBe(true)
-    expect(markWrapped(56, '8')).toBe(false)
+    expect(finishMaking(making({ chainId: 56 }), 7n)).toBe(true)
+    expect(listSent()[0]).toEqual(sent({ chainId: 56, giftId: '7' }))
+    expect(listSent()[0]).not.toHaveProperty('wrapped')
 
     storage.held.set('moi:making', JSON.stringify([making()]))
     storage.held.set('moi:sent', JSON.stringify([sent(), sent({ chainId: 56, giftId: '9' })]))
     expect(listMaking()[0]).not.toHaveProperty('landsBefore')
-    expect(listSent().find((entry) => entry.chainId === 8453)).not.toHaveProperty('wrapped')
-    expect(listSent().find((entry) => entry.chainId === 56)?.wrapped).toBe(false)
+  })
+
+  it('reads a stored record that still carries the old wrap field, ignores the field, and does not write it back', () => {
+    const old = { ...sent({ chainId: 56, giftId: '9' }), wrapped: false }
+    storage.held.set('moi:sent', JSON.stringify([old, { ...old, giftId: '10', wrapped: true }]))
+    expect(listSent().map((entry) => entry.giftId).sort()).toEqual(['10', '9'])
+    for (const entry of listSent()) expect(entry).not.toHaveProperty('wrapped')
+    expect(keepSent(sent({ chainId: 56, giftId: '11' }))).toBe(true)
+    expect(JSON.parse(storage.held.get('moi:sent') ?? '[]').find((entry: { giftId: string }) => entry.giftId === '11')).not.toHaveProperty('wrapped')
   })
 
   it('does not read a key left beside an ended gift by an older page', () => {

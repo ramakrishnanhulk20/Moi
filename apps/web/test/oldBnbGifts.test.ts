@@ -72,8 +72,8 @@ describe('oldBnbGifts', () => {
       expect.objectContaining({ claimKey: KEY_TWO, stoppedAt: 1_800_000_000 }),
     ])
     expect(sent).toEqual([
-      { chainId: 56, giftId: '7', sender: getAddress(SENDER), claimKey: KEY, ticker: 'NVDAB', name: '', usdcIn: '0', people: 1, madeAt: 1_800_000_123, final: null, wrapped: false },
-      { chainId: 56, giftId: '3', sender: getAddress(SENDER), claimKey: null, ticker: 'AAPLB', name: '', usdcIn: '0', people: 1, madeAt: 1_790_000_000, final: 'claimed', wrapped: false },
+      { chainId: 56, giftId: '7', sender: getAddress(SENDER), claimKey: KEY, ticker: 'NVDAB', name: '', usdcIn: '0', people: 1, madeAt: 1_800_000_123, final: null },
+      { chainId: 56, giftId: '3', sender: getAddress(SENDER), claimKey: null, ticker: 'AAPLB', name: '', usdcIn: '0', people: 1, madeAt: 1_790_000_000, final: 'claimed' },
     ])
     expect(storage.writes).toEqual([])
     expect(storage.held).toEqual(before)

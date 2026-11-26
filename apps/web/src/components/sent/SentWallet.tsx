@@ -7,10 +7,8 @@ import { OwnWallet } from '@/components/wallet/OwnWallet.tsx'
 import { usePayingWallet } from '@/components/wallet/usePayingWallet.ts'
 import { BNB_CHAIN_ID } from '@/lib/bnbChain.ts'
 import { bnbRevertName, waitBnbMined } from '@/lib/bnbSentRead.ts'
-import { bnbPorts, finishBnbWrap, type BnbPorts } from '@/lib/bnbSendRun.ts'
 import { bnbSigner } from '@/lib/bnbSigner.ts'
 import { revertName, waitMined } from '@/lib/sendChain.ts'
-import type { SentGift } from '@/lib/sentGifts.ts'
 import { backFaultWords, backRevertWords } from '@/lib/sentWords.ts'
 import type { WalletCall } from '@/lib/takeBack.ts'
 import { shortAddress } from '@/lib/vaults.ts'
@@ -20,17 +18,16 @@ import { openWallet } from '@/lib/walletPort.ts'
 type Props = Readonly<{
   chainId: number
   chain: string
+  call: WalletCall
   /** The one wallet the vault will take this call from, or null when any wallet will do. */
   must: Address | null
   coin: string
   yes: string
   onDone: () => void
   onCancel: () => void
-}> &
-  // One thing to do: send a call to the vault, or pay the wrap of a BNB Chain gift.
-  (Readonly<{ call: WalletCall; wrap?: undefined }> | Readonly<{ wrap: SentGift; call?: undefined }>)
+}>
 
-function Sender({ chainId, chain, call, wrap, must, coin, yes, onDone, onCancel }: Props) {
+function Sender({ chainId, chain, call, must, coin, yes, onDone, onCancel }: Props) {
   const { ready } = usePrivy()
   const { wallet, ready: walletsReady, connect } = usePayingWallet({ must })
   const [busy, setBusy] = useState<'no' | 'wallet' | 'chain'>('no')
@@ -75,31 +72,9 @@ function Sender({ chainId, chain, call, wrap, must, coin, yes, onDone, onCancel 
     )
   }
 
-  const finishWrap = async (record: SentGift) => {
-    let ports: BnbPorts
-    try {
-      ports = bnbPorts(await bnbSigner(wallet), window.location.origin)
-    } catch (error) {
-      setSaid(backFaultWords(walletFault(error), coin))
-      setBusy('no')
-      return
-    }
-    // The first look at the wrap asks Moi whether it is paid already, before any wallet prompt.
-    setBusy('chain')
-    const outcome = await finishBnbWrap(record, ports, (step) => setBusy(step.kind === 'wrap' && step.stage === 'settling' ? 'chain' : 'wallet'))
-    if (outcome.kind === 'wrapped') {
-      onDone()
-      return
-    }
-    setSaid(`${outcome.stop.message} ${outcome.stop.stillHeld}`)
-    setBusy('no')
-  }
-
   const send = async () => {
     setSaid(null)
     setBusy('wallet')
-    if (wrap !== undefined) return finishWrap(wrap)
-    if (call === undefined) return setBusy('no')
     let hash: Hex
     try {
       if (chainId === BNB_CHAIN_ID) {
@@ -140,10 +115,7 @@ function Sender({ chainId, chain, call, wrap, must, coin, yes, onDone, onCancel 
   )
 }
 
-/**
- * One call to the vault from the visitor's own wallet: connect it, confirm, and wait for the chain. For a BNB Chain
- * gift whose wrap is unpaid it pays the wrap instead, through the BNB send code, and waits for Moi to settle it.
- */
+/** One call to the vault from the visitor's own wallet: connect it, confirm, and wait for the chain. */
 export function SentWallet(props: Props) {
   return (
     <OwnWallet>

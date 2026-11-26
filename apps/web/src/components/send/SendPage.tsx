@@ -10,7 +10,7 @@ import { VMark } from '@/components/gift/VMark.tsx'
 import { GiftChoiceProvider, useGiftChoice } from '@/components/landing/GiftChoice.tsx'
 import { BNB_DECLARATION } from '@/lib/bnbDeclaration.ts'
 import { CHAIN_CARDS, chainStocks, stockCountText } from '@/lib/chainChoice.ts'
-import { BNB_NO_GROUP_WORDS, BNB_NO_PRICE_WORDS, BNB_PAYS_WORDS, BNB_TERMS_WORDS, BNB_WAIT_WORDS, BNB_WRAP_ROW, usdtText } from '@/lib/bnbSendWords.ts'
+import { BNB_NO_GROUP_WORDS, BNB_NO_PRICE_WORDS, BNB_PAYS_WORDS, BNB_TERMS_WORDS, BNB_WAIT_WORDS, usdtText } from '@/lib/bnbSendWords.ts'
 import { sharesForUsdc, usdPrice } from '@/lib/giftFigures.ts'
 import { BASE_LIMITS, WAITS, checkBnbTerms, checkTerms, dollarsText, noteFits, usdcFromDollars, waitsWithin } from '@/lib/sendTerms.ts'
 import { NOTE_TOO_LONG, TERMS_WORDS, noNewGiftsWords } from '@/lib/sendWords.ts'
@@ -344,12 +344,6 @@ function Form() {
             <dt>Fee to open</dt>
             <dd>Paid by Moi</dd>
           </div>
-          {bnb ? (
-            <div>
-              <dt>{BNB_WRAP_ROW.label}</dt>
-              <dd>{BNB_WRAP_ROW.value}</dd>
-            </div>
-          ) : null}
         </dl>
         <p className="send-preview-said">
           {phase === 'linked'

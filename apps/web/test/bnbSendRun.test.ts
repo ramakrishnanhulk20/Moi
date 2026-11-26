@@ -1,17 +1,14 @@
-// Not covered here: a real wallet, node, Binance router or b402, or a real browser's storage. The chain is an
-// in-memory fake that applies approvals, the purchase and createGift (key proof included); /api/quote answers are
-// scripted; /api/wrap is the BNB core's own wrap handler over a fake b402. The BNB core's send code runs for real,
-// so these tests prove this site's part around it: the order of the browser's records against the core's steps,
-// what is left to find after a stop, the wrap's record, and that only the /g/bnb link ever reaches the page.
+// Not covered here: a real wallet, node or Binance router, or a real browser's storage. The chain is an in-memory
+// fake that applies approvals, the purchase and createGift (key proof included); /api/quote answers are scripted.
+// The BNB core's send code runs for real, so these tests prove this site's part around it: the order of the
+// browser's records against the core's steps, what is left to find after a stop, that a run ends at its link with
+// nothing paid to anyone, and that only the /g/bnb link ever reaches the page.
 import { USDT as USDT_TEXT } from '@moi/bnb/chain'
 import { EXPECTED_ROUTER } from '@moi/bnb/checks'
 import type { SendStep } from '@moi/bnb/client/send'
 import type { WalletSigner } from '@moi/bnb/client/x402'
 import { giftVaultAbi } from '@moi/bnb/generated/giftVaultAbi'
 import { registerDigest } from '@moi/bnb/gift'
-import { createMemoryStore } from '@moi/bnb/store'
-import type { Web3Api } from '@moi/bnb/web3api'
-import { handleWrap, PAYMENT_SIGNATURE_HEADER, WRAP_ASSETS, type WrapDeps } from '@moi/bnb/wrap'
 import {
   decodeFunctionData,
   encodeAbiParameters,
@@ -30,21 +27,18 @@ import {
 } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { BNB_VAULT, WRAP_PAY_TO } from '../src/lib/bnbChain.ts'
-import { bnbStore, finishBnbWrap, recoverBnbGift, runBnbSend, type BnbPorts, type BnbSendInput } from '../src/lib/bnbSendRun.ts'
+import { BNB_VAULT } from '../src/lib/bnbChain.ts'
+import { bnbStore, recoverBnbGift, runBnbSend, type BnbPorts, type BnbSendInput } from '../src/lib/bnbSendRun.ts'
 import { dollarsText } from '../src/lib/sendTerms.ts'
 import { listMaking, listSent } from '../src/lib/sentGifts.ts'
 
 const ORIGIN = 'https://moi.example'
 const STOCK = getAddress('0x02fca66c1d1afb4e2a7884261eb00f63598a7436')
 const USDT = getAddress(USDT_TEXT)
-const U = WRAP_ASSETS.find((coin) => coin.symbol === 'U')!.address
-const SIGNER = '0x34F7a661160780Ce1346e6D7B96D2bE244590899'
 const E18 = 10n ** 18n
 const GIFT_USDT = 5n * E18
 const EXPECTED_OUT = 26_000_000_000_000_000n
 const MIN_OUT = (EXPECTED_OUT * 9_900n) / 10_000n
-const FEE = 5n * 10n ** 16n
 const START_MS = 1_800_000_000_000
 const SWAP_DATA = `0x7ff36ab5${GIFT_USDT.toString(16).padStart(64, '0')}` as Hex
 
@@ -168,22 +162,14 @@ function createChain(clock: { now: () => number }) {
   return { gifts, faults, balance, setBalance, transfer, record, allowance, mine, client }
 }
 
-const kind = (name: string, method: string) => ({
-  x402Version: 2,
-  scheme: 'exact',
-  network: 'eip155:56',
-  extra: { name, version: '1', assetTransferMethod: method, signerAddress: SIGNER, ...(method === 'eip3009' ? {} : { spenderAddress: '0x3038f7ac3b4D1a3fe886BdCB5cD01e9f6BDd8633' }) },
-})
-
-// One test's world: a clock, the chain, a wallet on it holding 10 USDT, 5 cents of U and a little BNB, Moi's
-// server, and the browser's storage. Every record write and every wallet call lands on one timeline.
+// One test's world: a clock, the chain, a wallet on it holding 10 USDT and a little BNB, Moi's server, and the
+// browser's storage. Every record write and every wallet call lands on one timeline.
 function createWorld(funds: { bnb?: bigint } = {}) {
   let now = START_MS
   const clock = { now: () => now, sleep: async (ms: number) => void (now += ms), pass: (seconds: number) => void (now += seconds * 1000) }
   const chain = createChain(clock)
   const account = privateKeyToAccount(generatePrivateKey())
   chain.setBalance(USDT, account.address, 10n * E18)
-  chain.setBalance(U, account.address, FEE)
   chain.setBalance('0x0000000000000000000000000000000000000000', account.address, funds.bnb ?? 10n ** 16n)
   const timeline: string[] = []
   const wallet = { refuse: null as null | ((what: 'send' | 'sign', to?: Address) => boolean) }
@@ -204,34 +190,6 @@ function createWorld(funds: { bnb?: bigint } = {}) {
     },
   }
 
-  const api: Web3Api = {
-    get: async () => {
-      throw new Error('no GET')
-    },
-    post: async (path, body) => {
-      if (path === '/api/v2/b402/supported') return { kinds: [kind('United Stables', 'eip3009'), kind('Tether USD', 'permit2-exact')] }
-      type Settle = { paymentPayload: { payload: { authorization: { from: string } } }; paymentRequirements: { amount: string; asset: string } }
-      const { paymentPayload, paymentRequirements } = (body as { body: Settle }).body
-      const payer = getAddress(paymentPayload.payload.authorization.from)
-      if (path === '/api/v2/b402/verify') return { isValid: true, payer }
-      const amount = BigInt(paymentRequirements.amount)
-      const log = chain.transfer(getAddress(paymentRequirements.asset), payer, WRAP_PAY_TO, amount)
-      const hash = chain.record({ from: payer, to: getAddress(paymentRequirements.asset), input: '0x', status: 'success', blockNumber: 1n, logs: [log] })
-      return { success: true, transaction: hash, network: 'eip155:56', amount: amount.toString() }
-    },
-  }
-  const server: WrapDeps = {
-    api,
-    client: chain.client as unknown as WrapDeps['client'],
-    vault: BNB_VAULT,
-    store: createMemoryStore(clock.now),
-    origin: ORIGIN,
-    payTo: WRAP_PAY_TO,
-    priceUsd: '0.05',
-    settleBudgetMs: 1,
-    now: clock.now,
-    sleep: clock.sleep,
-  }
   const requests: string[] = []
   const fetchFake = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = new URL(String(input))
@@ -253,12 +211,6 @@ function createWorld(funds: { bnb?: bigint } = {}) {
               priceUsd: '190.5',
             }
       return new Response(JSON.stringify(body), { status: 200 })
-    }
-    const wrap = /^\/api\/wrap\/([0-9]+)$/.exec(url.pathname)
-    if (wrap !== null) {
-      const headers = (init?.headers ?? {}) as Record<string, string>
-      const res = await handleWrap(server, wrap[1]!, headers[PAYMENT_SIGNATURE_HEADER] ?? null)
-      return new Response(JSON.stringify(res.body), { status: res.status, headers: res.headers })
     }
     return new Response(JSON.stringify({ ok: false, error: 'not_found' }), { status: 404 })
   }
@@ -304,11 +256,12 @@ afterEach(() => {
 })
 
 describe('runBnbSend', () => {
-  it('saves the key before the gift is asked for, lists the gift before its link is shown, and marks the wrap', async () => {
+  it('saves the key before the gift is asked for, lists the gift before its link is shown, and ends at the link', async () => {
     const w = createWorld()
     const outcome = await runBnbSend(GIFT, w.ports, w.onStep)
-    expect(outcome).toMatchObject({ kind: 'sent', giftId: 1n, kept: true, wrap: { kind: 'wrapped', marked: true } })
-    expect(w.steps.map((step) => (step.kind === 'wrap' ? `wrap:${step.stage}` : step.kind))).toEqual(['quote', 'approve-usdt', 'swap', 'approve-vault', 'key-pending', 'create', 'link-ready', 'wrap:pay', 'done'])
+    expect(outcome).toMatchObject({ kind: 'sent', giftId: 1n, kept: true })
+    expect(outcome).not.toHaveProperty('wrap')
+    expect(w.steps.map((step) => step.kind)).toEqual(['quote', 'approve-usdt', 'swap', 'approve-vault', 'key-pending', 'create', 'link-ready'])
     expect(w.timeline.indexOf('keep')).toBeLessThan(w.timeline.indexOf('step key-pending'))
     expect(w.timeline.indexOf('step key-pending')).toBeLessThan(w.timeline.indexOf('step create'))
     expect(w.timeline.indexOf('step create')).toBeLessThan(w.timeline.indexOf('send createGift'))
@@ -317,10 +270,11 @@ describe('runBnbSend', () => {
     const link = outcome.kind === 'sent' ? outcome.link : ''
     expect(link).toMatch(bnbLink)
     const linked = w.steps.filter((step): step is Extract<SendStep, { link: string }> => 'link' in step)
-    expect(linked.map((step) => step.link)).toEqual([link, link])
+    expect(linked.map((step) => step.link)).toEqual([link])
     const sent = listSent()
     expect(sent).toHaveLength(1)
-    expect(sent[0]).toMatchObject({ chainId: 56, giftId: '1', sender: w.account.address, ticker: 'NVDAB', people: 1, final: null, wrapped: true })
+    expect(sent[0]).toMatchObject({ chainId: 56, giftId: '1', sender: w.account.address, ticker: 'NVDAB', people: 1, final: null })
+    expect(sent[0]).not.toHaveProperty('wrapped')
     expect(privateKeyToAccount(sent[0]!.claimKey!).address).toBe(w.chain.gifts.get(1n)?.claimKey)
     expect(dollarsText(BigInt(sent[0]!.usdcIn))).toBe('$5')
     expect(listMaking()).toEqual([])
@@ -341,7 +295,7 @@ describe('runBnbSend', () => {
     expect(found).toMatchObject({ kind: 'found', giftId: 1n, kept: true })
     expect(found.kind === 'found' ? found.link : '').toMatch(bnbLink)
     expect(listMaking()).toEqual([])
-    expect(listSent()[0]).toMatchObject({ giftId: '1', claimKey: making!.claimKey, wrapped: false })
+    expect(listSent()[0]).toMatchObject({ giftId: '1', claimKey: making!.claimKey })
   })
 
   it('lets a refused gift\'s key go only once the chain has said for ten minutes that it was never used', async () => {
@@ -358,22 +312,16 @@ describe('runBnbSend', () => {
     expect(listMaking()).toEqual([])
   })
 
-  it('keeps the link and marks the gift unwrapped when the wrap fails, and finishBnbWrap marks it wrapped', async () => {
+  it('makes a finished gift from a wallet that refuses every signature, and never asks Moi for a payment', async () => {
     const w = createWorld()
     w.wallet.refuse = (what) => what === 'sign'
     const outcome = await runBnbSend(GIFT, w.ports, w.onStep)
-    expect(outcome).toMatchObject({ kind: 'sent', giftId: 1n, kept: true, wrap: { kind: 'unwrapped', stop: { code: 'declined' } } })
-    expect(listSent()[0]).toMatchObject({ giftId: '1', wrapped: false })
+    expect(outcome).toMatchObject({ kind: 'sent', giftId: 1n, kept: true })
+    expect(w.timeline).not.toContain('sign')
+    expect(w.requests.filter((path) => path.startsWith('/api/wrap'))).toEqual([])
+    expect(w.requests.every((path) => path === '/api/quote')).toBe(true)
     expect(listSent()[0]?.claimKey).toMatch(/^0x[0-9a-f]{64}$/)
-    expect(w.chain.balance(U, WRAP_PAY_TO)).toBe(0n)
-
-    w.wallet.refuse = null
-    const stages: string[] = []
-    const wrapped = await finishBnbWrap(listSent()[0]!, w.ports, (step) => stages.push(step.kind === 'wrap' ? `wrap:${step.stage}` : step.kind))
-    expect(wrapped).toMatchObject({ kind: 'wrapped', marked: true })
-    expect(stages).toEqual(['wrap:pay'])
-    expect(listSent()[0]?.wrapped).toBe(true)
-    expect(w.chain.balance(U, WRAP_PAY_TO)).toBe(FEE)
+    expect(w.chain.balance(USDT, w.account.address)).toBe(5n * E18)
   })
 
   it('asks nothing of the wallet or the server when the wallet cannot pay for the whole gift', async () => {

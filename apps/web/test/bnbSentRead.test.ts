@@ -38,7 +38,6 @@ const sent = (patch: Partial<SentGift> = {}): SentGift => ({
   people: 1,
   madeAt: 1_799_000_000,
   final: null,
-  wrapped: true,
   ...patch,
 })
 
@@ -62,12 +61,12 @@ const making = (patch: Partial<MakingGift> = {}): MakingGift => ({
 
 const NO_OLD: OldBnbGifts = { making: [], sent: [] }
 
-// The record the first BNB site leaves: no dollar figure, no stock name, no wrap state.
-const oldSent = (patch: Partial<SentGift> = {}): SentGift => sent({ giftId: '2', claimKey: KEY_C, ticker: 'TSLAB', name: '', usdcIn: '0', wrapped: false, madeAt: 1_798_000_000, ...patch })
+// The record the first BNB site leaves: no dollar figure and no stock name.
+const oldSent = (patch: Partial<SentGift> = {}): SentGift => sent({ giftId: '2', claimKey: KEY_C, ticker: 'TSLAB', name: '', usdcIn: '0', madeAt: 1_798_000_000, ...patch })
 
 describe('one gift is one row, whichever place names it', () => {
   it('lists a gift once when this browser and the first BNB site both hold it, and this browser wins', () => {
-    const mine = sent({ giftId: '2', wrapped: true, usdcIn: '5000000' })
+    const mine = sent({ giftId: '2', usdcIn: '5000000' })
     const list = mergeSentSources([mine], [], { making: [], sent: [oldSent()] })
     expect(list.gifts).toEqual([{ sent: mine, fromOldSite: false }])
   })
@@ -239,8 +238,7 @@ describe('what a BNB Chain row says', () => {
   it('says the lines the order gives, word for word', () => {
     expect(BNB_SENT_WORDS.waits('4 July 2027')).toBe('Waits until 4 July 2027. After that you can take it back here.')
     expect(BNB_SENT_WORDS.ranOut).toBe('It ran out of time. Take it back to the wallet that sent it.')
-    expect(BNB_SENT_WORDS.notWrapped).toBe('The gift wrap did not go through yet, so your friend cannot open it.')
-    expect(BNB_SENT_WORDS.finishWrap).toBe('Finish the gift wrap')
+    expect(Object.keys(BNB_SENT_WORDS).sort()).toEqual(['oldSite', 'ranOut', 'waits'])
     expect(BNB_TAKE_BACK_WORDS).toEqual({
       offer: 'Take it back',
       ask: 'This gift ran out of time. Take the shares back to the wallet that sent them? Your wallet pays a small BNB network fee.',
@@ -258,8 +256,6 @@ describe('what a BNB Chain row says', () => {
     const everything = [
       BNB_SENT_WORDS.waits('4 July 2026'),
       BNB_SENT_WORDS.ranOut,
-      BNB_SENT_WORDS.notWrapped,
-      BNB_SENT_WORDS.finishWrap,
       BNB_SENT_WORDS.oldSite,
       ...Object.values(BNB_TAKE_BACK_WORDS),
       bnbFactsLine('25000000', '4 July 2026', 'BNB Chain'),
