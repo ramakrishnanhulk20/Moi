@@ -42,6 +42,7 @@ const JUDGE_TEXT = {
   claim_refused: "The vault refused the claim. Try again in a minute.",
   busy: "Moi is busy with another claim. Wait a few seconds and try again.",
   daily_cap: "Moi has paid for all the claims it can today. Try again tomorrow.",
+  sender_daily_cap: "Moi has opened as many gifts from this sender as it can for today. Try again after midnight UTC.",
   gas_price_high: "Network fees are unusually high right now. Try again in a few minutes.",
   auth_unavailable: "Moi could not reach the sign-in service. Try again in a minute.",
   store_unavailable: "Moi's server could not reach its records just now. Try again in a minute.",

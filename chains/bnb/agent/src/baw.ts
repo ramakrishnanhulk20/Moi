@@ -36,7 +36,8 @@ export const DEFAULT_TIMEOUT_MS = 60_000;
 export const AUTH_VERIFY_TIMEOUT_MS = 5 * 60_000;
 // The largest reply in the docs (tx-history) is a few KB; a megabyte means something is wrong.
 const MAX_OUTPUT_BYTES = 1024 * 1024;
-// Windows refuses a command line above 32,767 characters; a base64 x402 requirement is ~2 KB.
+// Windows refuses a command line above 32,767 characters. The longest argument the agent passes is
+// createGift's calldata, 1,738 characters with the largest note the vault takes (512 bytes).
 const MAX_ARG_LENGTH = 16_384;
 const COMMAND_WORD = /^[a-z0-9-]{1,32}$/;
 const ERROR_CODE = /^[A-Za-z0-9_.-]{1,64}$/;

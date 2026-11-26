@@ -3,7 +3,7 @@ import type { WalletSigner } from '@moi/bnb/client/x402'
 import { parseLink } from '@moi/bnb/gift'
 import { formatUnits, getAddress, type Address, type Hex, type PublicClient } from 'viem'
 import { DOLLAR_PLACES, bnbAfford, readBnbBalances, usdtForDollars, type BnbAffordance } from './bnbAfford.ts'
-import { BNB_CHAIN_ID, BNB_VAULT, WRAP_PAY_TO, bnbReader } from './bnbChain.ts'
+import { BNB_CHAIN_ID, BNB_VAULT, bnbReader } from './bnbChain.ts'
 import { bnbGiftLink } from './bnbLink.ts'
 import { STOPPED_WAIT } from './sendRecovery.ts'
 import { dropMaking, finishMaking, keepMaking, patchMaking, storageWorks, type MakingGift } from './sentGifts.ts'
@@ -98,8 +98,6 @@ function coreDeps(ports: BnbPorts) {
     // reader is the same object at run time.
     publicClient: ports.reader as unknown as Parameters<typeof sendGift>[0]['publicClient'],
     vault: BNB_VAULT,
-    // The BNB core's sendGift still requires a payee until its wrap is removed; this run stops at link-ready, so nothing is ever paid to it.
-    payTo: WRAP_PAY_TO,
     now: ports.now,
     ...(ports.sleep === undefined ? {} : { sleep: ports.sleep }),
   }

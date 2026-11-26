@@ -13,6 +13,7 @@ import {
   GasPriceTooHighError,
   RelayerBusyError,
   RelayerInputError,
+  SenderCapReachedError,
   type createRelayer,
 } from "./relayer.ts";
 import { keys, type KvStore, type StoreKey } from "./store.ts";
@@ -187,6 +188,7 @@ export type JudgeClaimErrorCode =
   | "claim_refused"
   | "busy"
   | "daily_cap"
+  | "sender_daily_cap"
   | "gas_price_high"
   | "auth_unavailable"
   | "store_unavailable"
@@ -223,6 +225,7 @@ const STATUS: Record<JudgeClaimErrorCode, number> = {
   claim_refused: 409,
   busy: 429,
   daily_cap: 429,
+  sender_daily_cap: 429,
   gas_price_high: 502,
   auth_unavailable: 502,
   store_unavailable: 502,
@@ -378,6 +381,8 @@ function refusalCode(err: unknown): JudgeClaimErrorCode | null {
   if (err instanceof ClaimRefusedError) return err.name === "GiftExpiring" ? "gift_expiring" : "claim_refused";
   if (err instanceof RelayerBusyError) return "busy";
   if (err instanceof DailyCapReachedError) return "daily_cap";
+  // Unreachable while judge claims pass senderShare false; kept so both handlers name it alike.
+  if (err instanceof SenderCapReachedError) return "sender_daily_cap";
   if (err instanceof GasPriceTooHighError) return "gas_price_high";
   if (err instanceof RelayerInputError) return "claim_refused";
   return null;
@@ -476,8 +481,9 @@ async function judgeCodeRefusal(deps: JudgeDeps, body: unknown, ctx: JudgeCtx): 
  *    None left: the user and network marks are released and the answer is 410 pool_empty;
  * 6. the claim is signed with deriveJudgeKey(seed, index) for (vault, 56, giftId, recipient) and
  *    sent through the relayer. On a relayer refusal thrown before anything is sent
- *    (ClaimRefusedError, RelayerBusyError, DailyCapReachedError, GasPriceTooHighError,
- *    RelayerInputError) the gift, user and network marks are released so the judge can retry. Any
+ *    (ClaimRefusedError, RelayerBusyError, DailyCapReachedError, SenderCapReachedError,
+ *    GasPriceTooHighError, RelayerInputError) the gift, user and network marks are released so the
+ *    judge can retry. Any
  *    other relayer error (a timeout, a node naming another hash, a store error) may follow a
  *    broadcast, so every mark and the hour's count stay and the answer is 202 claim_pending; a
  *    retry by the same judge is then 409 already_claimed (F1). A relayer answer that reuses an

@@ -10,7 +10,8 @@ import { canonicalOrigin, canonicalPayTo, checkWrapPriceUsd } from "./wrap.ts";
 const ROOT_ENV_FILE = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..", ".env");
 const DEFAULT_BSC_RPC_URL = "https://bsc-dataseed.bnbchain.org";
 const DEFAULT_RELAYER_MAX_GAS_PRICE_WEI = 3_000_000_000n;
-// 0.002 BNB, about 330 claims a day at today's 0.05 gwei.
+// 0.002 BNB, about 217 claims a day at today's 0.05 gwei. The day's count keeps each claim's padded
+// reservation (gas.ts adds 30 percent to the estimate), not the smaller gas the claim really used.
 const DEFAULT_RELAYER_DAILY_CAP_WEI = 2_000_000_000_000_000n;
 
 // secp256k1 group order. A 32-byte value at or above it is not a usable key, and viem's

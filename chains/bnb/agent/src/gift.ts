@@ -14,14 +14,13 @@ import { formatUnits, getAddress, type Address, type Hex, type PublicClient, typ
 import { z } from "zod";
 import type { BawRunner } from "./baw.ts";
 import { sameAddress, shown, sleep } from "./checks.ts";
-import { GiftCancelled, GiftError, GiftNotWrapped } from "./errors.ts";
-import { rewritePrivate, saveNewLink, unwrappedMarker } from "./linkfile.ts";
+import { GiftCancelled, GiftError } from "./errors.ts";
+import { saveNewLink } from "./linkfile.ts";
 import { removePendingKey, savePendingKey } from "./pending.ts";
 import type { Pinned } from "./pinned.ts";
 import { preflight } from "./preflight.ts";
-import { wrapGift } from "./wrap.ts";
 
-export { GiftCancelled, GiftError, GiftNotWrapped, WrapStillSettling } from "./errors.ts";
+export { GiftCancelled, GiftError } from "./errors.ts";
 
 export type GiftDeps = {
   baw: BawRunner;
@@ -349,8 +348,8 @@ type Bought = { stock: Stock; wallet: Address; received: bigint; swapTx: Hex | n
 
 /**
  * Buys `input.usd` dollars of a listed stock with the sender's Binance Agentic Wallet, or takes
- * `input.useHeld` tokens of it the wallet already holds, then locks it in the Moi vault as a gift,
- * saves the gift link and pays the wrapping fee through b402.
+ * `input.useHeld` tokens of it the wallet already holds, then locks it in the Moi vault as a gift
+ * and saves the gift link. The gift is finished once its link is saved: Moi pays the fee to open it.
  *
  * Order: the ticker is resolved against the vault's on-chain list (C22) and the amount parsed
  * before any baw call, then the wallet preflight must be ready. Buying: quote, confirm, swap, and
@@ -358,16 +357,14 @@ type Bought = { stock: Stock; wallet: Address; received: bigint; swapTx: Hex | n
  * (waitForSwap). Holding: the amount must be above zero and at most the on-chain balance, and its
  * value at the server's RWA price between the gift limits; no quote or swap call is made. Then, for
  * both: claim key from the platform random source (C11), approve the vault for exactly that
- * amount, createGift, save the link, wrap. Every target, amount, token and payee is built here or
- * checked against `deps.pinned` (C27): calldata comes from create.ts, never from a server; the fee
- * must match pinned.payTo, chain 56, WRAP_ASSETS and the fee ceiling (C24).
+ * amount, createGift, save the link. Every target, amount and token is built here or checked
+ * against `deps.pinned` (C27): calldata comes from create.ts, never from a server.
  *
  * The link is saved to `${linkDir}/gift-<id>.txt` (mode 0600 where the OS supports it) as soon as
- * the gift id is known, under a first line "# not wrapped yet: run `npm run moi -- wrap <id>`",
- * which is removed once wrapping succeeds, so a failed or declined wrap never loses the key.
- * The claim key and the link never reach `log`, stdout or a thrown message (C12).
+ * the vault's record of the gift checks out. The claim key and the link never reach `log`, stdout
+ * or a thrown message (C12).
  * Throws GiftError with a plain-English reason; GiftCancelled when `confirm` answers no before
- * the gift exists; GiftNotWrapped when the gift exists and its link is saved but it is not wrapped.
+ * the gift exists.
  */
 export async function sendGift(deps: GiftDeps, input: GiftInput): Promise<GiftResult> {
   if (typeof input.ticker !== "string" || !TICKER_TEXT.test(input.ticker)) {
@@ -385,7 +382,7 @@ export async function sendGift(deps: GiftDeps, input: GiftInput): Promise<GiftRe
 
   const stock = await resolveStock(deps.client, deps.pinned.vault, input.ticker);
   const bought = input.useHeld === undefined ? await buy(deps, stock, input.usd ?? "") : await useHeld(deps, stock, input.useHeld);
-  return lockAndWrap(deps, bought, input);
+  return lockAndLink(deps, bought, input);
 }
 
 async function buy(deps: GiftDeps, stock: Stock, usd: string): Promise<Bought> {
@@ -473,7 +470,7 @@ async function useHeld(deps: GiftDeps, stock: Stock, heldText: string): Promise<
   return { stock, wallet, received: held, swapTx: null };
 }
 
-async function lockAndWrap(deps: GiftDeps, from: Bought, input: GiftInput): Promise<GiftResult> {
+async function lockAndLink(deps: GiftDeps, from: Bought, input: GiftInput): Promise<GiftResult> {
   const { client, pinned, log } = deps;
   const { stock, wallet, received, swapTx } = from;
   const bought = `${formatUnits(received, stock.decimals)} ${stock.symbol}`;
@@ -545,25 +542,10 @@ async function lockAndWrap(deps: GiftDeps, from: Bought, input: GiftInput): Prom
     }
 
     const link = buildLink(pinned.linkOrigin, giftId, key.privateKey);
-    const linkFile = await saveNewLink(deps.linkDir, giftId, `${unwrappedMarker(giftId)}\n${link}\n`);
+    const linkFile = await saveNewLink(deps.linkDir, giftId, `${link}\n`);
     if (pending.file !== null) await removePendingKey(pending.file);
-    log(`Gift ${giftId} is locked in the vault. Paying the gift wrapping fee through b402.`);
-    let wrapTx: Hex | null;
-    try {
-      wrapTx = await wrapGift(deps, giftId);
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : "The wrapping failed.";
-      throw new GiftNotWrapped(
-        giftId,
-        linkFile,
-        err instanceof GiftCancelled,
-        `Gift ${giftId} exists in the vault and its link is saved in ${linkFile}, but it is not wrapped yet, so Moi will not deliver it. ` +
-          `Wrap it later with \`npm run moi -- wrap ${giftId}\`. ${reason}`,
-      );
-    }
-    await rewritePrivate(linkFile, `${link}\n`);
     log(`Gift ${giftId} is ready. The link is saved in ${linkFile}. Send it to your friend.`);
-    const txs = [swapTx, approved.hash, created.hash, wrapTx].filter((h): h is Hex => h !== null);
+    const txs = [swapTx, approved.hash, created.hash].filter((h): h is Hex => h !== null);
     return { giftId, linkFile, txs };
   } catch (err) {
     throw withoutKey(err, key.privateKey);

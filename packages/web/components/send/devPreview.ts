@@ -43,7 +43,7 @@ const BEFORE_CREATE: (SendStep | { sent: Hex })[] = [
   { kind: "quote" },
   { kind: "swap", tx },
   { sent: hash("a1") },
-  { kind: "approve-vault", tx },
+  { kind: "approve-vault", tx, allow: { amount: "0.0067", symbol: "NVDAB" } },
   { sent: hash("b2") },
   { kind: "key-pending", pending: { senderAddress: ADDRESS, claimKey: FAKE_KEY as Hex, sealedNote: "0x", createdAt: 1, landsBefore: 2 } },
   { kind: "create", tx },
@@ -97,7 +97,7 @@ export function previewScenario(search: string, origin: string): SendPreview | n
     case "wrapfail":
       return { name: "wrapfail", ...base, run: linkRun(origin, "failed") };
     case "error": {
-      const sheet = failSheet(runSteps([{ kind: "quote" }, { kind: "approve-usdt", tx }, { sent: hash("d4") }, { kind: "swap", tx }], "in-wallet"));
+      const sheet = failSheet(runSteps([{ kind: "quote" }, { kind: "approve-usdt", tx, allow: { amount: "25", symbol: "USDT" } }, { sent: hash("d4") }, { kind: "swap", tx }], "in-wallet"));
       const error = new SendGiftError(
         "quote_refused",
         "Binance's price for this stock did not pass Moi's checks just now. Try again in a minute.",

@@ -5,7 +5,7 @@ import { buildLink, claimKeyMatches, parseClaimKey } from "@moi/bnb/src/gift.ts"
 import { readGift } from "@moi/bnb/src/vault.ts";
 import { getAddress, type Address, type Hex, type PublicClient } from "viem";
 import type { GiftDeps } from "./gift.ts";
-import { saveNewLink, unwrappedMarker } from "./linkfile.ts";
+import { saveNewLink } from "./linkfile.ts";
 
 /** First line of a key file whose createGift has been sent for approval but may not exist yet. */
 export const PENDING_MARKER = "# not created yet: approve this gift in the Binance App, then run `npm run moi -- status`";
@@ -65,8 +65,8 @@ async function findGiftId(client: PublicClient, vault: Address, claimKeyAddress:
 
 /**
  * For `moi status`: for each pending key file, asks the vault whether that claim key has been
- * used. If so, finds the gift id among the latest 1,000 gifts, saves the link file under the
- * "not wrapped yet" line, and only then deletes the pending file. A file that is damaged, or whose
+ * used. If so, finds the gift id among the latest 1,000 gifts, saves the link file, and only then
+ * deletes the pending file. A file that is damaged, or whose
  * key does not match its name, is left untouched. Never prints the key.
  */
 export async function resolvePendingGifts(deps: Pick<GiftDeps, "client" | "pinned" | "linkDir" | "log">): Promise<void> {
@@ -97,8 +97,8 @@ export async function resolvePendingGifts(deps: Pick<GiftDeps, "client" | "pinne
       continue;
     }
     const link = buildLink(pinned.linkOrigin, giftId, claimKey);
-    const linkFile = await saveNewLink(deps.linkDir, giftId, `${unwrappedMarker(giftId)}\n${link}\n`);
+    const linkFile = await saveNewLink(deps.linkDir, giftId, `${link}\n`);
     await removePendingKey(file);
-    log(`Gift ${giftId} was made after your approval. Its link is saved in ${linkFile}, but it is not wrapped yet: run \`npm run moi -- wrap ${giftId}\`.`);
+    log(`Gift ${giftId} was made after your approval. Its link is saved in ${linkFile}. Send it to your friend.`);
   }
 }

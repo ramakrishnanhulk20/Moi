@@ -204,7 +204,7 @@ export type SendStep =
   | { kind: "create"; tx: UnsignedTx }
   | { kind: "link-ready"; giftId: bigint; link: string }
   | WrapStep
-  | { kind: "done"; giftId: bigint; link: string; wrapTxHash: Hex };
+  | { kind: "done"; giftId: bigint; link: string; wrapTxHash?: Hex };
 
 export type WrapGiftDeps = MoiApi & {
   signer: WalletSigner;
@@ -217,7 +217,11 @@ export type WrapGiftDeps = MoiApi & {
   sleep?: (ms: number) => Promise<void>;
 };
 
-export type SendGiftDeps = WrapGiftDeps & { vault: Address };
+/**
+ * What sendGift needs. With no `payTo` the gift ends at its link and nothing is paid; with one, the
+ * wrap runs after the link, for the older page that still offers it.
+ */
+export type SendGiftDeps = Omit<WrapGiftDeps, "payTo"> & { vault: Address; payTo?: Address };
 
 export type SendGiftInput = { stock: Address; usdAmount: string; note: string; expiryDays?: number };
 
@@ -451,8 +455,9 @@ async function balanceAt(client: PublicClient, token: Address, owner: Address, b
  *    it back), then "create" (buildCreateGiftTx, expiry from the latest block time). The gift id comes from the
  *    receipt, and the vault's own record must show it Open, from this wallet, holding exactly what
  *    arrived of this stock under this claim key (C48) before any link exists;
- * 6. "link-ready" with the link, before any wrapping, so a failed wrap never loses it;
- * 7. wrapGift's steps; then "done".
+ * 6. "link-ready" with the link. The gift is finished here: Moi pays the fee to open it;
+ * 7. "done" with the link. Only when deps.payTo is given do wrapGift's steps run between the two,
+ *    and the link already opens the gift without them.
  * Every transaction is checked against the chain's own copy before the flow moves on (C48): byte
  * for byte, except that a mined approval may allow more than Moi asked, because wallets let the
  * sender edit that amount. One that allows less than the gift needs stops with approve_short. The
@@ -477,7 +482,7 @@ async function* send(deps: SendGiftDeps, input: SendGiftInput, state: FlowState)
   try {
     canonicalOrigin(deps.origin);
     vault = usableAddress(deps.vault);
-    usableAddress(deps.payTo);
+    if (deps.payTo !== undefined) usableAddress(deps.payTo);
     wallet = usableAddress(deps.signer?.address);
     stock = usableAddress(input?.stock);
   } catch {
@@ -557,7 +562,13 @@ async function* send(deps: SendGiftDeps, input: SendGiftInput, state: FlowState)
     throw stop("chain_unavailable", "Moi could not read your stock balance before buying, so nothing was bought.");
   }
   yield { kind: "swap", tx: swapTx };
-  const swapReceipt = await sendChecked(deps, swapTx, wallet, stop);
+  // WHY: from here a stop may come after the purchase mined (a chain copy that does not match, a
+  // receipt that never came), so it must not say the USDT is still in the wallet. A decline is the
+  // one stop that proves nothing left the wallet, so it keeps the sentence from before.
+  const unsent = state.held;
+  state.held = `Your wallet sent a purchase for this gift. Check your wallet for ${usd} or the ${symbol} it bought before trying again.`;
+  const swapStop: Stop = (code, message) => (code === "declined" ? new SendGiftError(code, message, unsent, state.giftId) : stop(code, message));
+  const swapReceipt = await sendChecked(deps, swapTx, wallet, swapStop);
   state.held = `The ${symbol} you bought is in your wallet ${wallet}. No gift was made.`;
   let after: bigint | null = null;
   for (let attempt = 0; attempt < BALANCE_READS && after === null; attempt += 1) {
@@ -634,8 +645,13 @@ async function* send(deps: SendGiftDeps, input: SendGiftInput, state: FlowState)
 
   const link = buildLink(canonicalOrigin(deps.origin), giftId, key.privateKey);
   yield { kind: "link-ready", giftId, link };
-  state.held = `Gift ${giftId} holds your ${amountText}, and its link is ready. It is not wrapped yet, so it cannot be claimed until wrapping finishes.`;
-  const wrapTxHash = yield* wrapSteps(deps, giftId, state);
+  const payTo = deps.payTo;
+  if (payTo === undefined) {
+    yield { kind: "done", giftId, link };
+    return;
+  }
+  state.held = `Gift ${giftId} holds your ${amountText}, and its link is ready. Your friend can open it with that link now.`;
+  const wrapTxHash = yield* wrapSteps({ ...deps, payTo }, giftId, state);
   yield { kind: "done", giftId, link, wrapTxHash };
 }
 
@@ -741,7 +757,8 @@ function retryAfterMs(reply: MoiReply | null): number {
 
 /**
  * Wraps gift `giftId` by paying its fee through x402 and b402, yielding each WrapStep; sendGift
- * runs it after link-ready, and a page can run it alone to retry a wrap that stopped. Asks POST
+ * runs it after link-ready only when given a payTo, and a page can run it alone to retry a wrap
+ * that stopped. A gift opens without it. Asks POST
  * /api/wrap/:id first: a gift already wrapped returns its settlement hash and pays nothing. On a
  * 402 it decodes PAYMENT-REQUIRED, keeps the requirements whose asset the wallet holds enough of,
  * and pickRequirement chooses among them against deps.payTo and the 0.10 USD ceiling (C24, C27).
@@ -761,7 +778,7 @@ export async function* wrapGift(deps: WrapGiftDeps, giftId: bigint): AsyncGenera
     // Reported below with the gift unknown.
   }
   const state: FlowState = {
-    held: id === null ? "Nothing was paid." : `Gift ${id} is in the vault and its link still works. It is not wrapped yet, so it cannot be claimed until wrapping finishes.`,
+    held: id === null ? "Nothing was paid." : `Gift ${id} is in the vault and its link still works. Your friend can open it with that link now.`,
     giftId: id,
     claimKey: null,
   };

@@ -11,7 +11,6 @@ import { GiftError, sendGift, type GiftDeps } from "./gift.ts";
 import { loadPinned, PinnedConfigError } from "./pinned.ts";
 import { listPendingKeys, resolvePendingGifts } from "./pending.ts";
 import { preflight } from "./preflight.ts";
-import { wrapSavedGift } from "./wrap.ts";
 
 const USAGE = [
   "Usage: npm run moi -- <command>",
@@ -21,11 +20,10 @@ const USAGE = [
   "                                              Buy a stock, lock it as a gift and save the gift link to ./gifts.",
   "  gift <TICKER> --use-held <AMOUNT> [--note text] [--days n] [--yes]",
   "                                              Gift that many tokens of a stock you already hold, without buying.",
-  "  wrap <GIFT_ID> [--yes]                     Pay the wrapping fee for a gift whose wrapping did not finish.",
 ].join("\n");
 
 const ROOT_ENV_FILE = fileURLToPath(new URL("../../../../.env", import.meta.url));
-const AGENT_SETTINGS = ["MOI_VAULT_ADDRESS", "MOI_PAYOUT_ADDRESS", "MOI_SERVER_ORIGIN", "MOI_PUBLIC_ORIGIN", "BSC_RPC_URL"] as const;
+const AGENT_SETTINGS = ["MOI_VAULT_ADDRESS", "MOI_SERVER_ORIGIN", "MOI_PUBLIC_ORIGIN", "BSC_RPC_URL"] as const;
 
 /**
  * Only the agent's own settings are read from the repo-root .env, and they are not copied into
@@ -163,18 +161,6 @@ async function gift(
   });
 }
 
-async function wrap(positionals: string[], yes: boolean): Promise<number> {
-  const [giftId, ...extra] = positionals;
-  if (giftId === undefined || extra.length > 0) {
-    say(USAGE);
-    return 1;
-  }
-  return withDeps(yes, async (deps) => {
-    await wrapSavedGift(deps, giftId);
-    return 0;
-  });
-}
-
 async function main(argv: string[]): Promise<number> {
   const { positionals, values } = parseArgs({
     args: argv,
@@ -186,7 +172,6 @@ async function main(argv: string[]): Promise<number> {
   if (command === "status" && rest.length === 0) return status();
   if (command === "signin" && rest.length === 0) return signin();
   if (command === "gift") return gift(rest, values);
-  if (command === "wrap") return wrap(rest, values.yes === true);
   say(USAGE);
   return 1;
 }

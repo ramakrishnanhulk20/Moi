@@ -14,8 +14,8 @@ In security terms Moi is five systems joined together:
 2. A gas relayer. A server wallet spends its own BNB on transactions that anonymous callers ask for.
 3. An authenticated proxy and transaction builder. The server signs requests to Binance's Web3 API with
    Moi's key, and hands users unsigned transactions that they sign, often without reading them.
-4. A paid endpoint and a free-value faucet. /api/wrap sells a flag for a payment, and the judge button
-   gives value away.
+4. A free-value faucet. The judge button gives value away, and Moi's relayer pays to open every gift,
+   with no fee from the sender.
 5. A page that renders other people's text next to a secret. The claim page shows the sender's note and
    token data from upstream on the same page that holds the claim key.
 
@@ -51,28 +51,26 @@ Categories that typically hit this class, each tied to a Moi data flow:
    goes from createGift onto the chain, then back out through /api/gift onto the claim page. Token names,
    tickers and logo URLs come from the RWA Data API. Script running on the claim page can read the key
    and swap the recipient. Even as plain text, a note can pretend to be Moi ("verify your wallet at ...").
-5. Confused deputy against an upstream API. Applies. /api/quote and /api/wrap turn anonymous input into
-   requests signed with Moi's key. If an input becomes a path segment, a query string or a key in the
+5. Confused deputy against an upstream API. Applies. /api/quote turns anonymous input into requests
+   signed with Moi's key. If an input becomes a path segment, a query string or a key in the
    body, the attacker chooses what Moi's key signs. Upstream error bodies can also echo request headers
    back.
 6. Trusting outputs that users sign. Applies. /api/quote passes on approve and swap transactions from the
    Trading API, and the sender signs them. If one carries an unlimited approval, a foreign spender or
    recipient, or no minimum output (a sandwich target on BSC), the user pays. The same holds for the
-   agent paying a 402 answer or forwarding calldata.
+   agent forwarding calldata.
 7. Cost amplification and exhaustion. Applies.
    - /api/claim: junk claims broadcast without simulation cost the relayer gas and the attacker nothing.
    - Concurrent requests can jam the relayer's nonce queue.
    - /api/quote and /api/stocks spend the Web3 API quota, which risks throttling or suspension of the key.
    - The judge pool of 10 to 15 links empties in 15 requests.
-8. Payment bypass. Applies, at /api/wrap. The bypasses are:
-   - marking a gift wrapped after verify but before settle
-   - reusing one payment for many gifts
-   - building payment requirements from the Host header
-   - comparing the verified payment to a copy parsed a different way at settle
+   - Gifts made directly on the vault, any size, each claim paid by Moi. The daily cap (C18) and each
+     sender's tenth of it (C51) bound what they cost.
+8. Payment bypass. Does not apply since 26 November 2026: Moi takes no payment, and /api/wrap answers
+   410 wrap_retired (C24 retired).
 9. Race conditions. Applies. The races are:
    - judge handout (two visitors get one link, or one visitor gets two)
    - duplicate claim broadcasts
-   - the gap between verify and settle
    - the gap between simulation and inclusion
    - claim and refund at the expiry boundary
 10. Command and prompt injection in the sender agent. Applies to the optional path. If `baw` command
@@ -85,8 +83,8 @@ Categories that typically hit this class, each tied to a Moi data flow:
     region, relays Binance API calls for callers wherever they are.
 12. Privacy leakage. Applies. The sender address, amount, time, note and recipient are public on chain,
     and they link the sender's wallet to the friend's.
-13. Key management. Applies. The server holds the relayer key, the API secret, the judge claim keys and
-    the b402 merchant identity. The owner key is Ram's.
+13. Key management. Applies. The server holds the relayer key, the API secret and the judge claim keys.
+    The owner key is Ram's.
 14. Domain and hosting takeover, a long-tail risk. Applies. Every unclaimed link names the Moi domain. If
     the domain lapses or the hosting project is deleted, the new owner can serve a page that reads every
     key opened afterwards.
@@ -103,9 +101,9 @@ Categories that do not apply, and why:
   hosts are fixed. This turns live if the image optimiser accepts broad remote patterns or the server
   fetches upstream logo URLs (C20 keeps it closed).
 - Cross-site request forgery. No cookie or session gives /api/* any authority. Every state change is
-  authorised by a signature or a payment inside the request. Revisit if Moi ever adds cookie sessions.
-- File upload, path traversal and unsafe deserialization. Moi takes no files. It takes only JSON and a
-  base64 JSON payment header, both parsed with size caps.
+  authorised by a signature inside the request. Revisit if Moi ever adds cookie sessions.
+- File upload, path traversal and unsafe deserialization. Moi takes no files. It takes only JSON,
+  parsed with a size cap.
 - Session management. Sign-in sessions belong to the wallet provider. Moi issues none.
 
 ## B. Threat model
@@ -117,15 +115,15 @@ Categories that do not apply, and why:
 3. GiftVault to the stock tokens: every transfer runs issuer code that can pause, block, or be replaced
    by a beacon upgrade.
 4. Binance Web3 API to the Moi server: quotes, unsigned transactions, stock lists, logo URLs, prices,
-   b402 verify and settle results, error bodies.
+   simulation results, error bodies.
 5. BSC JSON-RPC to the server and pages: gift records, notes, the token list, simulations and receipts
    all arrive through a third-party node.
 6. Wallet provider SDK to the claim page: the friend's address, wallet type and session.
 7. Messaging channel to the friend's browser: the link, key included, passes through chat apps, email,
    scanners and browser history before it reaches the claim page.
 8. Chain and upstream text to the claim page: the note and token data are rendered next to the key.
-9. Moi responses to the sender's wallet and the sender agent: unsigned transactions, 402 requirements and
-   links leave Moi and get signed, paid or printed.
+9. Moi responses to the sender's wallet and the sender agent: unsigned transactions, stock prices and
+   links leave Moi and get signed, compared or printed.
 10. The key-value store to the server: values written earlier and read back.
 11. Inside the sender agent: the sender's request and every server string the agent reads, on their way
     to `baw`.
@@ -136,8 +134,6 @@ Categories that do not apply, and why:
 Direct, to the server:
 - /api/quote: the stock identifier, the USDT amount, the sender address.
 - /api/claim: the gift id, the recipient address, the signature bytes.
-- /api/wrap: the gift id, plus the payment header and every decoded field in it (payer, amount, asset,
-  payee, nonce, deadline, network).
 - /api/gift/:id and /g/:id: the id in any form (leading zeros, hex, huge, negative, not a number).
 - The judge handout: how many requests, how fast, when, and the client address they claim.
 - Headers on any route: Host, X-Forwarded-For, Origin, Referer, User-Agent, Content-Length, Content-Type.
@@ -159,18 +155,17 @@ Direct, to pages:
 Indirect:
 - Gift fields stored on chain and read back: note, sender, claim key, amount, expiry, token.
 - Web3 API responses: approve spender and amount, swap target, calldata, value, minimum output, deadline,
-  token names, tickers, logo URLs, prices, market status, token addresses, b402 results, error text.
+  token names, tickers, logo URLs, prices, market status, token addresses, simulation results, error text.
 - RPC responses: any value, from a lying or stale node, or a timeout.
 - Stock token behaviour: pause, blocklist and sanctions state, return values, gas used, and new code
   after a beacon upgrade.
 - Wallet provider output: the address, whether it is a plain wallet or a smart account, and which chain
   it lives on.
-- Key-value store values: wrapped flags and judge-handout records.
+- Key-value store values: judge-handout records and each sender's share of the day's relayer spend.
 - The full link as seen by messaging servers, email scanners, in-app browsers and link previews.
 - Redirect targets during the sign-in round trip.
 - DNS and ownership of the Moi domain and hosting project after the hackathon.
-- Everything the sender agent reads: the sender's request, server responses, 402 requirements, `baw`
-  output.
+- Everything the sender agent reads: the sender's request, server responses, `baw` output.
 - The block timestamp, which validators can shift by a few seconds.
 
 ### Privileged position and assets
@@ -181,7 +176,6 @@ Indirect:
 - The relayer key and its BNB, and its role as the account that submits claims.
 - The Binance Web3 API key and secret: Moi's identity and quota with Binance, and whatever endpoints the
   key can reach.
-- The b402 merchant identity, which pays out to Ram's wallet.
 - The judge gift claim keys the server hands out, and the key-value record of which went out.
 - The vault owner key (Ram's, not on the server): it controls pause and the token list.
 - Egress from a non-restricted region: Binance accepts Moi's calls on behalf of callers it would refuse
@@ -202,12 +196,10 @@ Indirect:
    - junk or racing /api/claim requests that the relayer broadcasts
    - scripted /api/quote and /api/stocks calls that burn the Web3 API quota until the key is throttled
      or suspended
-   - a wrap recorded without a settled payment, or one payment reused across gifts
 3. Empty the judge pool before judges arrive, with scripted calls to the handout or a cached handout
    response that gives away all 10 to 15 keys.
 4. Make a sender sign something harmful. The ways in:
    - a quote with an unlimited approval, a foreign spender or recipient, or no minimum output
-   - a 402 answer asking the agent for more money or a different payee
    - text that steers an agent holding contract-call
    - a link dressed up as a large gift to push the friend toward a phishing step
 5. Use Moi against the issuer's rules, or get the issuer to freeze Moi. The ways in:
@@ -352,7 +344,12 @@ C21. Every transaction Moi hands a sender is checked as if the sender had typed 
   and OKX makes the sender type it. GiftVault.sol:182 pulls exactly the gift amount from msg.sender, so the
   spare allowance is usable only by the sender's own createGift
 - the swap's output token is the requested stock, and its recipient is the sender's own address
-- a minimum output within a stated slippage of the quote, and a deadline
+- a minimum output within a stated slippage of the quote. The quote's reported minimum is checked
+  against Moi's own floor, but the router's calldata is not decoded, so neither that minimum nor any
+  deadline inside the calldata is checked there (checks.ts checkSwapTx). The real protection is the
+  server's simulation of the exact swap before it is handed over (C33), and on the website the wallet's
+  stock balance read after the swap mines: less than the minimum stops with swap_short before anything
+  is locked
 - the vault address comes from Moi's own constant, never from a response
 - (Retired with C24.) a Permit2 wrap payment names one spender only: b402's settlement contract
   0x3038f7ac3b4D1a3fe886BdCB5cD01e9f6BDd8633, pinned in chain.ts as B402_PERMIT2_SPENDER. Gift 2's wrap
@@ -516,11 +513,11 @@ encodes back to the same bytes, on the same token, from the sender, with no valu
 same spender, for at least the amount Moi asked. More, up to unlimited, is the sender's own choice and
 carries on; less stops with approve_short. What Moi asks for is still exact (C21).
 
-C49. (Retired with C24 for /api/wrap; the 8 KB body cap still holds on every route.)
-Every hosted route carries the same body cap as http.ts (8 KB) and a function time limit above the
-work it does (150 seconds for /api/wrap, which polls a settlement for 25 seconds and may wait on
-b402 for 25 more per call); a platform default shorter than that would cut a wrap off after the
-payment settled. For the website build; nothing hosted exists yet.
+C49. Every hosted route carries the same body cap as http.ts (8 KB) and a function time limit above the
+work it does. The 150 seconds were first set for /api/wrap, which polled a b402 settlement; that route
+is retired with C24 and answers 410 at once. The same limit now covers the claim path: a claim may wait
+15 seconds for another request on the same gift and 15 more for the relayer's send lock, with node
+reads in between, so a shorter platform limit could cut a claim off after its transaction was sent.
 
 C50. (Retired with C24.)
 A payment nonce is bound per payee, payer and nonce, never per nonce alone. b402 spends an

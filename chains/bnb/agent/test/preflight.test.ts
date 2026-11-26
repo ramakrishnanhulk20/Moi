@@ -29,20 +29,19 @@ describe("preflight", () => {
     ]);
   });
 
-  it("lists each problem for Developer Mode off, an x402 limit of 0 and a Limited token scope", async () => {
-    const { runner } = wallet(
-      settings({ devMode: { enabled: false, expiresAt: null, dailyLimit: 0 }, x402DailyLimit: 0, x402QuotaLeft: 0, tradeAllTokens: false }),
-    );
+  it("lists each problem for Developer Mode off and a Limited token scope", async () => {
+    const { runner } = wallet(settings({ devMode: { enabled: false, expiresAt: null, dailyLimit: 0 }, tradeAllTokens: false }));
     const result = await preflight(runner);
     expect(result.ready).toBe(false);
-    expect(result.problems).toEqual([
-      expect.stringMatching(/Developer Mode is off/),
-      expect.stringMatching(/Today you have 0 USD of x402 payments left, less than the 0\.10 USD/),
-      expect.stringMatching(/token scope is Limited/),
-    ]);
+    expect(result.problems).toEqual([expect.stringMatching(/Developer Mode is off/), expect.stringMatching(/token scope is Limited/)]);
   });
 
-  it("names each shortfall in what is left today: daily, x402 and Developer Mode", async () => {
+  it("is ready with no x402 allowance at all, because a gift makes no x402 payment", async () => {
+    const { runner } = wallet(settings({ x402DailyLimit: 0, x402QuotaLeft: 0 }));
+    expect(await preflight(runner, { giftUsd: "5" })).toEqual({ address: WALLET, ready: true, problems: [] });
+  });
+
+  it("names each shortfall in what is left today: daily and Developer Mode", async () => {
     const { runner } = wallet(
       settings({ x402QuotaLeft: 0.02, developerModeQuotaUsed: 8, devMode: { enabled: true, expiresAt: bawDate(Date.now() + 3_600_000), dailyLimit: 10 } }),
       leftQuota(3),
@@ -50,7 +49,6 @@ describe("preflight", () => {
     const { ready, problems } = await preflight(runner, { giftUsd: "5" });
     expect(ready).toBe(false);
     expect(problems).toEqual([
-      expect.stringMatching(/Today you have 0\.02 USD of x402 payments left, less than the 0\.10 USD gift wrapping fee/),
       expect.stringMatching(/Today you have 3 USD of your daily limit left, less than this 5 USD gift/),
       expect.stringMatching(/Today you have 2 USD of Developer Mode allowance left, less than this 5 USD gift/),
     ]);
@@ -80,13 +78,12 @@ describe("preflight", () => {
   });
 
   it("fails closed on settings it cannot read", async () => {
-    const { runner } = wallet(settings({ x402DailyLimit: "lots", x402QuotaLeft: "lots", devMode: "on", dailyLimit: 1e-7 }));
+    const { runner } = wallet(settings({ devMode: "on", dailyLimit: 1e-7 }), { used: 1 });
     const { ready, problems } = await preflight(runner, { giftUsd: "5" });
     expect(ready).toBe(false);
     expect(problems).toEqual([
       expect.stringMatching(/could not read whether Developer Mode is on/),
       expect.stringMatching(QUOTA_UNREAD),
-      expect.stringMatching(/could not read your x402 payment daily limit/),
       expect.stringMatching(/could not read your daily limit/),
     ]);
   });

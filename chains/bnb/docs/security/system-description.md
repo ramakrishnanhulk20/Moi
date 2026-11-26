@@ -24,13 +24,10 @@ Binance's partner, 1:1 backed, which record dividends by raising an on-chain mul
    - `POST /api/quote`: given a stock and a USDT amount, returns a Trading API quote and the
      unsigned swap and approve transactions for the sender's wallet address.
    - `POST /api/claim`: given a gift id, the friend's wallet address and a signature, submits the
-     claim transaction to the chain from the relayer wallet and returns the transaction hash. Only
-     gifts whose 5-cent wrapping fee has settled through b402, or gifts created by Moi's own sponsor
-     wallet (judge gifts), are delivered.
-   - `POST /api/wrap`: the gift-wrapping fee endpoint, priced with b402 (Binance's x402 payment
-     rail): it answers HTTP 402 with payment requirements; the payer retries with a signed payment;
-     the server verifies and settles it through the Web3 API b402 endpoints (`/api/v2/b402/verify`,
-     `/settle`) and records that the gift with that id is wrapped.
+     claim transaction to the chain from the relayer wallet and returns the transaction hash. Any
+     open gift is delivered, with no fee: Moi's relayer pays the gas for every claim.
+   - `POST /api/wrap`: retired on 26 November 2026. There is no wrap fee; it answers HTTP 410 and
+     takes no payment.
    - `GET /api/gift/:id`: public status of a gift (stock, amount, sender's note, claimed or not,
      expiry), read from the chain.
 3. **Relayer wallet**: a server-held BSC private key funded with a little BNB. It sends the claim
@@ -64,32 +61,31 @@ Binance's partner, 1:1 backed, which record dividends by raising an on-chain mul
    Agentic Wallet command line (`baw ... --json`), the sender's own MPC wallet whose spending limits
    are set in the Binance app. On a request like "gift $5 of Nvidia, note 'Happy Diwali'", it calls
    `/api/quote`, runs `baw market-order swap` to buy the stock into the Agentic Wallet, runs
-   `baw ... contract-call` (Developer Mode) to approve the vault and call `createGift`, pays the
-   wrapping fee to `/api/wrap` with `baw x402-payment`, generates the claim key, and prints the link.
+   `baw ... contract-call` (Developer Mode) to approve the vault and call `createGift`, generates the
+   claim key, and saves the link. The gift is finished once its link is saved.
 8. **Web sender path**: a sender with a browser wallet (MetaMask, Binance Web3 Wallet) connects it on
    the "send a gift" page, signs the USDT approve and swap returned by `/api/quote`, then the stock
-   approve and `createGift`, and pays the wrapping fee through the same `/api/wrap`.
+   approve and `createGift`. The gift is finished once its link is shown.
 9. **Judge gifts**: before judging, the team creates 10 to 15 real gifts of about $1 each from its own
    wallet. The landing page shows a "claim a real share, on us" button that hands out one of these
    gift links to a visitor.
 10. **External services called**: Binance Web3 API (RWA Data, Trading, Transaction for simulation and
-    broadcast, Wallet, b402), a BSC JSON-RPC endpoint, the embedded wallet provider, and the stock
-    token contracts.
+    broadcast, Wallet), a BSC JSON-RPC endpoint, the embedded wallet provider, and the stock token
+    contracts. b402 is used only by the old site's wrap step, until switch-over.
 11. **Data stores**: the chain (gifts, claims, refunds, token balances). The server keeps no
     database. A small shared key-value store (Upstash Redis) holds only values the server made:
     claim records (transaction hash and the signed transaction bytes), per-gift locks, the relayer's
-    nonce counter, its stored signed transactions and daily spend, which gifts are wrapped, which
-    payment (payer and nonce) paid for them and which settlement Transfer each one used, judge-gift
-    handouts (keyed hashes of user and network ids), and rate-limit counters (keyed hashes of client
-    addresses).
+    nonce counter, its stored signed transactions and daily spend, each gift sender's share of that
+    daily spend, judge-gift handouts (keyed hashes of user and network ids), and rate-limit counters
+    (keyed hashes of client addresses).
 
 ## Who calls what, from where
 
 - Anonymous internet users call every public page and every `/api/*` endpoint.
 - The friend's browser holds the claim key (from the fragment) and the embedded wallet session.
 - The sender's browser or the sender agent holds the sender's wallet and creates gifts.
-- The Moi server holds the Web3 API key and secret, the relayer private key, and the b402 merchant
-  identity whose payout wallet belongs to Ram.
+- The Moi server holds the Web3 API key and secret and the relayer private key. The b402 merchant
+  identity, whose payout wallet belongs to Ram, is used only by the old site, until switch-over.
 - The GiftVault owner key belongs to Ram.
 - The stock tokens can be paused, and addresses can be blocked, by the issuer's admin keys, outside
   Moi's control.

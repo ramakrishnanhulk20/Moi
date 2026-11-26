@@ -16,7 +16,7 @@ Built for BNB Hack: Tokenized Stocks Edition. Everything below runs on BNB Smart
 |---|---|---|
 | GiftVault | Holds each gift until the link's key claims it or the sender takes it back. No upgrade path. | [0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C](https://bscscan.com/address/0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C) |
 | Relayer | Moi's wallet. It sends every claim and pays the gas, so the friend pays nothing. | [0x93596EBf4e4B3ACEAb8Af2B4FeA6157e3F7fb7A9](https://bscscan.com/address/0x93596EBf4e4B3ACEAb8Af2B4FeA6157e3F7fb7A9) |
-| Owner and gift wrap fee wallet | Can pause, edit the stock list and set the relayer. It cannot move a gift. The 5-cent gift wrap fee settles here. | [0x96E854aBDdc5C618ca843956d1303017b586aB75](https://bscscan.com/address/0x96E854aBDdc5C618ca843956d1303017b586aB75) |
+| Owner | Can pause, edit the stock list and set the relayer. It cannot move a gift. | [0x96E854aBDdc5C618ca843956d1303017b586aB75](https://bscscan.com/address/0x96E854aBDdc5C618ca843956d1303017b586aB75) |
 
 Source verified on Sourcify (exact match): [repo.sourcify.dev/56/0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C](https://repo.sourcify.dev/56/0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C). Sourcify reports an exact match for both the creation and the runtime code, compiled with solc 0.8.28, verified on 7 October 2026 at 16:09 UTC. This README does not claim a BscScan verification badge.
 
@@ -70,10 +70,10 @@ A bStock records dividends by raising an on-chain multiplier, `uiMultiplier()`, 
 ### For the sender
 
 - The send page at `/send`: connect Binance Wallet or MetaMask, pick one of the nine stocks, choose $1, $5, $10, $25 or your own amount up to $100, write a note, and choose how long the gift stays open (7, 30 or 90 days on the page).
-- A step list shows each action as it happens: price check, allow USDT, buy the stock, let the vault hold it, seal the gift, pay the 5-cent gift wrap, link ready. The link appears as soon as the gift is locked, before the wrap, so a failed wrap never loses it.
+- A step list shows each action as it happens: price check, allow USDT, buy the stock, let the vault hold it, seal the gift, link ready. The gift is finished when its link appears. There is no wrap fee: Moi pays the fee to open it.
 - Every transaction Moi hands over is checked as if you had typed it: exact approvals and never unlimited, the stock sent to your own wallet, a minimum output 1 percent under the quote, a price no more than 2 percent above Binance's reference price, and a dry run on current chain state before anything is signed.
 - The note is sealed in your browser with a key made from the link's key. Only someone who holds the whole link can read it.
-- The agent: `moi`, a command line tool on the Binance Agentic Wallet. You set the spending limits in the Binance app. Inside them, one command buys the share, locks it as a gift, pays the 5-cent wrap with b402 and saves the link.
+- The agent: `moi`, a command line tool on the Binance Agentic Wallet. You set the spending limits in the Binance app. Inside them, one command buys the share, locks it as a gift and saves the link.
 - If the friend never opens the gift, you take it back after it expires.
 
 ### For the friend
@@ -85,26 +85,26 @@ A bStock records dividends by raising an on-chain multiplier, `uiMultiplier()`, 
 ### For judges
 
 - A "For judges" section on the home page hands each judge one real gift of about one US dollar of NVDAB, made from Moi's own wallet before judging. One per judge.
-- The vault source is verified on Sourcify, and the threat model has 50 numbered rules, C1 to C50.
-- The attack record: 60 attacks, all refused, with the commands to run them yourself.
+- The vault source is verified on Sourcify, and the threat model has 51 numbered rules, C1 to C51.
+- The attack record: 51 attacks, all refused, with the commands to run them yourself.
 - Test counts from 8 October 2026 are below, with the commands to repeat them.
 
 ## How it works
 
-A gift has four parts: the sender buys a share, a vault on BNB Chain holds it, a link carries the key, and the friend opens it. Moi uses nine paths of the Binance Web3 API. Two belong to RWA Data, three to Trading, one to Transaction simulate and three to b402. The Binance Agentic Wallet is the agent's wallet.
+A gift has four parts: the sender buys a share, a vault on BNB Chain holds it, a link carries the key, and the friend opens it. Moi uses six paths of the Binance Web3 API. Two belong to RWA Data, three to Trading and one to Transaction simulate. The Binance Agentic Wallet is the agent's wallet.
 
 1. Pick a stock. Binance RWA Data supplies the stock list's live prices and market status (`/api/v1/dex/market/rwa/tokens` and `/rwa/price`). Moi shows only the stocks the vault lists.
 2. Get a quote. Binance Trading returns the quote, the approval and the swap that turn USDT into the bStock (`/api/v1/dex/aggregator/quote`, `/approve-transaction`, `/swap`).
 3. Dry run. Binance Transaction simulate (`/api/v1/dex/pre-transaction/simulate`) runs the exact swap on current chain state. The wallet must pay exactly the amount, receive at least the minimum and lose nothing else. A quote that fails any check is refused, not repaired.
 4. Buy. The sender's own wallet signs and sends the swap, so Moi never holds their money or their keys.
 5. Seal the gift. The sender's browser makes a fresh one-time claim key, signs a short proof that this sender is registering it, seals the note and calls `createGift`. The vault records the amount it actually received.
-6. Gift wrap. Binance b402 takes the 5-cent fee (`/api/v2/b402/supported`, `/verify`, `/settle`). Moi answers HTTP 402 with the price, the sender signs a payment, b402 settles it, and Moi reads the settlement from the chain before it marks the gift wrapped. Moi's relayer delivers only wrapped gifts, apart from the judge gifts.
+6. Nothing more to pay. The gift is finished once it is locked: there is no wrap fee, and Moi's relayer pays the fee to open it. One sender's gifts may use at most a tenth of a day's relayer budget (C51).
 7. Send the link. It looks like `https://<site>/g/<number>#<key>`.
 8. The friend signs in. Privy makes their wallet. Their browser signs a claim message with the link's key, naming that wallet.
 9. Claim. Moi's relayer sends the claim to the vault and pays the gas. The vault checks the signature, the expiry and the original sender's standing with the stock's own compliance contract, then pays the friend.
 10. If nobody claims before the expiry, anyone can call `refund`, and the share goes back to the sender stored in the gift.
 
-On the agent path, steps 4 to 6 run through the Binance Agentic Wallet command line, `baw`: `market-order quote` and `swap` buy the stock, `contract-call preview` and `execute` approve the vault and call `createGift`, and `x402-payment preview` and `sign` pay the wrap through b402.
+On the agent path, steps 4 and 5 run through the Binance Agentic Wallet command line, `baw`: `market-order quote` and `swap` buy the stock, and `contract-call preview` and `execute` approve the vault and call `createGift`.
 
 Moi does not call the Binance Transaction broadcast endpoint. Transactions go to BNB Chain from the sender's wallet and from Moi's relayer.
 
@@ -113,19 +113,19 @@ System overview:
 ```mermaid
 flowchart LR
   subgraph Sender
-    W[Browser wallet] -->|buy, approve, createGift, b402 signature| WEB
-    A[moi agent on the Binance Agentic Wallet] -->|baw swap, contract-call, x402-payment| CHAIN
+    W[Browser wallet] -->|buy, approve, createGift| WEB
+    A[moi agent on the Binance Agentic Wallet] -->|baw swap, contract-call| CHAIN
   end
   subgraph Friend
     P[Claim page: Privy email or Google wallet]
   end
   WEB[Moi web app, Next.js] --> API[Moi API: /api/*]
   P --> API
-  A -->|wrap fee| API
-  API -->|signed requests| BWA[Binance Web3 API: RWA Data, Trading, Transaction, b402]
+  A -->|stock prices| API
+  API -->|signed requests| BWA[Binance Web3 API: RWA Data, Trading, Transaction]
   API -->|claims only| REL[Relayer wallet]
   REL --> CHAIN
-  API --> KV[(Upstash: claim records, locks, nonces, wrap records, rate limits)]
+  API --> KV[(Upstash: claim records, locks, nonces, sender shares, rate limits)]
   W --> CHAIN[(BNB Smart Chain: GiftVault and bStock tokens)]
   BWA --> CHAIN
 ```
@@ -143,11 +143,6 @@ sequenceDiagram
   M->>B: quote, approve and swap transactions, simulate
   M-->>S: checked transactions (simulated, exact approvals, no upstream gas)
   S->>V: approve, then createGift(token, amount, claimKey, expiry, sealedNote, keyProof)
-  S->>M: POST /api/wrap/{id}
-  M-->>S: 402 with b402 payment requirements (5 cents)
-  S->>M: same request with the signed payment
-  M->>B: b402 verify and settle
-  M->>M: read the settlement Transfer from chain, mark the gift wrapped
   S->>F: the link /g/{id}#{claimKey}
   F->>M: GET /api/gift/{id}, then POST /api/claim (recipient, signature from the link key)
   M->>V: relayer calls claim(id, recipient, signature)
@@ -163,12 +158,10 @@ flowchart TB
   agent --> giftlib
   http --> quote[quote.ts] --> buy[buy.ts + checks.ts] --> api[web3api.ts]
   http --> claim[claim.ts] --> relayer[relayer.ts] --> vault[vault.ts + generated ABI]
-  http --> wrap[wrap.ts] --> api
   http --> judge[judge.ts + privy.ts] --> relayer
   http --> stocks[stocks.ts] --> api
   http --> status[status.ts] --> vault
   claim --> store[store.ts]
-  wrap --> store
   judge --> store
   relayer --> store
   web --> giftlib[gift.ts: claim keys, links, signatures, sealed notes]
@@ -211,7 +204,7 @@ The full proof script is `npm run prove`. It needs more setup than the three rea
 - Dry run, `npm run prove`: reads the chain, asks Binance for a quote and a swap for 1 USDT of NVDAB for the deployer wallet, lists the vault's tokens and prints the plan. The script checks no balance, signs nothing and sends nothing. It ends with `Dry run complete. Nothing was signed or sent.`
 - Live run, `MOI_LIVE=1 npm run prove`: spends 1 USDT on mainnet. The deployer wallet signs and sends the USDT approval for the trading router (only if its allowance is short), the swap into NVDAB, the vault approval and `createGift`. The relayer wallet then sends the claim into a brand-new wallet. The deployer wallet therefore needs at least 1 USDT and some BNB for gas, and the relayer wallet needs some BNB. The run prints `PROVED: bought, gifted and claimed into a brand-new wallet through the relayer.` only after it has checked every step on chain.
 
-Before it sends anything, the live run refuses to start unless the vault lists NVDAB, is not paused and names the address of `RELAYER_PRIVATE_KEY` as its relayer. So it cannot claim through Moi's own relayer: run it against a vault you deployed yourself with `chains/bnb/contracts/deploy.sh`. Also set `MOI_SPONSOR_ADDRESS` to the deployer wallet's address. The run's gift is not wrapped, and the claim rule delivers an unwrapped gift only from the sponsor wallet. Without that setting the claim is refused after the gift is locked, and the gift waits in the vault until it expires and `refund` returns it.
+Before it sends anything, the live run refuses to start unless the vault lists NVDAB, is not paused and names the address of `RELAYER_PRIVATE_KEY` as its relayer. So it cannot claim through Moi's own relayer: run it against a vault you deployed yourself with `chains/bnb/contracts/deploy.sh`. No other setting is needed: there is no wrap fee, and the relayer opens the run's gift like any other.
 
 Either run then lists how long each Binance call took. Gift 1 in the transactions table was made by a live run of this script. The printout of that run is not saved in the repo, so the chain is its record.
 
@@ -222,7 +215,7 @@ cd chains/bnb/contracts && forge test --match-path "test/attacks/*" --fork-url h
 npm run attacks --workspace=@moi/bnb
 ```
 
-The first attacks the live vault's code on a fork of mainnet. The second attacks the server code in process against a fresh vault on an anvil fork. Neither signs anything for mainnet. Re-run on 8 October 2026, the last lines were:
+The first attacks the live vault's code on a fork of mainnet. The second attacks the server code in process against a fresh vault on an anvil fork. Neither signs anything for mainnet. The contract attacks last ran on 8 October 2026 and the server attacks on 26 November 2026. Their last lines were:
 
 ```text
 Suite result: ok. 19 passed; 0 failed; 0 skipped; finished in 17.20s (111.22s CPU time)
@@ -230,14 +223,14 @@ Ran 1 test suite in 18.54s (17.20s CPU time): 19 tests passed, 0 failed, 0 skipp
 ```
 
 ```text
-# 41 attacks, 41 refused
+# 32 attacks, 32 refused
 ```
 
 The second command needs Foundry's `anvil` and a built `chains/bnb/contracts/out` (run `forge build` in `chains/bnb/contracts` first). It forks from a public archive node and takes about 90 seconds. The record of each attack, rule by rule, is in [docs/security/attacks/README.md](docs/security/attacks/README.md).
 
 ## Quick start for developers
 
-You need Node 22 or newer and npm, and Foundry for the contracts. Install Foundry with `curl -L https://foundry.paradigm.xyz | bash`, then run `foundryup` ([getfoundry.sh](https://getfoundry.sh) has the other ways). The repo pins no Foundry version: `foundry.toml` pins only the Solidity compiler, 0.8.28. The counts below were run on Node 26.7.0, npm 11.19.0 and forge 1.8.1.
+You need Node 22 or newer and npm, and Foundry for the contracts. Install Foundry with `curl -L https://foundry.paradigm.xyz | bash`, then run `foundryup` ([getfoundry.sh](https://getfoundry.sh) has the other ways). The repo pins no Foundry version: `foundry.toml` pins only the Solidity compiler, 0.8.28. The core and agent counts below were run on Node 26.7.0 and npm 11.19.0, and the forge counts with forge 1.8.1.
 
 ```bash
 git clone https://github.com/ramakrishnanhulk20/Moi.git
@@ -271,18 +264,16 @@ Copy `.env.example` to `.env` at the repo root and fill it in. Never commit it. 
 | `MOI_VAULT_ADDRESS` | The deployed vault. The live one is `0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C`. | The output of the deploy |
 | `MOI_RELAYER_MAX_GAS_PRICE_WEI`, `MOI_RELAYER_DAILY_CAP_WEI` | Optional relayer limits. Defaults are 3 gwei and 0.002 BNB a day. | You choose them |
 | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | The shared store for claim records, locks and judge handouts. Set both or neither. | A free Upstash Redis database, region Singapore or Frankfurt |
-| `MOI_WRAP_PRICE_USD` | The gift wrap fee. Default 0.05, at most 1. | You choose it |
-| `MOI_PAYOUT_ADDRESS` | The wallet the wrap fees settle to. | The payout wallet in your b402 application |
-| `MOI_SPONSOR_ADDRESS` | The wallet that makes judge gifts. The relayer delivers its gifts with no wrap fee. | A wallet you control |
+| `MOI_WRAP_PRICE_USD`, `MOI_PAYOUT_ADDRESS` | Read only by `npm run check:b402 --workspace=@moi/bnb`, a check of the retired wrap payment against b402. The server takes no wrap fee and reads neither. | You choose them |
 | `MOI_PUBLIC_ORIGIN` | The site address printed in gift links. https in production. | Your site address |
-| `MOI_SERVER_ORIGIN` | Where the sender agent reaches Moi's server to wrap gifts. | Your site address |
+| `MOI_SERVER_ORIGIN` | Where the sender agent reads a stock's price for a `--use-held` gift. | Your site address |
 | `MOI_JUDGE_SEED`, `MOI_JUDGE_POOL` | A secret 32-byte seed (0x and 64 hex characters) the server derives judge claim keys from, and the pool of gifts it may hand out. | Any secure random generator; the pool is printed by `npm run judge-gifts --workspace=@moi/bnb` |
 | `MOI_JUDGE_COUNT`, `MOI_JUDGE_STOCK`, `MOI_JUDGE_USD_EACH`, `MOI_JUDGE_START` | How many judge gifts to make, which stock token, dollars each, and the key index to resume from. | You choose them |
 | `MOI_JUDGE_CODE` | The code judges type on the judge button. | You choose it |
 | `BSC_RPC_URL` | Optional. A BNB Smart Chain node, https only. Default `https://bsc-dataseed.bnbchain.org`. | Any BNB Chain node provider |
 | `MOI_ALLOW_MEMORY_STORE`, `MOI_DEV_COUNTRY`, `MOI_DEV_ALLOW_UNKNOWN_COUNTRY`, `PORT` | Local development only: run without Upstash in one process, the country a local request claims, and the port for `npm run serve`. | You choose them |
 
-To run the sender agent, install the Binance Agentic Wallet command line with `npm install -g @binance/agentic-wallet@1.10.0`, put the five agent settings in `.env` (`MOI_VAULT_ADDRESS`, `MOI_PAYOUT_ADDRESS`, `MOI_SERVER_ORIGIN`, `MOI_PUBLIC_ORIGIN` and the optional `BSC_RPC_URL`), and run `npm run moi -- signin`. The commands are `status`, `signin`, `gift <TICKER> <USD>`, `gift <TICKER> --use-held <AMOUNT>` and `wrap <GIFT_ID>`, with the flags `--note`, `--days` and `--yes`. [The agent page](https://moi-gift.vercel.app/docs/agent) has the rest.
+To run the sender agent, install the Binance Agentic Wallet command line with `npm install -g @binance/agentic-wallet@1.10.0`, put the four agent settings in `.env` (`MOI_VAULT_ADDRESS`, `MOI_SERVER_ORIGIN`, `MOI_PUBLIC_ORIGIN` and the optional `BSC_RPC_URL`), and run `npm run moi -- signin`. The commands are `status`, `signin`, `gift <TICKER> <USD>` and `gift <TICKER> --use-held <AMOUNT>`, with the flags `--note`, `--days` and `--yes`. [The agent page](https://moi-gift.vercel.app/docs/agent) has the rest.
 
 ## Contracts and API
 
@@ -307,32 +298,32 @@ Moi's server answers six endpoints under `/api`, all JSON, with a fixed error co
 | `GET /api/stocks` | The giftable stocks with live price and market status, cached for 30 seconds |
 | `POST /api/quote` | A checked, simulated approve or swap for `{stock, usdAmount, wallet}` |
 | `GET /api/gift/{id}` | Public facts about a gift, read from the chain |
-| `POST /api/wrap/{id}` | The 5-cent gift wrap: answers 402 with the price, then settles the signed payment through b402 |
+| `POST /api/wrap/{id}` | Retired: answers 410 `wrap_retired` and takes no payment. A gift opens without a wrap |
 | `POST /api/claim` | Asks the relayer to claim a gift to `recipient`, with the link key's signature |
 | `POST /api/judge` | Hands a signed-in judge one gift from the judge pool |
 
 ## Test results
 
-Run on 8 October 2026 on Node v26.7.0, npm 11.19.0 and forge 1.8.1. The last lines of each run:
+The core and agent suites ran on 26 November 2026 on Node v26.7.0 and npm 11.19.0; the forge suite ran on 8 October 2026 with forge 1.8.1. The last lines of each run:
 
 ```text
 npm test --workspace=@moi/bnb
  Test Files  30 passed | 2 skipped (32)
-      Tests  462 passed | 3 skipped (465)
+      Tests  494 passed | 2 skipped (496)
 
 npm test --workspace=@moi/agent
  Test Files  4 passed (4)
-      Tests  59 passed (59)
+      Tests  50 passed (50)
 
 forge test (in chains/bnb/contracts)
 Ran 8 test suites in 87.30s (130.38s CPU time): 127 tests passed, 0 failed, 0 skipped (127 total tests)
 ```
 
-The 3 skipped core tests are fork tests. They run with `MOI_FORK_TESTS=1` and need `anvil` and a network connection.
+The 2 skipped core tests are fork tests. They run with `MOI_FORK_TESTS=1` and need `anvil` and a network connection.
 
 The 127 forge tests are 79 unit tests, 8 fuzz tests at 10,000 runs each, 8 reentrancy tests, 10 fork tests against the real NVDAB token, 19 attack tests on a fork of the live vault, 2 test-vector checks, and 1 invariant test. That last one checks 4 invariants across 512 runs of 128 calls each (65,536 calls in all).
 
-What these do not cover: the website's pages, its Content Security Policy and the Privy sign-in round trip have no unit tests in this run, and the Google leg of the claim-key leak check needs a real browser. The server attack run uses fakes for three outside services: a Privy token checker, a b402 payment service that does not check the buyer's signature, and a Binance API that replays recorded answers. The fork is a copy of mainnet at one block, so it says nothing about what an issuer changes later.
+What these do not cover: the website's pages, its Content Security Policy and the Privy sign-in round trip have no unit tests in this run, and the Google leg of the claim-key leak check needs a real browser. The server attack run uses fakes for two outside services: a Privy token checker and a Binance API that replays recorded answers. Any b402 call in that run fails. The fork is a copy of mainnet at one block, so it says nothing about what an issuer changes later.
 
 ## Gas in plain English
 
@@ -347,8 +338,9 @@ The mainnet claims and gift 1 paid 0.05 gwei per gas, read from their receipts. 
 
 ```text
 chains/bnb/contracts   GiftVault.sol, its Foundry tests (unit, fuzz, invariant, fork, attacks), deploy and verify scripts
-chains/bnb/core        Binance Web3 API client, quote checks, gift keys and links, claim relayer, b402 wrapping,
-                     judge gifts, the one HTTP dispatcher, browser-side flows, prove and attack scripts
+chains/bnb/core        Binance Web3 API client, quote checks, gift keys and links, claim relayer, judge gifts,
+                     the one HTTP dispatcher, browser-side flows, prove and attack scripts, and the b402 wrap
+                     code that only the old site (packages/web) uses, until switch-over
 chains/bnb/agent       moi, the sender agent for the Binance Agentic Wallet
 packages/web         the Next.js site: landing page, /send, /g/{id}, /docs and the /api route
 docs/security        system description, threat model, and the attack record
@@ -362,22 +354,22 @@ ARCHITECTURE.md      the map: what runs where and the exact calls the website ma
 | Server and shared code | TypeScript, viem 2.57.3, zod 4.6.5, jose 6.2.12, Vitest 5.0.3 |
 | Website | Next.js 16.4.0, React 19.3.0, Tailwind CSS 4.3.3, Fumadocs 16.16.2 for `/docs`, three.js and GSAP for the hero |
 | Sign-in | Privy (`@privy-io/react-auth` 3.48.0), Google or email, embedded wallet |
-| Binance | Web3 API (RWA Data, Trading, Transaction simulate, b402) and the Agentic Wallet (`@binance/agentic-wallet` 1.10.0) |
+| Binance | Web3 API (RWA Data, Trading, Transaction simulate) and the Agentic Wallet (`@binance/agentic-wallet` 1.10.0). b402 is used only by the old site's wrap step, until switch-over |
 | Shared store | Upstash Redis over REST |
 | Hosting | Vercel, configured for region sin1 with a 150-second limit on the API route |
 
 ## Security
 
-The rules the code keeps are numbered C1 to C50 in [docs/security/threat-model.md](docs/security/threat-model.md), with the weaknesses Moi accepts named as N1 to N9. [docs/security/system-description.md](docs/security/system-description.md) says what the system does before any protection is added.
+The rules the code keeps are numbered C1 to C51 in [docs/security/threat-model.md](docs/security/threat-model.md), with the weaknesses Moi accepts named as N1 to N9. [docs/security/system-description.md](docs/security/system-description.md) says what the system does before any protection is added.
 
 - A gift pays out once, in full, to one address: the recipient in a valid claim, or the stored sender on a refund.
 - A claim needs a signature by that gift's own key over this vault, this chain, this gift and this recipient. Only Moi's relayer can submit it, and it still needs that signature.
 - Nobody, the owner included, can move a gift. The vault has no upgrade path and the owner cannot renounce.
 - The vault refuses to release a gift whose original sender the stock's own compliance contract now refuses.
-- The claim key never reaches Moi's server. In the scripted claim run, every request the claim page's flow made to Moi and to the chain node was recorded, and the key appeared in none of their addresses, headers or bodies. In the server attack run, 22 secrets were searched for in 110 responses and 73 log lines and none was found.
+- The claim key never reaches Moi's server. In the scripted claim run, every request the claim page's flow made to Moi and to the chain node was recorded, and the key appeared in none of their addresses, headers or bodies. In the server attack run of 26 November 2026, 22 secrets were searched for in 96 responses and 57 log lines and none was found.
 - Every transaction handed to a sender is checked before it is handed over, and the sender agent signs only values it pinned itself.
 
-The attack record is 60 attacks, all refused: 19 against the live vault's code on a mainnet fork and 41 against the server in process. Rules C13 and C29 cannot be scripted and are marked not run, and the Google sign-in leg of C12 needs a real browser. [docs/security/attacks/README.md](docs/security/attacks/README.md) lists every rule, the attack, where it ran and what came back, with the raw output in [contract.txt](docs/security/attacks/contract.txt) and [server.txt](docs/security/attacks/server.txt).
+The attack record is 51 attacks, all refused: 19 against the live vault's code on a mainnet fork and 32 against the server in process. Rules C13 and C29 cannot be scripted and are marked not run, and the Google sign-in leg of C12 needs a real browser. [docs/security/attacks/README.md](docs/security/attacks/README.md) lists every rule, the attack, where it ran and what came back, with the raw output in [contract.txt](docs/security/attacks/contract.txt) and [server-2026-11-26.txt](docs/security/attacks/server-2026-11-26.txt). The 8 October server run, wrap attacks included, stays in [server.txt](docs/security/attacks/server.txt).
 
 What Moi does not defend against, in short: anyone who sees a link before the friend (it is like cash in an envelope), a compromised deploy, the powers of the stock's issuer to pause a token or block an address, proving who the friend is, the friend's account at their wallet provider, market risk, the agent owner's own computer, lookalike domains, and the public record of who gave what to whom on chain.
 
@@ -391,4 +383,4 @@ MIT. See [LICENSE](LICENSE).
 
 ## Acknowledgments
 
-Moi is built on the Binance Web3 API (RWA Data, Trading, Transaction simulate and b402), the bStocks issued by Binance's partner, the Binance Agentic Wallet, and Privy for the friend's wallet. Thanks also to OpenZeppelin Contracts, Foundry, viem, Fumadocs and Upstash.
+Moi is built on the Binance Web3 API (RWA Data, Trading and Transaction simulate, with b402 used only by the old site's wrap step until switch-over), the bStocks issued by Binance's partner, the Binance Agentic Wallet, and Privy for the friend's wallet. Thanks also to OpenZeppelin Contracts, Foundry, viem, Fumadocs and Upstash.

@@ -25,7 +25,7 @@ import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it } from "vitest";
 import { USDT as USDT_TEXT } from "../src/chain.ts";
 import { EXPECTED_ROUTER } from "../src/checks.ts";
-import { recoverPendingGift, sendGift, SendGiftError, wrapGift, type PendingGift, type SendGiftDeps, type SendStep, type WrapStep } from "../src/client/send.ts";
+import { recoverPendingGift, sendGift, SendGiftError, wrapGift, type PendingGift, type SendGiftDeps, type SendStep, type WrapGiftDeps, type WrapStep } from "../src/client/send.ts";
 import { PERMIT2_ADDRESS, type WalletSigner } from "../src/client/x402.ts";
 import { giftVaultAbi } from "../src/generated/giftVaultAbi.ts";
 import { claimKeyMatches, openNote, parseLink, registerDigest } from "../src/gift.ts";
@@ -307,7 +307,8 @@ function createWorld(opts: { usdt?: bigint; u?: bigint; settle?: ("pending" | "s
     return new Response(JSON.stringify({ ok: false, error: "not_found" }), { status: 404 });
   };
 
-  const deps: SendGiftDeps = { fetch: fetchFake, origin: ORIGIN, signer, publicClient: chain.client, vault: VAULT, payTo: PAY_TO, now: clock.now, sleep: clock.sleep };
+  // A payee is set, so the same deps drive sendGift with its wrap and wrapGift on its own.
+  const deps: SendGiftDeps & WrapGiftDeps = { fetch: fetchFake, origin: ORIGIN, signer, publicClient: chain.client, vault: VAULT, payTo: PAY_TO, now: clock.now, sleep: clock.sleep };
   return { deps, chain, account, timeline, requests, signed, sent, sleeps, wallet };
 }
 
@@ -410,6 +411,23 @@ describe("sendGift", () => {
     expect(everything).not.toContain(bare);
   });
 
+  it("ends with done right after link-ready when given no payee, and never asks /api/wrap", async () => {
+    // Every USDT goes into the purchase, so a wrap could not be paid; with no payee none is asked.
+    const w = createWorld({ usdt: GIFT_USDT });
+    const { payTo: _payTo, ...deps } = w.deps;
+    const run = await collect(sendGift(deps, gift()));
+    expect(run.error).toBeNull();
+    expect(run.kinds).toEqual(["quote", "approve-usdt", "swap", "approve-vault", "key-pending", "create", "link-ready", "done"]);
+    const ready = run.steps.find((s) => s.kind === "link-ready") as Extract<SendStep, { kind: "link-ready" }>;
+    const done = run.steps.at(-1) as Extract<SendStep, { kind: "done" }>;
+    expect(done).toEqual({ kind: "done", giftId: 1n, link: ready.link });
+    expect("wrapTxHash" in done).toBe(false);
+    expect(w.requests.filter((r) => r.url.includes("/api/wrap/"))).toHaveLength(0);
+    expect(w.signed).toHaveLength(0);
+    expect(w.chain.balance(USDT, PAY_TO)).toBe(0n);
+    expect(w.chain.gifts.get(1n)).toMatchObject({ token: STOCK, sender: w.account.address, amount: EXPECTED_OUT, state: 1 });
+  });
+
   it("pays the fee in U through eip3009 when the wallet holds U, with no approval", async () => {
     const w = createWorld({ u: E18 });
     const run = await collect(sendGift(w.deps, gift()));
@@ -467,6 +485,16 @@ describe("sendGift", () => {
     expect(run.kinds).not.toContain("link-ready");
     expect(w.sent.some((tx) => getAddress(tx.to) === STOCK || getAddress(tx.to) === VAULT)).toBe(false);
     expect(w.chain.gifts.size).toBe(0);
+  });
+
+  it("says the purchase may have gone through, not that the USDT is still held, when the swap's chain copy does not match", async () => {
+    const w = createWorld();
+    w.wallet.tamper = minedAs(SWAP_DATA, `0x7ff36ab5${(GIFT_USDT + 1n).toString(16).padStart(64, "0")}`);
+    const run = await collect(sendGift(w.deps, gift()));
+    expect(run.error).toMatchObject({ code: "tx_mismatch", giftId: null });
+    expect(run.error!.stillHeld).toBe("Your wallet sent a purchase for this gift. Check your wallet for 5 USDT or the NVDAB it bought before trying again.");
+    // The fake chain mined the altered swap, so the USDT really left the wallet.
+    expect(w.chain.balance(USDT, w.account.address)).toBe(10n * E18 - GIFT_USDT);
   });
 
   it("makes the gift when the wallet set the vault approval to the unlimited amount", async () => {

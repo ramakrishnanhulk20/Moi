@@ -1,7 +1,6 @@
 import { formatUnits, getAddress, type Address } from "viem";
 import { z } from "zod";
 import { BawError, type BawRunner } from "./baw.ts";
-import { WRAP_FEE_CEILING_USD } from "./pinned.ts";
 
 export type PreflightResult = {
   /** The wallet's BNB Smart Chain address, or null when it could not be read. */
@@ -26,8 +25,6 @@ const settingsSchema = z
   .object({
     dailyLimit: z.unknown(),
     tradeAllTokens: z.unknown(),
-    x402DailyLimit: z.unknown(),
-    x402QuotaLeft: z.unknown(),
     developerModeQuotaUsed: z.unknown(),
     devMode: z.unknown(),
   })
@@ -73,13 +70,13 @@ function expiryMs(value: unknown): number | null {
   return null;
 }
 
-type Remaining = { daily: bigint; x402: bigint; devMode: bigint | null };
+type Remaining = { daily: bigint; devMode: bigint | null };
 
 /**
  * Today's remaining amounts, or null when any needed figure cannot be read. The daily figure comes
- * from `wallet left-quota`; the x402 figure is `x402QuotaLeft` and the Developer Mode figure is
- * devMode.dailyLimit minus developerModeQuotaUsed, both from `wallet settings`. `dev` is null when
- * Developer Mode is off, so its figure is not needed.
+ * from `wallet left-quota`; the Developer Mode figure is devMode.dailyLimit minus
+ * developerModeQuotaUsed from `wallet settings`. `dev` is null when Developer Mode is off, so its
+ * figure is not needed.
  */
 async function readRemaining(baw: BawRunner, settings: Settings, dev: { limit: unknown } | null): Promise<Remaining | null> {
   let daily: bigint | null;
@@ -89,14 +86,13 @@ async function readRemaining(baw: BawRunner, settings: Settings, dev: { limit: u
   } catch {
     daily = null;
   }
-  const x402 = leftUnits(settings.x402QuotaLeft);
-  if (daily === null || x402 === null) return null;
-  if (dev === null) return { daily, x402, devMode: null };
+  if (daily === null) return null;
+  if (dev === null) return { daily, devMode: null };
   // baw prints null for Developer Mode use when none is recorded today, so null counts as none used.
   const used = settings.developerModeQuotaUsed === null ? 0n : usdUnits(settings.developerModeQuotaUsed);
   const limit = usdUnits(dev.limit);
   if (used === null || limit === null) return null;
-  return { daily, x402, devMode: limit > used ? limit - used : 0n };
+  return { daily, devMode: limit > used ? limit - used : 0n };
 }
 
 function failureLine(what: string, err: unknown): string {
@@ -112,18 +108,18 @@ function failureLine(what: string, err: unknown): string {
  * plain English, everything the sender must change or wait for before a gift can go through:
  * - the wallet is not signed in (or still being created);
  * - Developer Mode is off or expired (contract calls need it);
- * - what is left today of the x402 limit is below `need.wrapFeeUsd` (default: the 0.10 USD fee
- *   ceiling), and, when `need.giftUsd` is given, what is left of the daily limit and of the
- *   Developer Mode limit is below the gift (the daily limit is skipped when `need.buying` is
- *   false, because a gift of stock already held makes no swap);
+ * - when `need.giftUsd` is given, what is left today of the daily limit and of the Developer Mode
+ *   limit is below the gift (the daily limit is skipped when `need.buying` is false, because a
+ *   gift of stock already held makes no swap);
  * - the token scope is Limited (tradeAllTokens false), which may refuse the stock.
+ * The x402 payment limit is not checked: a gift makes no x402 payment.
  * When the remaining amounts cannot be read, it says so in one problem line and checks the limits
  * themselves instead. A field that is missing or unreadable is a problem too (fail closed). It
  * never changes a setting; the CLI cannot. Never throws for a wallet error: each becomes a line.
  */
 export async function preflight(
   baw: BawRunner,
-  need: { giftUsd?: string; wrapFeeUsd?: string; buying?: boolean } = {},
+  need: { giftUsd?: string; buying?: boolean } = {},
 ): Promise<PreflightResult> {
   const problems: string[] = [];
   const done = (address: Address | null): PreflightResult => ({ address, ready: problems.length === 0, problems });
@@ -185,19 +181,12 @@ export async function preflight(
     }
   }
 
-  const feeText = need.wrapFeeUsd ?? WRAP_FEE_CEILING_USD;
-  const fee = usdUnits(feeText);
   const gift = need.giftUsd === undefined ? undefined : usdUnits(need.giftUsd);
   // A gift of stock already held makes no swap, so the daily trading limit does not apply to it.
   const buying = need.buying !== false;
   const remaining = await readRemaining(baw, settings, devModeOn ? { limit: devMode.data?.dailyLimit } : null);
 
   if (remaining !== null) {
-    if (fee === null || remaining.x402 < fee) {
-      problems.push(
-        `Today you have ${usd(remaining.x402)} USD of x402 payments left, less than the ${feeText} USD gift wrapping fee. Raise the x402 daily limit in the ${SETTINGS_PATH}, or wait for it to refill.`,
-      );
-    }
     if (buying && gift !== undefined && (gift === null || remaining.daily < gift)) {
       problems.push(
         `Today you have ${usd(remaining.daily)} USD of your daily limit left, less than this ${need.giftUsd} USD gift. Raise the Daily limit in the ${SETTINGS_PATH}, or wait for it to refill.`,
@@ -212,14 +201,6 @@ export async function preflight(
     problems.push(
       `Moi could not read how much of today's limits you have left, so it cannot promise this gift fits. Check your remaining limits in the ${SETTINGS_PATH} and try again.`,
     );
-    const x402Limit = usdUnits(settings.x402DailyLimit);
-    if (x402Limit === null || fee === null) {
-      problems.push(`Moi could not read your x402 payment daily limit. Check it in the ${SETTINGS_PATH}.`);
-    } else if (x402Limit < fee) {
-      problems.push(
-        `The x402 payment daily limit is ${String(settings.x402DailyLimit)} USD, below the ${feeText} USD gift wrapping fee. Raise it in the ${SETTINGS_PATH}, x402 daily limit.`,
-      );
-    }
     if (buying && gift !== undefined) {
       const dailyLimit = usdUnits(settings.dailyLimit);
       if (dailyLimit === null || gift === null) {
