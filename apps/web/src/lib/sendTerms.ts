@@ -29,12 +29,14 @@ export type Wait = (typeof WAITS)[number]
 
 /**
  * The WAITS a gift made at `now` may still use: those whose expiry, `now` plus the wait, is on or before
- * `serviceEnd`, the last second the vault takes as an expiry. Both are Unix seconds. A time that is not a whole
- * number, or no service end at all, offers no wait, so an unreadable clock or record never offers one the vault
- * would refuse.
+ * `serviceEnd`, the last second the vault takes as an expiry. Both are Unix seconds. A null `serviceEnd` is a
+ * vault with no end date, as on BNB Chain, and offers every wait. A time that is not a whole number offers no
+ * wait, so an unreadable clock or record never offers one the vault would refuse.
  */
 export function waitsWithin(now: number, serviceEnd: number | null): readonly Wait[] {
-  if (!Number.isSafeInteger(now) || serviceEnd === null || !Number.isSafeInteger(serviceEnd)) return []
+  if (!Number.isSafeInteger(now)) return []
+  if (serviceEnd === null) return WAITS
+  if (!Number.isSafeInteger(serviceEnd)) return []
   return WAITS.filter((wait) => now + wait.seconds <= serviceEnd)
 }
 

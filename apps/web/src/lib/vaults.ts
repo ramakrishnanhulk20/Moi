@@ -27,7 +27,7 @@ export type VaultRecord = Readonly<{
  * The Base mainnet vault a deploy record names, or null for a record that says the vault is not deployed, or
  * that is not a whole Base mainnet record. The deploy script writes the record, so nobody types this address.
  * The address is read the way the server reads it: a bad checksum is no address at all. The service end is kept
- * only when it is a positive whole number, and left out otherwise, so the send page then offers no wait at all.
+ * only when it is a positive whole number, and left out otherwise.
  */
 export function baseMainnetVault(record: unknown): VaultRecord | null {
   if (typeof record !== 'object' || record === null) return null

@@ -3,6 +3,7 @@
 import { PrivyProvider, type PrivyClientConfig } from '@privy-io/react-auth'
 import { Component, type ReactNode } from 'react'
 import { base, baseSepolia } from 'viem/chains'
+import { bsc } from '@/lib/bnbChain.ts'
 import './wallet.css'
 
 // Privy throws on an app id that is not exactly this long, and the throw would take the page down.
@@ -12,7 +13,7 @@ const APP_ID_LENGTH = 25
 const SETTINGS: PrivyClientConfig = {
   loginMethods: ['wallet'],
   defaultChain: base,
-  supportedChains: [base, baseSepolia],
+  supportedChains: [base, baseSepolia, bsc],
   appearance: {
     theme: '#1A1012',
     accentColor: '#F2B13D',

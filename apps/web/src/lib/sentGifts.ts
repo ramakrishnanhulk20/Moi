@@ -16,6 +16,7 @@ export type MakingGift = Readonly<{
   stock: Address
   ticker: string
   name: string
+  /** Dollars paid, in millionths of a dollar: USDC on Base, and on BNB Chain the USDT paid at one dollar each. */
   usdcIn: string
   people: number
   expiry: string
@@ -29,6 +30,11 @@ export type MakingGift = Readonly<{
    * the key is not dropped on the spot: it waits, and the chain has the last word on whether it was used.
    */
   stoppedAt: number | null
+  /**
+   * Chain time after which the gift's own making call can no longer be mined, where the chain's code names one.
+   * On BNB Chain the vault refuses a gift with under an hour to run, so a key still unused past this made nothing.
+   */
+  landsBefore?: number
 }>
 
 /** How a gift ended. Once it has, nothing about it can change. */
@@ -42,10 +48,13 @@ export type SentGift = Readonly<{
   claimKey: Hex | null
   ticker: string
   name: string
+  /** Dollars paid, in millionths of a dollar: USDC on Base, and on BNB Chain the USDT paid at one dollar each. */
   usdcIn: string
   people: number
   madeAt: number
   final: FinalState | null
+  /** BNB Chain only: true once the gift's 5-cent wrap is paid. Moi opens no gift that is not wrapped. */
+  wrapped?: boolean
 }>
 
 const MAKING = 'moi:making'
@@ -58,6 +67,8 @@ const HEX = /^0x(?:[0-9a-fA-F]{2})*$/
 const DIGITS = /^(0|[1-9][0-9]{0,77})$/
 const GIFT_ID = /^[1-9][0-9]{0,77}$/
 const FINALS: readonly string[] = ['claimed', 'declined', 'closed', 'refunded']
+// The one chain whose gifts must be wrapped before they can be opened.
+const WRAP_CHAIN = 56
 
 const watchers = new Set<() => void>()
 let version = 0
@@ -164,6 +175,7 @@ function asMaking(value: unknown): MakingGift | null {
     madeAt: v.madeAt,
     stage: v.stage === 'bought' ? 'bought' : 'started',
     stoppedAt: wholeNumber(v.stoppedAt) ? v.stoppedAt : null,
+    ...(wholeNumber(v.landsBefore) ? { landsBefore: v.landsBefore } : {}),
   }
 }
 
@@ -188,6 +200,8 @@ function asSent(value: unknown): SentGift | null {
     people: v.people,
     madeAt: v.madeAt,
     final,
+    // A BNB record that does not say is read as unwrapped: wrapping a gift that is already wrapped costs nothing.
+    ...(v.chainId === WRAP_CHAIN ? { wrapped: v.wrapped === true } : {}),
   }
 }
 
@@ -254,9 +268,9 @@ export function keepSent(gift: SentGift): boolean {
 
 /**
  * The gift is on the chain: it goes on the sent list first, and only then is its saved key let go. If the list
- * would not take it, the key stays where it is. False in that case.
+ * would not take it, the key stays where it is. False in that case. `wrapped` is recorded for a BNB Chain gift.
  */
-export function finishMaking(making: MakingGift, giftId: bigint): boolean {
+export function finishMaking(making: MakingGift, giftId: bigint, wrapped?: boolean): boolean {
   const kept = keepSent({
     chainId: making.chainId,
     giftId: giftId.toString(),
@@ -268,9 +282,20 @@ export function finishMaking(making: MakingGift, giftId: bigint): boolean {
     people: making.people,
     madeAt: making.madeAt,
     final: null,
+    ...(wrapped === undefined ? {} : { wrapped }),
   })
   if (kept) dropMaking(making.claimKey)
   return kept
+}
+
+/** Records that a sent gift's wrap is paid. False when the gift is not listed or the browser would not keep it. */
+export function markWrapped(chainId: number, giftId: string): boolean {
+  const list = readList(SENT)
+  if (list === null || !list.some((entry) => isGift(entry, chainId, giftId))) return false
+  return writeList(
+    SENT,
+    list.map((entry) => (isGift(entry, chainId, giftId) ? { ...(entry as object), wrapped: true } : entry)),
+  )
 }
 
 /**

@@ -110,8 +110,13 @@ describe('waits and the service end', () => {
     expect(labels(end - 90 * 86_400 + 1)).toEqual(['1 day', '7 days', '30 days'])
     expect(labels(end - 86_400)).toEqual(['1 day'])
     expect(labels(end - 86_400 + 1)).toEqual([])
-    expect(waitsWithin(end - 86_400, null)).toEqual([])
     expect(waitsWithin(Number.NaN, end)).toEqual([])
+    expect(waitsWithin(end - 86_400, Number.NaN)).toEqual([])
+  })
+
+  it('offers every wait on a vault with no end date, but not on an unreadable clock', () => {
+    expect(waitsWithin(end + 365 * 86_400, null)).toEqual(WAITS)
+    expect(waitsWithin(Number.NaN, null)).toEqual([])
   })
 
   it('reads the service end from the Base mainnet deploy record, and says when no wait is left', () => {

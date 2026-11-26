@@ -12,6 +12,7 @@ import {
   keepSent,
   listMaking,
   listSent,
+  markWrapped,
   patchMaking,
   sealEnded,
   sentGiftsVersion,
@@ -172,6 +173,22 @@ describe('gifts that were sent', () => {
     expect(sealEnded({ '8453:41': 'claimed' })).toBe(false)
     expect(keepSent(sent())).toBe(true)
     expect(listSent().find((entry) => entry.giftId === '41')?.claimKey).toBeNull()
+  })
+
+  it('keeps a BNB Chain gift\'s wrap and making window, and reads records written before either existed', () => {
+    keepMaking(making({ chainId: 56, landsBefore: 1_802_588_400 }))
+    expect(listMaking()[0]?.landsBefore).toBe(1_802_588_400)
+    expect(finishMaking(making({ chainId: 56 }), 7n, false)).toBe(true)
+    expect(listSent()[0]).toEqual(sent({ chainId: 56, giftId: '7', wrapped: false }))
+    expect(markWrapped(56, '7')).toBe(true)
+    expect(listSent()[0]?.wrapped).toBe(true)
+    expect(markWrapped(56, '8')).toBe(false)
+
+    storage.held.set('moi:making', JSON.stringify([making()]))
+    storage.held.set('moi:sent', JSON.stringify([sent(), sent({ chainId: 56, giftId: '9' })]))
+    expect(listMaking()[0]).not.toHaveProperty('landsBefore')
+    expect(listSent().find((entry) => entry.chainId === 8453)).not.toHaveProperty('wrapped')
+    expect(listSent().find((entry) => entry.chainId === 56)?.wrapped).toBe(false)
   })
 
   it('does not read a key left beside an ended gift by an older page', () => {
