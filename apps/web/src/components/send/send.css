@@ -752,6 +752,73 @@
   }
 }
 
+/* Under a line whose wallet is open: the exact amount to use, with a copy button, and a plain "leave it alone". */
+.send-row-ask {
+  grid-column: 2 / -1;
+  margin-top: 2px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(242, 177, 61, 0.14);
+  color: var(--ink-dark);
+  font-weight: 400;
+  font-size: 14px;
+  line-height: 1.45;
+  animation: send-ask-in 200ms var(--ease-out) both;
+}
+
+@keyframes send-ask-in {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+  }
+}
+
+.send-row-ask-line {
+  margin: 0;
+}
+
+.send-row-ask-figure {
+  font: 600 14px / 1 var(--font-mono);
+  letter-spacing: 0.02em;
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+
+.send-row-copy {
+  margin-left: 8px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--ink-dark);
+  border-radius: 6px;
+  background: none;
+  color: var(--ink-dark);
+  font: 600 12px / 1 var(--font-body);
+  cursor: pointer;
+  transition:
+    background-color 160ms ease,
+    color 160ms ease;
+}
+
+.send-row-copy:hover {
+  background: var(--ink-dark);
+  color: var(--ink);
+}
+
+.send-row-copy:focus-visible {
+  outline: 2px solid var(--gold-deep);
+  outline-offset: 2px;
+}
+
+.send-row-ask-note {
+  margin: 4px 0 0;
+  color: var(--ink-dark-muted);
+  font-size: 13px;
+}
+
+.send-row-ask > .send-row-ask-note:first-child {
+  margin-top: 0;
+}
+
 /* A gift that stopped partway: what happened, then what the sender holds now. */
 .send-stopped {
   display: grid;
@@ -901,13 +968,24 @@
     text-align: left;
   }
 
+  .send-row-ask {
+    grid-column: 1 / -1;
+  }
+
+  .send-row-copy {
+    display: flex;
+    align-items: center;
+    margin: 8px 0 0;
+  }
+
   .send-linked {
     padding: 20px;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .send-row-mark {
+  .send-row-mark,
+  .send-row-ask {
     animation: none !important;
   }
 }

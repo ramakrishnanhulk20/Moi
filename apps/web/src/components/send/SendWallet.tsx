@@ -5,7 +5,7 @@ import type { SendStep } from '@moi/bnb/client/send'
 import type { WalletSigner } from '@moi/bnb/client/x402'
 import { usePrivy } from '@privy-io/react-auth'
 import { useEffect, useState } from 'react'
-import { getAddress, type Hex } from 'viem'
+import { formatUnits, getAddress, type Hex } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { OwnWallet } from '@/components/wallet/OwnWallet.tsx'
 import { usePayingWallet } from '@/components/wallet/usePayingWallet.ts'
@@ -483,7 +483,7 @@ function Steps({ stock, total, people, note, waitSeconds, agreed, held, formKey,
     const naming = bnbRun
     return (
       <div className="send-wallet">
-        <SendSheet rows={naming.sheet.rows} label={(row) => bnbRowLabel(row, naming)} chain={BNB_CHAIN_NAME} explorerTx={record(BNB_CHAIN_ID)?.explorerTx} />
+        <SendSheet rows={naming.sheet.rows} label={(row) => bnbRowLabel(row, naming)} chain={BNB_CHAIN_NAME} explorerTx={record(BNB_CHAIN_ID)?.explorerTx} ask={(row) => row.allow} />
         {naming.phase === 'stopped' ? (
           <StoppedBnbGift stop={naming.stop} onBack={back} />
         ) : (
@@ -502,6 +502,9 @@ function Steps({ stock, total, people, note, waitSeconds, agreed, held, formKey,
   }
 
   if (run.phase === 'sending' || run.phase === 'stopped') {
+    // The wallet names the token by its symbol, which only the stock picked in the form carries. A gift picked up from
+    // the unfinished list can be another stock, and then the gift's own name stands in for it.
+    const stockSymbol = stock !== undefined && stock.name === run.name ? stock.symbol : run.name
     return (
       <div className="send-wallet">
         {run.sheet === null ? (
@@ -509,7 +512,19 @@ function Steps({ stock, total, people, note, waitSeconds, agreed, held, formKey,
             Getting the gift ready for your wallet.
           </p>
         ) : (
-          <SendSheet rows={run.sheet.rows} label={(row) => rowLabel(row.id, run.name, run.dollars)} chain={run.chain} explorerTx={record(run.chainId)?.explorerTx} />
+          <SendSheet
+            rows={run.sheet.rows}
+            label={(row) => rowLabel(row.id, run.name, run.dollars)}
+            chain={run.chain}
+            explorerTx={record(run.chainId)?.explorerTx}
+            ask={(row) =>
+              row.id === 'together'
+                ? 'batch'
+                : row.ask === null
+                  ? null
+                  : { amount: formatUnits(row.ask, row.id === 'allow_usdc' ? 6 : STOCK_DECIMALS), symbol: row.id === 'allow_usdc' ? 'USDC' : stockSymbol }
+            }
+          />
         )}
         {run.phase === 'stopped' ? (
           <StoppedGift

@@ -339,6 +339,31 @@ describe('the progress list', () => {
     expect(sheet.rows.find((entry) => entry.id === 'quote')?.hash).toBeNull()
   })
 
+  it('keeps the exact amount an approval asks the wallet to allow, on the three approval lines only', () => {
+    const asked = (sheet: BnbSheet, id: string) => sheet.rows.find((entry) => entry.id === id)?.allow
+    const usdt = play(newBnbSheet(), steps.quote, steps.approveUsdt)
+    expect(asked(usdt, 'approve-usdt')).toEqual({ amount: '25', symbol: 'USDT' })
+    const vault = play(newBnbSheet(), steps.quote, steps.swap, steps.approveVault)
+    expect(asked(vault, 'approve-vault')).toEqual({ amount: '0.13793103448275862', symbol: 'NVDAon' })
+    const permit2 = play(newBnbSheet(), ...toLink, steps.pay, steps.permit2)
+    expect(asked(permit2, 'approve-permit2')).toEqual({ amount: '0.05', symbol: 'USDT' })
+    const withAllow = (sheet: BnbSheet) => sheet.rows.filter((entry) => entry.allow !== null).map((entry) => entry.id)
+    expect(withAllow(usdt)).toEqual(['approve-usdt'])
+    expect(withAllow(vault)).toEqual(['approve-vault'])
+    expect(withAllow(permit2)).toEqual(['approve-vault', 'approve-permit2'])
+    expect(newBnbSheet().rows.every((entry) => entry.allow === null)).toBe(true)
+    expect(play(newBnbSheet(), steps.quote, steps.swap).rows.every((entry) => entry.allow === null)).toBe(true)
+  })
+
+  it('keeps that amount once the transaction is on its way and once the line is done', () => {
+    const sent = markBnbSent(play(newBnbSheet(), steps.quote, steps.swap, steps.approveVault), '0xabc')
+    expect(sent.rows.find((entry) => entry.id === 'approve-vault')).toMatchObject({ state: 'confirming', hash: '0xabc', allow: { amount: '0.13793103448275862', symbol: 'NVDAon' } })
+    const onward = play(sent, steps.keyPending)
+    expect(onward.rows.find((entry) => entry.id === 'approve-vault')).toMatchObject({ state: 'done', allow: { amount: '0.13793103448275862', symbol: 'NVDAon' } })
+    const again = play(newBnbSheet(), ...toLink, steps.pay, steps.permit2, steps.pay)
+    expect(again.rows.find((entry) => entry.id === 'approve-permit2')).toMatchObject({ state: 'done', allow: { amount: '0.05', symbol: 'USDT' } })
+  })
+
   it('marks the line being worked on as failed when the run stops, or the next waiting one', () => {
     const midway = play(newBnbSheet(), steps.quote, steps.swap, steps.approveVault)
     expect(states(failBnbSheet(midway))).toEqual(['quote:done', 'swap:done', 'approve-vault:failed', 'create:waiting'])

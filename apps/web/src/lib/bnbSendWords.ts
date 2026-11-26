@@ -1,5 +1,6 @@
 import type { SendStep } from '@moi/bnb/client/send'
 import type { Hex } from 'viem'
+import type { AskAmount } from './approvalAsk.ts'
 import type { BnbAffordance } from './bnbAfford.ts'
 import type { BnbRecovery, BnbStop } from './bnbSendRun.ts'
 import type { RowState } from './sendRun.ts'
@@ -56,8 +57,11 @@ export const usdtText = (dollars: string): string => `${dollars} in USDT`
 /** What each line of the progress list is called, and in which order the steps of a BNB Chain gift come. */
 export type BnbRowId = 'quote' | 'approve-usdt' | 'swap' | 'approve-vault' | 'create' | 'wrap' | 'approve-permit2'
 
-/** One line of the list. `coin` is the coin the 5 cents is paid in, known once the wrap's step is heard. */
-export type BnbRow = Readonly<{ id: BnbRowId; state: RowState; hash: Hex | null; coin: string | null }>
+/**
+ * One line of the list. `coin` is the coin the 5 cents is paid in, known once the wrap's step is heard. `allow` is the
+ * exact amount an approval line asks the wallet to allow, for the sender to copy; it is null on every other line.
+ */
+export type BnbRow = Readonly<{ id: BnbRowId; state: RowState; hash: Hex | null; coin: string | null; allow: AskAmount | null }>
 
 /** The list as the page draws it, and the line that is being worked on. */
 export type BnbSheet = Readonly<{ rows: readonly BnbRow[]; current: BnbRowId | null; coin: string | null }>
@@ -86,7 +90,7 @@ export function bnbRowLabel(row: Pick<BnbRow, 'id' | 'coin'>, naming: BnbNaming)
   }
 }
 
-const row = (id: BnbRowId, state: RowState = 'waiting'): BnbRow => ({ id, state, hash: null, coin: null })
+const row = (id: BnbRowId, state: RowState = 'waiting'): BnbRow => ({ id, state, hash: null, coin: null, allow: null })
 
 /**
  * The list before anything has happened. The three lines that every gift needs are there, waiting. The lines that
@@ -100,7 +104,7 @@ export function newBnbSheet(): BnbSheet {
 // Puts a line in the list at its place: updated where it is, or added before `before`, or at the end.
 function put(rows: readonly BnbRow[], next: BnbRow, before?: BnbRowId): readonly BnbRow[] {
   const at = rows.findIndex((entry) => entry.id === next.id)
-  if (at >= 0) return rows.map((entry, index) => (index === at ? { ...entry, state: next.state, coin: next.coin ?? entry.coin } : entry))
+  if (at >= 0) return rows.map((entry, index) => (index === at ? { ...entry, state: next.state, coin: next.coin ?? entry.coin, allow: next.allow ?? entry.allow } : entry))
   const stop = before === undefined ? -1 : rows.findIndex((entry) => entry.id === before)
   return stop < 0 ? [...rows, next] : [...rows.slice(0, stop), next, ...rows.slice(stop)]
 }
@@ -116,7 +120,8 @@ export function applyBnbStep(sheet: BnbSheet, step: SendStep): BnbSheet {
   const waitsForApproval = step.kind === 'approve-permit2' && sheet.current === 'wrap'
   const earlier = sheet.rows.map((entry) => (entry.id === sheet.current && entry.state !== 'failed' ? { ...entry, state: waitsForApproval ? ('waiting' as const) : ('done' as const) } : entry))
   const coin = step.kind === 'wrap' ? step.fee.symbol : sheet.coin
-  const at = (id: BnbRowId, state: RowState, before?: BnbRowId): BnbSheet => ({ rows: put(earlier, { ...row(id, state), coin: id === 'wrap' || id === 'approve-permit2' ? coin : null }, before), current: id, coin })
+  const allow = step.kind === 'approve-usdt' || step.kind === 'approve-vault' || step.kind === 'approve-permit2' ? step.allow : null
+  const at = (id: BnbRowId, state: RowState, before?: BnbRowId): BnbSheet => ({ rows: put(earlier, { ...row(id, state), coin: id === 'wrap' || id === 'approve-permit2' ? coin : null, allow }, before), current: id, coin })
   switch (step.kind) {
     case 'quote':
       return at('quote', 'working')

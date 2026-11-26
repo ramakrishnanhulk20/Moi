@@ -1,4 +1,5 @@
 import type { Address, Hex, Log } from 'viem'
+import { approveAmountOf } from './approvalAsk.ts'
 import { bundleFault, type GiftIntent } from './sendCheck.ts'
 import type { FoundGift, Mined } from './sendChain.ts'
 import type { GiftAsk, GiftBundle, GiftCall, SendAnswer } from './sendRequest.ts'
@@ -26,7 +27,8 @@ export type SendPath = 'batch' | 'plain' | 'resume'
 
 export type SendEvent =
   | Readonly<{ kind: 'path'; path: SendPath }>
-  | Readonly<{ kind: 'row'; row: RowId; state: RowState; hash?: Hex }>
+  /** `ask` is the amount an approval call allows, sent along when the wallet is first asked for it. */
+  | Readonly<{ kind: 'row'; row: RowId; state: RowState; hash?: Hex; ask?: bigint | null }>
   /** The server priced the gift again after the purchase: these are the figures the gift will really have. */
   | Readonly<{ kind: 'repriced'; bundle: GiftBundle }>
 
@@ -118,11 +120,11 @@ const stopped = (reason: StopReason, holding: Holding, code?: string): SendStopp
 export async function runSend(ports: SendPorts, job: SendJob, emit: (event: SendEvent) => void): Promise<SendOutcome> {
   const { wallet, chain, store } = ports
   const { ask, intent } = job
-  const row = (id: RowId, state: RowState, hash?: Hex) => emit({ kind: 'row', row: id, state, ...(hash === undefined ? {} : { hash }) })
+  const row = (id: RowId, state: RowState, hash?: Hex, allows?: bigint | null) => emit({ kind: 'row', row: id, state, ...(hash === undefined ? {} : { hash }), ...(allows === undefined ? {} : { ask: allows }) })
 
   // One call from the sender's wallet: asked for, sent, mined.
   const sendOne = async (id: RowId, call: GiftCall): Promise<Mined | Readonly<{ status: 'fault'; fault: WalletFault }>> => {
-    row(id, 'in_wallet')
+    row(id, 'in_wallet', undefined, id === 'allow_usdc' || id === 'allow_stock' ? approveAmountOf(call.data) : undefined)
     let hash: Hex
     try {
       hash = await wallet.sendOne(call)
@@ -258,8 +260,8 @@ export async function runSend(ports: SendPorts, job: SendJob, emit: (event: Send
   return finish({ ...making, stage: 'bought' })
 }
 
-/** The lines of the progress list, as the page draws them. */
-export type SheetRow = Readonly<{ id: RowId; state: RowState; hash: Hex | null }>
+/** The lines of the progress list, as the page draws them. `ask` is what an approval line asks the wallet to allow, in the token's smallest units. */
+export type SheetRow = Readonly<{ id: RowId; state: RowState; hash: Hex | null; ask: bigint | null }>
 
 export type Sheet = Readonly<{ path: SendPath; rows: readonly SheetRow[] }>
 
@@ -271,12 +273,12 @@ const PATH_ROWS: Readonly<Record<SendPath, readonly RowId[]>> = {
 
 /** An untouched list for a path. */
 export function newSheet(path: SendPath): Sheet {
-  return { path, rows: PATH_ROWS[path].map((id) => ({ id, state: 'waiting', hash: null })) }
+  return { path, rows: PATH_ROWS[path].map((id) => ({ id, state: 'waiting', hash: null, ask: null })) }
 }
 
 /** The list after an event: a new path starts the list over, a row event moves that row on. */
 export function applyEvent(sheet: Sheet, event: SendEvent): Sheet {
   if (event.kind === 'path') return newSheet(event.path)
   if (event.kind !== 'row') return sheet
-  return { ...sheet, rows: sheet.rows.map((entry) => (entry.id === event.row ? { ...entry, state: event.state, hash: event.hash ?? entry.hash } : entry)) }
+  return { ...sheet, rows: sheet.rows.map((entry) => (entry.id === event.row ? { ...entry, state: event.state, hash: event.hash ?? entry.hash, ask: event.ask ?? entry.ask } : entry)) }
 }

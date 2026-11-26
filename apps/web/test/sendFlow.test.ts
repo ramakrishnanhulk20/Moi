@@ -285,7 +285,7 @@ async function world(script: Script = {}, people = 1) {
     },
   }
   const job = { ask, intent, bundle: shown, ticker: STOCK!.ticker, name: 'A stock' }
-  return { ports, job, log, events, intent, ask, emit: (event: SendEvent) => void events.push(event) }
+  return { ports, job, log, events, intent, ask, shown, fresh, emit: (event: SendEvent) => void events.push(event) }
 }
 
 const rows = (events: readonly SendEvent[]) => events.flatMap((event) => (event.kind === 'row' ? [`${event.row}:${event.state}`] : event.kind === 'path' ? [`path:${event.path}`] : ['repriced']))
@@ -296,6 +296,7 @@ describe('runSend with a wallet that batches', () => {
     expect(await runSend(ports, job, emit)).toEqual({ kind: 'sent', giftId: 41n, kept: true })
     expect(log).toEqual(['keep:started:40:true', 'batch:shown0,shown1,shown2,shown3', 'readBack:40:41', 'finish:started:41'])
     expect(rows(events)).toEqual(['path:batch', 'together:in_wallet', 'together:confirming', 'together:done', 'read:working', 'read:done'])
+    expect(events.some((event) => event.kind === 'row' && event.ask !== undefined)).toBe(false)
   })
 
   it('stops with nothing spent when the person says no, and marks the key instead of dropping it', async () => {
@@ -356,6 +357,34 @@ describe('runSend with a plain wallet', () => {
       'seal:done',
       'read:working',
       'read:done',
+    ])
+  })
+
+  it('tells the list what each approval allows when the wallet is first asked, from the call that is sent', async () => {
+    const { ports, job, events, shown, fresh, emit } = await world()
+    await runSend(ports, job, emit)
+    const allowOf = (data: Hex): bigint => {
+      const body = withoutBuilderCode(data)
+      if (body === undefined) throw new Error('No Builder Code on the call.')
+      const call = decodeFunctionData({ abi: erc20Abi, data: body })
+      if (call.functionName !== 'approve') throw new Error('Not an approve call.')
+      return call.args[1]
+    }
+    const asks = events.flatMap((event) => (event.kind === 'row' && event.ask !== undefined ? [[event.row, event.state, event.ask] as const] : []))
+    expect(asks).toEqual([
+      ['allow_usdc', 'in_wallet', allowOf(shown.calls[0].data)],
+      ['allow_stock', 'in_wallet', allowOf(fresh.calls[2].data)],
+    ])
+    expect(allowOf(shown.calls[0].data)).toBe(USDC_IN)
+    expect(allowOf(fresh.calls[2].data)).toBeGreaterThan(0n)
+    const sheet = events.reduce(applyEvent, newSheet('plain'))
+    expect(sheet.rows.map((entry) => [entry.id, entry.ask])).toEqual([
+      ['allow_usdc', allowOf(shown.calls[0].data)],
+      ['buy', null],
+      ['recheck', null],
+      ['allow_stock', allowOf(fresh.calls[2].data)],
+      ['seal', null],
+      ['read', null],
     ])
   })
 
@@ -463,6 +492,7 @@ describe('runSend picking up a gift whose stock is already bought', () => {
     expect(await runSend(ports, resumed, emit)).toEqual({ kind: 'sent', giftId: 41n, kept: true })
     expect(log).toEqual(['ask:true', 'one:fresh2', 'one:fresh3', 'readBack:40:41', 'finish:bought:41'])
     expect(rows(events)[0]).toBe('path:resume')
+    expect(events.flatMap((event) => (event.kind === 'row' && event.ask !== undefined ? [event.row] : []))).toEqual(['allow_stock'])
   })
 
   it('refuses a wallet other than the one that bought the stock', async () => {
@@ -474,6 +504,14 @@ describe('runSend picking up a gift whose stock is already bought', () => {
 })
 
 describe('the progress list', () => {
+  it('keeps what an approval allows through the later states of its line', () => {
+    let sheet = applyEvent(newSheet('plain'), { kind: 'row', row: 'allow_usdc', state: 'in_wallet', ask: 25_000_000n })
+    sheet = applyEvent(sheet, { kind: 'row', row: 'allow_usdc', state: 'confirming', hash: HASH(3) })
+    sheet = applyEvent(sheet, { kind: 'row', row: 'allow_usdc', state: 'done', hash: HASH(3) })
+    expect(sheet.rows.find((entry) => entry.id === 'allow_usdc')).toEqual({ id: 'allow_usdc', state: 'done', hash: HASH(3), ask: 25_000_000n })
+    expect(applyEvent(sheet, { kind: 'path', path: 'plain' }).rows.every((entry) => entry.ask === null)).toBe(true)
+  })
+
   it('starts over when the path changes and moves one row at a time', () => {
     let sheet = newSheet('batch')
     expect(sheet.rows.map((entry) => entry.id)).toEqual(['together', 'read'])
@@ -481,7 +519,7 @@ describe('the progress list', () => {
     expect(sheet.rows.map((entry) => entry.id)).toEqual(['allow_usdc', 'buy', 'recheck', 'allow_stock', 'seal', 'read'])
     sheet = applyEvent(sheet, { kind: 'row', row: 'buy', state: 'confirming', hash: HASH(7) })
     sheet = applyEvent(sheet, { kind: 'row', row: 'buy', state: 'done' })
-    expect(sheet.rows.find((entry) => entry.id === 'buy')).toEqual({ id: 'buy', state: 'done', hash: HASH(7) })
+    expect(sheet.rows.find((entry) => entry.id === 'buy')).toEqual({ id: 'buy', state: 'done', hash: HASH(7), ask: null })
     expect(sheet.rows.filter((entry) => entry.state !== 'waiting')).toHaveLength(1)
     expect(newSheet('resume').rows.map((entry) => entry.id)).toEqual(['recheck', 'allow_stock', 'seal', 'read'])
   })
