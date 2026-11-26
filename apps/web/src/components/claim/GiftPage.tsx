@@ -2,7 +2,6 @@
 
 import { parseClaimKeyFragment, type GiftLinkChainId, type GiftRoute } from '@moi/base/link'
 import dynamic from 'next/dynamic'
-import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { isAddressEqual, type Address, type Hex } from 'viem'
 import { privateKeyToAddress } from 'viem/accounts'
@@ -230,9 +229,10 @@ export function GiftPage({ chainId, giftId }: { chainId: GiftLinkChainId; giftId
           Moi is not on this chain yet.
         </h1>
         <p className="desk-text">This link names a chain where Moi has not opened. No gift can be waiting behind it.</p>
-        <Link className="btn btn-line desk-action" href="/">
+        {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- A plain anchor on purpose: leaving a gift page is a full page load, so the next page does not keep this page's script policy (C35). */}
+        <a className="btn btn-line desk-action" href="/">
           Back to Moi
-        </Link>
+        </a>
       </Desk>
     )
   }
@@ -295,9 +295,10 @@ export function GiftPage({ chainId, giftId }: { chainId: GiftLinkChainId; giftId
           {words.title}
         </h1>
         <p className="desk-text">{words.text}</p>
-        <Link className="btn btn-line desk-action" href="/">
+        {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- A plain anchor on purpose: leaving a gift page is a full page load, so the next page does not keep this page's script policy (C35). */}
+        <a className="btn btn-line desk-action" href="/">
           Send a gift of your own
-        </Link>
+        </a>
       </Desk>
     )
   }

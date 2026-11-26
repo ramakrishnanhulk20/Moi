@@ -1,4 +1,4 @@
-import Link from 'next/link'
+/* eslint-disable @next/next/no-html-link-for-pages -- Plain anchors on purpose, as in SiteNav: the gift pages draw this footer, and each page needs its own full load for its script policy (C35). */
 import { VMark } from '@/components/gift/VMark.tsx'
 
 /** The foot of every page: where things are, and the plain words the product owes a visitor. */
@@ -17,16 +17,16 @@ export function SiteFooter() {
             <p className="site-footer-heading">Product</p>
             <ul>
               <li>
-                <Link href="/send">Send a stock</Link>
+                <a href="/send">Send a stock</a>
               </li>
               <li>
-                <Link href="/open">Open a gift</Link>
+                <a href="/open">Open a gift</a>
               </li>
               <li>
-                <Link href="/sent">Your gifts</Link>
+                <a href="/sent">Your gifts</a>
               </li>
               <li>
-                <Link href="/#how">How it works</Link>
+                <a href="/#how">How it works</a>
               </li>
             </ul>
           </div>
@@ -34,13 +34,13 @@ export function SiteFooter() {
             <p className="site-footer-heading">Help</p>
             <ul>
               <li>
-                <Link href="/docs">Docs</Link>
+                <a href="/docs">Docs</a>
               </li>
               <li>
-                <Link href="/#questions">Questions</Link>
+                <a href="/#questions">Questions</a>
               </li>
               <li>
-                <Link href="/#safe">Safety</Link>
+                <a href="/#safe">Safety</a>
               </li>
             </ul>
           </div>

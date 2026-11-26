@@ -2,7 +2,6 @@
 
 import { ClaimFlowError, loadGift, type ClaimFlowErrorCode, type GiftView, type LoadedGift } from '@moi/bnb/client/claim'
 import dynamic from 'next/dynamic'
-import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { createPublicClient, http, type Address, type Hex } from 'viem'
 import { bsc } from 'viem/chains'
@@ -225,9 +224,10 @@ export function BnbGiftPage({ giftId }: { giftId: string }) {
           {words.title}
         </h1>
         <p className="desk-text">{words.text}</p>
-        <Link className="btn btn-line desk-action" href="/">
+        {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- A plain anchor on purpose: leaving a gift page is a full page load, so the next page does not keep this page's script policy (C35). */}
+        <a className="btn btn-line desk-action" href="/">
           Send a gift of your own
-        </Link>
+        </a>
       </Desk>
     )
   }
@@ -268,9 +268,10 @@ export function BnbGiftPage({ giftId }: { giftId: string }) {
           {words.title}
         </h1>
         <p className="desk-text">{words.text}</p>
-        <Link className="btn btn-line desk-action" href="/">
+        {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- A plain anchor on purpose: leaving a gift page is a full page load, so the next page does not keep this page's script policy (C35). */}
+        <a className="btn btn-line desk-action" href="/">
           Send a gift of your own
-        </Link>
+        </a>
       </Desk>
     )
   }

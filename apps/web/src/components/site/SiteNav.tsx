@@ -1,30 +1,30 @@
-import Link from 'next/link'
+/* eslint-disable @next/next/no-html-link-for-pages -- Plain anchors on purpose: this bar sits on the gift pages, and a link handled inside the app keeps the old page's script policy (C35). A full page load gives each page its own. */
 import { VMark } from '@/components/gift/VMark.tsx'
 
 /** The bar above the stage: Moi's mark, the three places a visitor may want next, and the way in for someone holding a link. */
 export function SiteNav() {
   return (
     <nav className="site-nav" aria-label="Main">
-      <Link className="site-brand" href="/">
+      <a className="site-brand" href="/">
         <span className="site-brand-mark">
           <VMark width={18} />
         </span>
         Moi
-      </Link>
+      </a>
       <ul className="site-links">
         <li>
-          <Link href="/send">Send</Link>
+          <a href="/send">Send</a>
         </li>
         <li>
-          <Link href="/#how">How it works</Link>
+          <a href="/#how">How it works</a>
         </li>
         <li>
-          <Link href="/docs">Help</Link>
+          <a href="/docs">Help</a>
         </li>
       </ul>
-      <Link className="btn btn-ink" href="/open">
+      <a className="btn btn-ink" href="/open">
         Open a gift
-      </Link>
+      </a>
     </nav>
   )
 }

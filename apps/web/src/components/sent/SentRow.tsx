@@ -2,7 +2,6 @@
 
 import { giftPath, type GiftRoute } from '@moi/base/link'
 import dynamic from 'next/dynamic'
-import Link from 'next/link'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { Address } from 'viem'
 import { requestDecline, signDecline } from '@/lib/claimRequest.ts'
@@ -143,9 +142,10 @@ export function SentRow({ sent, reading, chainNow, vault, onChanged }: { sent: S
             </button>
           ) : null}
           {route === null ? null : (
-            <Link className="sent-link" href={giftPath(route)}>
+            // A plain anchor: arriving at a gift page is a full page load, which is what gives it its script policy (C35).
+            <a className="sent-link" href={giftPath(route)}>
               See its page
-            </Link>
+            </a>
           )}
           {way !== null && back.step === 'idle' ? (
             <button type="button" className="sent-link" onClick={() => setBack({ step: 'asking' })}>
