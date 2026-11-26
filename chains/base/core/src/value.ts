@@ -12,11 +12,12 @@ import { giftValueUsd8, readCreationPrice, readGiftPrice, type CreationBasis, ty
 import { LAUNCH_STOCKS, stockByToken, type Ticker } from './stocks.ts'
 import type { Gift } from './vault.ts'
 
-// Decided on 15 November 2026 (threat model C24): a personal
-// gift is worth at most $100, a drop at most $1,000, and we pay a claim's gas only when one slot was worth at
-// least $0.50 at creation. Dollars carry 8 decimals, like the price feeds.
-export const PERSONAL_GIFT_CAP_USD8 = 10_000_000_000n
-export const DROP_CAP_USD8 = 100_000_000_000n
+// Threat model C24, as decided on 26 November 2026: at the creation block a personal gift is worth at most $105
+// and a drop at most $1,050. A sender pays at most $100 and $1,000 (the send page's limits), and the 5 percent
+// between is room for the price to move before the gift lands, the same room the send check asks for. We pay a
+// claim's gas only when one slot was worth at least $0.50 at creation. Dollars carry 8 decimals, like the feeds.
+export const PERSONAL_GIFT_CAP_USD8 = 10_500_000_000n
+export const DROP_CAP_USD8 = 105_000_000_000n
 export const SPONSOR_GAS_FLOOR_USD8 = 50_000_000n
 
 /** The vault's own slot limit (MAX_SLOTS), so a value outside it is a gift the vault never stores. */

@@ -4,13 +4,16 @@
 import { readFileSync } from 'node:fs'
 import { DECLARATION_V1_HASH } from '@moi/base/declaration'
 import { keyProofDigest, moiDomain, recoverStrict } from '@moi/base/eip712'
+import { MAX_SEALED_TEXT_BYTES, publicNote, sealNote } from '@moi/base/note'
+import { DROP_LEAST_EACH_USDC, SEND_HEADROOM_PERCENT } from '@moi/base/send'
 import { DROP_CAP_USD8, PERSONAL_GIFT_CAP_USD8, SPONSOR_GAS_FLOOR_USD8 } from '@moi/base/value'
 import { zeroAddress } from 'viem'
 import { privateKeyToAddress } from 'viem/accounts'
 import { describe, expect, it } from 'vitest'
 import { readSendAnswer, sendBody, signKeyProof, type GiftAsk } from '../src/lib/sendRequest.ts'
-import { BASE_LIMITS, WAITS, checkTerms, dollarsText, usdcFromDollars } from '../src/lib/sendTerms.ts'
-import { knowsSendCode, sendRefusal } from '../src/lib/sendWords.ts'
+import { BASE_LIMITS, WAITS, checkTerms, dollarsText, noteFits, usdcFromDollars, waitsWithin } from '../src/lib/sendTerms.ts'
+import { NOTE_TOO_LONG, TERMS_WORDS, knowsSendCode, noNewGiftsWords, sendRefusal } from '../src/lib/sendWords.ts'
+import { BASE_MAINNET_SERVICE_END } from '../src/lib/vaults.ts'
 
 const KEY = '0x00000000000000000000000000000000000000000000000000000000000000a1'
 const VAULT = '0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa'
@@ -48,17 +51,19 @@ describe('dollarsText', () => {
 })
 
 describe('checkTerms', () => {
-  it('accepts a gift for one friend and says the fee is paid', () => {
-    expect(checkTerms(25_000_000n, 1)).toEqual({ ok: true, total: 25_000_000n, people: 1, each: 25_000_000n, feePaid: true })
+  it('accepts a gift for one friend', () => {
+    expect(checkTerms(25_000_000n, 1)).toEqual({ ok: true, total: 25_000_000n, people: 1, each: 25_000_000n })
   })
 
   it('shares a drop out, cutting each share and never rounding it up', () => {
-    expect(checkTerms(100_000_000n, 3)).toEqual({ ok: true, total: 100_000_000n, people: 3, each: 33_333_333n, feePaid: true })
+    expect(checkTerms(100_000_000n, 3)).toEqual({ ok: true, total: 100_000_000n, people: 3, each: 33_333_333n })
   })
 
-  it('says the fee is not paid when each person gets under 50 cents', () => {
-    expect(checkTerms(100_000_000n, 500)).toMatchObject({ ok: true, each: 200_000n, feePaid: false })
-    expect(checkTerms(250_000_000n, 500)).toMatchObject({ ok: true, each: 500_000n, feePaid: true })
+  it('needs at least $1 for each person on a drop, and keeps the $1 least for one friend', () => {
+    expect(checkTerms(5_000_000n, 10)).toEqual({ ok: false, problem: 'too_little_each' })
+    expect(checkTerms(10_000_000n, 10)).toEqual({ ok: true, total: 10_000_000n, people: 10, each: 1_000_000n })
+    expect(checkTerms(1_000_000n, 1)).toEqual({ ok: true, total: 1_000_000n, people: 1, each: 1_000_000n })
+    expect(checkTerms(499_999_999n, 500)).toEqual({ ok: false, problem: 'too_little_each' })
   })
 
   it.each([
@@ -66,6 +71,7 @@ describe('checkTerms', () => {
     [999_999n, 1, 'too_little'],
     [100_000_001n, 1, 'over_friend_limit'],
     [1_000_000_001n, 2, 'over_drop_limit'],
+    [1_999_999n, 2, 'too_little_each'],
     [25_000_000n, 0, 'bad_people'],
     [25_000_000n, 501, 'bad_people'],
     [25_000_000n, 2.5, 'bad_people'],
@@ -80,15 +86,64 @@ describe('checkTerms', () => {
   })
 
   it('states the same limits the Base code enforces', () => {
-    // The code counts dollars with 8 decimals and USDC has 6.
-    expect(BASE_LIMITS.friendMost * 100n).toBe(PERSONAL_GIFT_CAP_USD8)
-    expect(BASE_LIMITS.dropMost * 100n).toBe(DROP_CAP_USD8)
-    expect(BASE_LIMITS.feePaidFrom * 100n).toBe(SPONSOR_GAS_FLOOR_USD8)
+    // The code counts dollars with 8 decimals and USDC has 6. What a sender pays, raised by the send check's
+    // headroom, is exactly the vault's ceiling.
+    expect((BASE_LIMITS.friendMost * 100n * SEND_HEADROOM_PERCENT) / 100n).toBe(PERSONAL_GIFT_CAP_USD8)
+    expect((BASE_LIMITS.dropMost * 100n * SEND_HEADROOM_PERCENT) / 100n).toBe(DROP_CAP_USD8)
+    expect(BASE_LIMITS.leastEach).toBe(DROP_LEAST_EACH_USDC)
+    // So every share on a drop the page allows is worth far more than the least Moi pays an opening fee for.
+    expect(BASE_LIMITS.leastEach * 100n).toBeGreaterThan(SPONSOR_GAS_FLOOR_USD8)
     expect(readFileSync(new URL('../../../chains/base/core/src/value.ts', import.meta.url), 'utf8')).toContain(`const MAX_SLOTS = ${BASE_LIMITS.mostPeople}\n`)
   })
 
   it('offers waits inside the vault\'s one hour to 90 days', () => {
     for (const wait of WAITS) expect(wait.seconds >= 3_600 && wait.seconds <= 90 * 86_400).toBe(true)
+  })
+})
+
+describe('waits and the service end', () => {
+  const end = 1_814_399_999
+  const labels = (now: number) => waitsWithin(now, end).map((wait) => wait.label)
+
+  it('leaves out every wait that would end after the vault stops taking gifts', () => {
+    expect(labels(end - 90 * 86_400)).toEqual(['1 day', '7 days', '30 days', '90 days'])
+    expect(labels(end - 90 * 86_400 + 1)).toEqual(['1 day', '7 days', '30 days'])
+    expect(labels(end - 86_400)).toEqual(['1 day'])
+    expect(labels(end - 86_400 + 1)).toEqual([])
+    expect(waitsWithin(end - 86_400, null)).toEqual([])
+    expect(waitsWithin(Number.NaN, end)).toEqual([])
+  })
+
+  it('reads the service end from the Base mainnet deploy record, and says when no wait is left', () => {
+    const record = JSON.parse(readFileSync(new URL('../../../chains/base/contracts/deployments/base-mainnet-vault.json', import.meta.url), 'utf8')) as { serviceEnd: number }
+    expect(BASE_MAINNET_SERVICE_END).toBe(record.serviceEnd)
+    expect(noNewGiftsWords(end)).toBe('This vault takes no new gifts after 30 June 2027.')
+  })
+})
+
+describe('the note box', () => {
+  const context = { chainId: 8453, vault: VAULT } as const
+
+  it('refuses a 200-character note of emoji by its bytes, for one friend and for a drop', () => {
+    const gifts = '🎁'.repeat(200)
+    expect([...gifts]).toHaveLength(200)
+    expect(noteFits(gifts, 1)).toBe(false)
+    expect(noteFits(gifts, 10)).toBe(false)
+    // The most the 280-character box takes of these is 140, still 560 bytes.
+    expect(noteFits('🎁'.repeat(140), 1)).toBe(false)
+    expect(noteFits('Happy birthday. Your first stock.', 1)).toBe(true)
+    expect(noteFits('', 1)).toBe(true)
+    expect(NOTE_TOO_LONG).toBe('This note is too long. Shorten it a little.')
+  })
+
+  it('draws the line exactly where sealing and the public note do', async () => {
+    expect(noteFits('a'.repeat(MAX_SEALED_TEXT_BYTES), 1)).toBe(true)
+    expect(noteFits('a'.repeat(MAX_SEALED_TEXT_BYTES + 1), 1)).toBe(false)
+    for (const count of [120, 121, 127, 128]) {
+      const text = '🎁'.repeat(count)
+      expect(noteFits(text, 1)).toBe((await sealNote(text, KEY, context)).ok)
+      expect(noteFits(text, 10)).toBe(publicNote(text).ok)
+    }
   })
 })
 
@@ -172,6 +227,12 @@ describe('refusal words', () => {
     const codes = row('| `prepareGift` |').flatMap((code) => (code === 'quote_refused:<quote code>' ? quote.map((sub) => `quote_refused:${sub}`) : [code]))
     expect(codes.length).toBeGreaterThan(24)
     expect(codes.filter((code) => !knowsSendCode(code))).toEqual([])
+  })
+
+  it('has words for the per-person floor, from the server and on the page', () => {
+    expect(knowsSendCode('too_little_each')).toBe(true)
+    expect(sendRefusal('too_little_each')).toEqual({ text: 'Each person needs at least $1.', again: false })
+    expect(TERMS_WORDS.too_little_each).toBe('Each person needs at least $1. Raise the amount or send to fewer people.')
   })
 
   it('falls back to a plain try-again for a code it was never taught', () => {

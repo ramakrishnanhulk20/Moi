@@ -21,6 +21,7 @@ const SEND_WORDS: Readonly<Record<string, RefusalWords>> = {
   price_unavailable: { text: `There is no fresh price for this stock right now. ${later}`, again: true },
   pool_unfair: { text: 'The market for this stock is far from its real price right now, so buying it would cost you too much. Try again later.', again: true },
   bad_amount: { text: 'That amount cannot be bought as it is. Try a slightly different amount.', again: false },
+  too_little_each: { text: 'Each person needs at least $1.', again: false },
   too_close_to_cap: { text: 'This gift is right at the most Moi allows, and a small price move would push it over. Lower the amount a little.', again: false },
   simulation_failed: { text: 'Moi tried the purchase out and it did not go through, so nothing was sent to your wallet. Check that this wallet holds enough USDC on this chain.', again: true },
   upstream_error: { text: `The chain did not answer. ${later}`, again: true },
@@ -59,9 +60,23 @@ export function knowsSendCode(code: string): boolean {
 export const TERMS_WORDS: Readonly<Record<TermsProblem, string>> = {
   no_amount: 'Type an amount in dollars, like 25 or 25.50.',
   too_little: 'The least a gift can be is $1.',
-  over_friend_limit: 'A gift for one friend can be worth up to $100.',
-  over_drop_limit: 'A drop can be worth up to $1,000 in all.',
+  over_friend_limit: 'You can pay up to $100 for a gift to one friend.',
+  over_drop_limit: 'You can pay up to $1,000 for a drop in all.',
+  too_little_each: 'Each person needs at least $1. Raise the amount or send to fewer people.',
   bad_people: 'A drop is for 2 to 500 people.',
+}
+
+/** What the note box says while its text is more than the vault takes for this kind of gift. */
+export const NOTE_TOO_LONG = 'This note is too long. Shorten it a little.'
+
+/**
+ * What the wait choices say when none of them ends by the vault's service end, the last second it takes as an
+ * expiry (Unix seconds), shown as that day in UTC. With no service end known, no wait is offered either.
+ */
+export function noNewGiftsWords(serviceEnd: number | null): string {
+  if (serviceEnd === null || !Number.isSafeInteger(serviceEnd)) return 'This vault is not taking new gifts right now.'
+  const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(serviceEnd * 1000))
+  return `This vault takes no new gifts after ${day}.`
 }
 
 /** What the page says when the server's calls do not match the gift the sender set up. Nothing is signed then. */

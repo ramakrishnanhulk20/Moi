@@ -19,18 +19,28 @@ export type VaultRecord = Readonly<{
   live: boolean
   /** The first block holding the vault's code. No event of the vault can be older, so a scan starts here. */
   deployBlock: number
+  /** The last second, in Unix time, the vault takes as a gift's expiry, where its deploy record names one. */
+  serviceEnd?: number
 }>
 
 /**
  * The Base mainnet vault a deploy record names, or null for a record that says the vault is not deployed, or
  * that is not a whole Base mainnet record. The deploy script writes the record, so nobody types this address.
- * The address is read the way the server reads it: a bad checksum is no address at all.
+ * The address is read the way the server reads it: a bad checksum is no address at all. The service end is kept
+ * only when it is a positive whole number, and left out otherwise, so the send page then offers no wait at all.
  */
 export function baseMainnetVault(record: unknown): VaultRecord | null {
   if (typeof record !== 'object' || record === null) return null
-  const { chainId, deployed, vault, deployBlock } = record as { chainId?: unknown; deployed?: unknown; vault?: unknown; deployBlock?: unknown }
+  const { chainId, deployed, vault, deployBlock, serviceEnd } = record as {
+    chainId?: unknown
+    deployed?: unknown
+    vault?: unknown
+    deployBlock?: unknown
+    serviceEnd?: unknown
+  }
   if (chainId !== 8453 || deployed !== true || typeof vault !== 'string' || !isAddress(vault)) return null
   if (typeof deployBlock !== 'number' || !Number.isSafeInteger(deployBlock) || deployBlock <= 0) return null
+  const end = typeof serviceEnd === 'number' && Number.isSafeInteger(serviceEnd) && serviceEnd > 0 ? { serviceEnd } : {}
   const address = getAddress(vault)
   return {
     chain: 'Base',
@@ -43,10 +53,14 @@ export function baseMainnetVault(record: unknown): VaultRecord | null {
     source: `https://repo.sourcify.dev/8453/${address}`,
     live: true,
     deployBlock,
+    ...end,
   }
 }
 
 const baseMainnet = baseMainnetVault(baseMainnetRecord)
+
+/** The Base mainnet vault's service end, from its deploy record, or null where there is no such vault or end. */
+export const BASE_MAINNET_SERVICE_END: number | null = baseMainnet?.serviceEnd ?? null
 
 export const VAULTS: readonly VaultRecord[] = Object.freeze([
   {

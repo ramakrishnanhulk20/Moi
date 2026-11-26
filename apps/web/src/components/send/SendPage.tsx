@@ -9,9 +9,10 @@ import { ClaimGift } from '@/components/gift/GiftStage.tsx'
 import { VMark } from '@/components/gift/VMark.tsx'
 import { GiftChoiceProvider, useGiftChoice } from '@/components/landing/GiftChoice.tsx'
 import { sharesForUsdc, usdPrice } from '@/lib/giftFigures.ts'
-import { BASE_LIMITS, WAITS, checkTerms, dollarsText, usdcFromDollars } from '@/lib/sendTerms.ts'
-import { TERMS_WORDS } from '@/lib/sendWords.ts'
+import { BASE_LIMITS, WAITS, checkTerms, dollarsText, noteFits, usdcFromDollars, waitsWithin } from '@/lib/sendTerms.ts'
+import { NOTE_TOO_LONG, TERMS_WORDS, noNewGiftsWords } from '@/lib/sendWords.ts'
 import { listMaking, listSent, watchSentGifts } from '@/lib/sentGifts.ts'
+import { BASE_MAINNET_SERVICE_END } from '@/lib/vaults.ts'
 import type { SendPhase } from './SendWallet.tsx'
 import './send.css'
 
@@ -35,6 +36,9 @@ function Form() {
   const [peopleTyped, setPeopleTyped] = useState('10')
   const [note, setNote] = useState('')
   const [wait, setWait] = useState<number>(WAITS[1].seconds)
+  // The device clock when the page opened. It only decides which waits to offer; the gift's expiry is set from
+  // the chain's own clock when it is checked.
+  const [openedAt] = useState(() => Math.floor(Date.now() / 1000))
   const [agreed, setAgreed] = useState(false)
   const [phase, setPhase] = useState<SendPhase>('idle')
   // The exact share count the server priced, kept with the form it was priced for.
@@ -49,8 +53,12 @@ function Form() {
   const people = group ? Number(peopleTyped) : 1
   const terms = checkTerms(usdcFromDollars(typed), group && !/^[1-9][0-9]{0,2}$/.test(peopleTyped) ? 0 : people)
   const termsOk = terms.ok && !(group && people < 2)
+  const offered = waitsWithin(openedAt, BASE_MAINNET_SERVICE_END)
+  // A choice the vault would now refuse falls back to the longest wait it still takes.
+  const chosenWait = offered.some((entry) => entry.seconds === wait) ? wait : offered.at(-1)?.seconds
+  const noteOk = noteFits(note, people)
   const priced = stock !== undefined && stock.priceUsd8 !== null
-  const formKey = [stock?.id, typed, group ? peopleTyped : '1', note, wait, agreed].join('|')
+  const formKey = [stock?.id, typed, group ? peopleTyped : '1', note, chosenWait, agreed].join('|')
   const settled = exact !== null && exact.formKey === formKey ? exact.shares : null
   const shares = settled ?? (terms.ok && priced ? sharesForUsdc(terms.each, stock.priceUsd8) : null)
   const locked = phase !== 'idle'
@@ -159,9 +167,7 @@ function Form() {
               <p className="send-said" role="status">
                 {!termsOk || !terms.ok
                   ? `One link for 2 to ${BASE_LIMITS.mostPeople} people. The amount above is shared between them.`
-                  : terms.feePaid
-                    ? `Each person gets ${dollarsText(terms.each)}${shares === null ? '' : `, about ${shares} shares`}. One link opens for all of them, once each.`
-                    : `Each person would get ${dollarsText(terms.each)}. Under 50 cents each, Moi does not pay the network fee for opening, so each person would pay their own.`}
+                  : `Each person gets ${dollarsText(terms.each)}${shares === null ? '' : `, about ${shares} shares`}. One link opens for all of them, once each.`}
               </p>
             </>
           ) : (
@@ -179,9 +185,15 @@ function Form() {
             maxLength={NOTE_MOST}
             placeholder="Happy birthday. Your first stock."
             value={note}
-            aria-describedby="send-note-said"
+            aria-describedby={noteOk ? 'send-note-said' : 'send-note-long send-note-said'}
+            aria-invalid={noteOk ? undefined : true}
             onChange={(event) => setNote(event.target.value)}
           />
+          {noteOk ? null : (
+            <p className="send-alert" id="send-note-long" role="status">
+              {NOTE_TOO_LONG}
+            </p>
+          )}
           <p className="send-said" id="send-note-said">
             {group
               ? 'A note on a drop is public: anyone can read it on the chain. Leave it empty if you like.'
@@ -193,16 +205,24 @@ function Form() {
           <h2 className="send-label" id="send-wait">
             <span>5</span> How long it waits
           </h2>
-          <fieldset className="send-waits">
-            <legend className="sr-only">How long the gift waits</legend>
-            {WAITS.map((entry) => (
-              <label className="send-chip send-chip-plain" key={entry.seconds}>
-                <input type="radio" name="wait" value={entry.seconds} checked={wait === entry.seconds} onChange={() => setWait(entry.seconds)} />
-                <span>{entry.label}</span>
-              </label>
-            ))}
-          </fieldset>
-          <p className="send-said">If nobody opens the gift in that time, the shares come back to the wallet that sent them.</p>
+          {chosenWait === undefined ? (
+            <p className="send-alert" role="status">
+              {noNewGiftsWords(BASE_MAINNET_SERVICE_END)}
+            </p>
+          ) : (
+            <>
+              <fieldset className="send-waits">
+                <legend className="sr-only">How long the gift waits</legend>
+                {offered.map((entry) => (
+                  <label className="send-chip send-chip-plain" key={entry.seconds}>
+                    <input type="radio" name="wait" value={entry.seconds} checked={chosenWait === entry.seconds} onChange={() => setWait(entry.seconds)} />
+                    <span>{entry.label}</span>
+                  </label>
+                ))}
+              </fieldset>
+              <p className="send-said">If nobody opens the gift in that time, the shares come back to the wallet that sent them.</p>
+            </>
+          )}
         </section>
         </div>
 
@@ -216,10 +236,10 @@ function Form() {
           </label>
           <SendWallet
             stock={stock}
-            total={termsOk && terms.ok ? terms.total : undefined}
+            total={termsOk && terms.ok && noteOk && chosenWait !== undefined ? terms.total : undefined}
             people={people}
             note={note}
-            waitSeconds={wait}
+            waitSeconds={chosenWait ?? wait}
             agreed={agreed}
             formKey={formKey}
             onPhase={setPhase}
@@ -243,7 +263,7 @@ function Form() {
           </div>
           <div>
             <dt>Fee to open</dt>
-            <dd>{terms.ok && !terms.feePaid ? 'Paid by each person' : 'Paid by Moi'}</dd>
+            <dd>Paid by Moi</dd>
           </div>
         </dl>
         <p className="send-preview-said">

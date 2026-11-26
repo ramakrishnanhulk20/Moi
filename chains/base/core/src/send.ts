@@ -59,6 +59,13 @@ export const SEND_POOL_GAP_LIMIT_BPS = (POOL_GAP_LIMIT_BPS * 95n) / 100n
  * to prove the bought amount can be approved, and nothing is handed out.
  */
 export const NO_VAULT_SPENDER: Address = '0x000000000000000000000000000000000000dEaD'
+/**
+ * The least USDC a drop carries for each person, in USDC units: $1, the total divided by the people and cut
+ * down. After the swap's fees and the quote's 1 percent margin each slot still holds far more than the $0.50
+ * a claim needs for Moi to pay its fee (C24), so a drop is not made too small to open from Moi's page, where
+ * the relayer is the only way to open it.
+ */
+export const DROP_LEAST_EACH_USDC = 1_000_000n
 
 export type SendRefusal =
   | 'bad_request'
@@ -74,6 +81,7 @@ export type SendRefusal =
   | 'price_unavailable'
   | 'pool_unfair'
   | 'bad_amount'
+  | 'too_little_each'
   | 'too_close_to_cap'
   | 'simulation_failed'
   | 'upstream_error'
@@ -255,7 +263,8 @@ export function judgeAtCreation(
  * 2. the platform's country and region pass countryDecision ('blocked_place');
  * 3. the declaration hash is DECLARATION_V1_HASH ('declaration_required');
  * 4. the stock is a launch stock ('quote_refused:stock_unverified'), a holder gate names a token on our list
- *    ('gate_token_not_listed', C12), and where the vault exists the key proof recovers to the claim key for this
+ *    ('gate_token_not_listed', C12), a drop carries at least DROP_LEAST_EACH_USDC of USDC for each person
+ *    ('too_little_each'), and where the vault exists the key proof recovers to the claim key for this
  *    buyer, vault and chain ('bad_key_proof', C18); the claim key's private half never reaches the server;
  *    everything up to here is local, so a request refused above costs no store command and no chain read;
  *    then the caller's send ceiling on the platform-set client address, and the ceiling of the block around
@@ -334,6 +343,7 @@ async function prepare(deps: SendDeps, input: unknown, meta: SendMeta, trail: Tr
   trail.stock = stock.ticker
   const gated = !isAddressEqual(terms.gateToken, zeroAddress)
   if (gated && !isGateToken(BASE_MAINNET_CHAIN_ID, terms.gateToken)) return refuse('gate_token_not_listed')
+  if (terms.slots > 1 && request.usdcIn / BigInt(terms.slots) < DROP_LEAST_EACH_USDC) return refuse('too_little_each')
   if (vault !== null) {
     const signer = await recoverStrict(keyProofDigest(moiDomain(BASE_MAINNET_CHAIN_ID, vault), buyer), request.keyProof)
     if (signer === null || !isAddressEqual(signer, terms.claimKey)) return refuse('bad_key_proof')

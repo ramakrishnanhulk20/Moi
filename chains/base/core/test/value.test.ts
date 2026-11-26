@@ -237,7 +237,7 @@ describe('giftValue', () => {
     const w = priceWorld({ splitFrom: CREATED - 100n })
     const result = await giftValue({ chainId: BASE_MAINNET_CHAIN_ID, mainnetClient: priceClient(w) }, gift, CREATED)
     expect(result).toEqual({ kind: 'refuse', reason: 'price_refused', detail: 'price_pending' })
-    // Without the split the same gift sits exactly at the cap, so the old answer would have let it through.
+    // Without the split the same gift is worth $100, inside the cap, so the old answer would have let it through.
     const unsplit = await giftValue({ chainId: BASE_MAINNET_CHAIN_ID, mainnetClient: priceClient(priceWorld()) }, gift, CREATED)
     expect(unsplit.kind === 'priced' && capsDecision(gift, unsplit)).toEqual({ allowed: true, sponsorGas: true })
   })
@@ -338,20 +338,20 @@ describe('capsDecision', () => {
     basis: 'within_24h',
   })
 
-  it('names the caps as decided: $100 personal, $1,000 drop, $0.50 per slot for gas', () => {
-    expect(PERSONAL_GIFT_CAP_USD8).toBe(100n * 100_000_000n)
-    expect(DROP_CAP_USD8).toBe(1_000n * 100_000_000n)
+  it('names the caps as decided: $105 personal, $1,050 drop, $0.50 per slot for gas', () => {
+    expect(PERSONAL_GIFT_CAP_USD8).toBe(105n * 100_000_000n)
+    expect(DROP_CAP_USD8).toBe(1_050n * 100_000_000n)
     expect(SPONSOR_GAS_FLOOR_USD8).toBe(50_000_000n)
   })
 
-  it('a personal gift of exactly $100.00 is allowed; one unit more is over_personal_cap', () => {
-    expect(capsDecision({ slots: 1 }, priced(10_000_000_000n))).toEqual({ allowed: true, sponsorGas: true })
-    expect(capsDecision({ slots: 1 }, priced(10_000_000_001n))).toEqual({ allowed: false, reason: 'over_personal_cap' })
+  it('a personal gift of exactly $105.00 is allowed; one unit more is over_personal_cap', () => {
+    expect(capsDecision({ slots: 1 }, priced(10_500_000_000n))).toEqual({ allowed: true, sponsorGas: true })
+    expect(capsDecision({ slots: 1 }, priced(10_500_000_001n))).toEqual({ allowed: false, reason: 'over_personal_cap' })
   })
 
-  it('a drop of exactly $1,000.00 is allowed; one unit more is over_drop_cap', () => {
-    expect(capsDecision({ slots: 500 }, priced(100_000_000_000n, 200_000_000n))).toEqual({ allowed: true, sponsorGas: true })
-    expect(capsDecision({ slots: 500 }, priced(100_000_000_001n, 200_000_000n))).toEqual({
+  it('a drop of exactly $1,050.00 is allowed; one unit more is over_drop_cap', () => {
+    expect(capsDecision({ slots: 500 }, priced(105_000_000_000n, 210_000_000n))).toEqual({ allowed: true, sponsorGas: true })
+    expect(capsDecision({ slots: 500 }, priced(105_000_000_001n, 210_000_000n))).toEqual({
       allowed: false,
       reason: 'over_drop_cap',
     })

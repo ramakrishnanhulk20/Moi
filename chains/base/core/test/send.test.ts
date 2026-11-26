@@ -348,11 +348,16 @@ describe('amountPerSlotFor and fitsWithHeadroom', () => {
     expect(() => amountPerSlotFor(1n, 0)).toThrow(RangeError)
   })
 
-  it('a personal gift fits only when 105 percent of its value, rounded up, is within $100', () => {
-    expect(fitsWithHeadroom(1, 9_523_809_523n, 9_523_809_523n)).toBe(true)
-    expect(fitsWithHeadroom(1, 9_523_809_524n, 9_523_809_524n)).toBe(false)
-    expect(fitsWithHeadroom(5, 1_000_000_000n, 95_238_095_238n)).toBe(true)
-    expect(fitsWithHeadroom(5, 1_000_000_000n, 95_238_095_239n)).toBe(false)
+  it('a gift fits only when 105 percent of its value, rounded up, is within $105 for one friend and $1,050 for a drop', () => {
+    // $100.00 raised by 5 percent is exactly $105.00; one unit more rounds up past it.
+    expect(fitsWithHeadroom(1, 10_000_000_000n, 10_000_000_000n)).toBe(true)
+    expect(fitsWithHeadroom(1, 10_000_000_001n, 10_000_000_001n)).toBe(false)
+    expect(fitsWithHeadroom(5, 20_000_000_000n, 100_000_000_000n)).toBe(true)
+    expect(fitsWithHeadroom(5, 20_000_000_000n, 100_000_000_001n)).toBe(false)
+  })
+
+  it('a $100 purchase whose minimum out is worth $99.50 fits with its headroom', () => {
+    expect(fitsWithHeadroom(1, 9_950_000_000n, 9_950_000_000n)).toBe(true)
   })
 })
 
@@ -592,6 +597,20 @@ describe('prepareGift refusals', () => {
     expect(await run(await giftRequest({ slots: 5, gateToken: vault, gateMin: '1' }))).toEqual(refused('gate_token_not_listed'))
   })
 
+  it('too_little_each: a $50 drop for 51 people, before anything is counted or read; for 50 people it goes through', async () => {
+    const s = await setup()
+    expect(await run(await giftRequest({ slots: 51 }), s)).toEqual(refused('too_little_each'))
+    expect(s.limits).toEqual([])
+    expect(quoteBuy).not.toHaveBeenCalled()
+    expect(s.w.simulations).toHaveLength(0)
+    expect(await run(await giftRequest({ slots: 50 }))).toMatchObject({ kind: 'bundle', slots: 50 })
+  })
+
+  it('too_little_each is for drops only: a personal gift under $1 is not refused for it', async () => {
+    vi.mocked(quoteBuy).mockResolvedValue({ kind: 'refuse', reason: 'bad_amount' })
+    expect(await run(await giftRequest({ usdcIn: '500000' }))).toEqual(refused('quote_refused:bad_amount'))
+  })
+
   it('token_under_review: no review yet, or a watched value changed, and no quote is asked for', async () => {
     expect(await run(await giftRequest(), await setup({}, vault, false))).toEqual(refused('token_under_review'))
     const changed = await setup()
@@ -640,8 +659,8 @@ describe('prepareGift refusals', () => {
     expect(await run(await giftRequest({ slots: 3 }))).toEqual(refused('bad_amount'))
   })
 
-  it('too_close_to_cap: a personal gift worth $96 has no 5 percent headroom under $100', async () => {
-    vi.mocked(quoteBuy).mockResolvedValue(fixedQuote(96_969_697n))
+  it('too_close_to_cap: a personal gift worth $101 has no 5 percent headroom under $105', async () => {
+    vi.mocked(quoteBuy).mockResolvedValue(fixedQuote(102_020_203n))
     expect(await run(await giftRequest())).toEqual(refused('too_close_to_cap'))
   })
 
@@ -701,19 +720,25 @@ describe('prepareGift judges the gift as the vault and the value rule will see i
     expect(result.kind).toBe('bundle')
   })
 
-  it('the cap is held at the pool price after the swap: a $90 gift fits at a pool 4 percent up, not at 6.08 percent', async () => {
-    vi.mocked(quoteBuy).mockResolvedValue(fixedQuote(90_909_091n))
-    const pushed = await at({ amountOut: 90_909_091n, poolSqrt: sqrtFor(10_400_000_000n), poolSqrtAfter: sqrtFor(10_608_000_000n) })
+  it('a personal gift whose minimum out is worth $99.50 is handed over with its headroom', async () => {
+    vi.mocked(quoteBuy).mockResolvedValue(fixedQuote(100_505_051n))
+    const { result } = await at({ amountOut: 100_505_051n })
+    expect(result).toMatchObject({ kind: 'bundle', minOut: 99_500_000n, valueUsd8: { total: 9_950_000_000n } })
+  })
+
+  it('the cap is held at the pool price after the swap: a $95 gift fits at a pool 4 percent up, not at 5.3 percent', async () => {
+    vi.mocked(quoteBuy).mockResolvedValue(fixedQuote(95_959_596n))
+    const pushed = await at({ amountOut: 95_959_596n, poolSqrt: sqrtFor(10_400_000_000n), poolSqrtAfter: sqrtFor(10_530_000_000n) })
     expect(pushed.result).toEqual(refused('too_close_to_cap'))
     expect(pushed.s.w.simulations).toHaveLength(2)
-    expect((await at({ amountOut: 90_909_091n, poolSqrt: sqrtFor(10_400_000_000n) })).result.kind).toBe('bundle')
+    expect((await at({ amountOut: 95_959_596n, poolSqrt: sqrtFor(10_400_000_000n) })).result.kind).toBe('bundle')
   })
 
   it('a pool below the feed never lowers the value the cap is held at', async () => {
-    // Valued at the pool 2 percent below the feed, a $96 gift would look like $94.08 and pass; at the feed it does not.
-    vi.mocked(quoteBuy).mockResolvedValue(fixedQuote(95_000_000n))
-    expect((await at({ amountOut: 95_000_000n, poolSqrt: sqrtFor(9_700_000_000n), poolSqrtAfter: sqrtFor(9_800_000_000n) })).result.kind).toBe('bundle')
-    vi.mocked(quoteBuy).mockResolvedValue(fixedQuote(96_969_697n))
-    expect((await at({ amountOut: 96_969_697n, poolSqrt: sqrtFor(9_700_000_000n), poolSqrtAfter: sqrtFor(9_800_000_000n) })).result).toEqual(refused('too_close_to_cap'))
+    // Valued at the pool 2 percent below the feed, a $101 gift would look like $98.98 and pass; at the feed it does not.
+    vi.mocked(quoteBuy).mockResolvedValue(fixedQuote(100_000_000n))
+    expect((await at({ amountOut: 100_000_000n, poolSqrt: sqrtFor(9_700_000_000n), poolSqrtAfter: sqrtFor(9_800_000_000n) })).result.kind).toBe('bundle')
+    vi.mocked(quoteBuy).mockResolvedValue(fixedQuote(102_020_203n))
+    expect((await at({ amountOut: 102_020_203n, poolSqrt: sqrtFor(9_700_000_000n), poolSqrtAfter: sqrtFor(9_800_000_000n) })).result).toEqual(refused('too_close_to_cap'))
   })
 })
