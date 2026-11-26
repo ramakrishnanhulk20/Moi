@@ -1,11 +1,12 @@
 'use client'
 
 import type { GiftRoute } from '@moi/base/link'
-import { useConnectWallet, usePrivy, useWallets } from '@privy-io/react-auth'
+import { usePrivy } from '@privy-io/react-auth'
 import { useEffect, useState } from 'react'
 import { getAddress, type Hex } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { OwnWallet } from '@/components/wallet/OwnWallet.tsx'
+import { usePayingWallet } from '@/components/wallet/usePayingWallet.ts'
 import type { RefusalWords } from '@/lib/claimWords.ts'
 import { chainTime, vaultFor } from '@/lib/giftRead.ts'
 import { sharesText } from '@/lib/giftView.ts'
@@ -18,11 +19,13 @@ import { applyEvent, newSheet, runSend, type SendEvent, type SendJob, type SendO
 import { dollarsText } from '@/lib/sendTerms.ts'
 import { MISMATCH, sendRefusal } from '@/lib/sendWords.ts'
 import { dropMaking, listMaking, type MakingGift } from '@/lib/sentGifts.ts'
+import { BASE_MAINNET, PASSKEY_WALLET, paymasterUrlFor } from '@/lib/sponsor.ts'
 import type { StockChoice } from '@/lib/stockFeed.ts'
 import { shortAddress, VAULTS } from '@/lib/vaults.ts'
 import { walletFault } from '@/lib/walletFault.ts'
 import { openWallet, type WalletPort } from '@/lib/walletPort.ts'
 import { LinkCard } from './LinkCard.tsx'
+import { ComingSoon, Newcomer, useSponsor } from './Newcomer.tsx'
 import { CheckedGift, STOCK_DECIMALS, StoppedGift, type ShareCounts } from './SendPanels.tsx'
 import { SendSheet } from './SendSheet.tsx'
 import { Unfinished } from './Unfinished.tsx'
@@ -107,8 +110,7 @@ async function priced(ask: GiftAsk, intent: GiftIntent): Promise<Readonly<{ bund
 
 function Steps({ stock, total, people, note, waitSeconds, agreed, formKey, onPhase, onExact }: WalletProps) {
   const { ready } = usePrivy()
-  const { wallets, ready: walletsReady } = useWallets()
-  const { connectWallet } = useConnectWallet()
+  const { wallet, ready: walletsReady, connect, drop, lastDropped } = usePayingWallet()
   const [checking, setChecking] = useState(false)
   const [refusal, setRefusal] = useState<RefusalWords | null>(null)
   const [checked, setChecked] = useState<Checked | null>(null)
@@ -141,6 +143,20 @@ function Steps({ stock, total, people, note, waitSeconds, agreed, formKey, onPha
     return () => window.removeEventListener('beforeunload', warn)
   }, [sending])
 
+  // The wallet that pays is the sender's own, never one Moi made: the money in a gift never passes through Moi.
+  const walletAddress = wallet === null ? null : getAddress(wallet.address)
+  // A check was priced for one sender. When the paying wallet changes, it and any refusal that came with it go.
+  const [pricedFor, setPricedFor] = useState(walletAddress)
+  if (pricedFor !== walletAddress) {
+    setPricedFor(walletAddress)
+    setChecked(null)
+    setRefusal(null)
+  }
+  // The newcomer path is for Base's main network, and a wallet on it is either none yet or the passkey wallet.
+  const onBase = stock?.chainId === BASE_MAINNET
+  const passkey = wallet !== null && wallet.walletClientType === PASSKEY_WALLET
+  const sponsor = useSponsor(onBase && (wallet === null || passkey), walletAddress, run.phase === 'idle')
+
   if (!ready || !walletsReady) {
     return (
       <p className="send-status" role="status">
@@ -149,9 +165,6 @@ function Steps({ stock, total, people, note, waitSeconds, agreed, formKey, onPha
     )
   }
 
-  // The wallet that pays is the sender's own, never one Moi made: the money in a gift never passes through Moi.
-  const wallet = wallets.find((entry) => entry.walletClientType !== 'privy') ?? null
-  const walletAddress = wallet === null ? null : getAddress(wallet.address)
   const current = checked !== null && checked.formKey === `${formKey}|${walletAddress}` ? checked : null
 
   const onEvent = (event: SendEvent) => {
@@ -176,7 +189,8 @@ function Steps({ stock, total, people, note, waitSeconds, agreed, formKey, onPha
     if (wallet === null) return
     let port: WalletPort
     try {
-      port = await openWallet(wallet, naming.chainId)
+      const paymasterUrl = paymasterUrlFor({ chainId: naming.chainId, walletClientType: wallet.walletClientType, sponsor, origin: window.location.origin })
+      port = await openWallet(wallet, naming.chainId, paymasterUrl === undefined ? undefined : { paymasterUrl })
     } catch (error) {
       setRefusal(walletFault(error) === 'refused' ? WONT_SWITCH : NO_WALLET)
       setRun(IDLE)
@@ -324,10 +338,30 @@ function Steps({ stock, total, people, note, waitSeconds, agreed, formKey, onPha
     return (
       <div className="send-wallet">
         {unfinished}
-        <button type="button" className="btn btn-dark" onClick={() => connectWallet({ walletChainType: 'ethereum-only' })}>
-          Connect a wallet
-        </button>
-        <p className="send-said">The wallet that pays. It needs USDC on the stock&rsquo;s chain, and a little of that chain&rsquo;s coin for the network fee.</p>
+        {lastDropped === null ? null : (
+          <p className="send-said">
+            Moi stopped using {shortAddress(getAddress(lastDropped))}. Some wallet apps still list this site as connected; you can remove it there, under connected sites.
+          </p>
+        )}
+        {onBase ? (
+          <div className="send-newcomer-buttons">
+            <button type="button" className="btn btn-dark" onClick={() => connect({ walletChainType: 'ethereum-only' })}>
+              Use my wallet
+            </button>
+            <button type="button" className="btn btn-dark-line" onClick={() => connect({ walletList: [PASSKEY_WALLET], walletChainType: 'ethereum-only' })}>
+              I&apos;m new: make me a wallet
+            </button>
+          </div>
+        ) : (
+          <>
+            <button type="button" className="btn btn-dark" onClick={() => connect({ walletChainType: 'ethereum-only' })}>
+              Connect a wallet
+            </button>
+            <p className="send-said">The wallet that pays. It needs USDC on the stock&rsquo;s chain, and a little of that chain&rsquo;s coin for the network fee.</p>
+            <ComingSoon words="Pay by card, straight from this page." />
+          </>
+        )}
+        {onBase ? <Newcomer key="newcomer" address={null} total={total} sponsor={sponsor} /> : null}
       </div>
     )
   }
@@ -339,10 +373,15 @@ function Steps({ stock, total, people, note, waitSeconds, agreed, formKey, onPha
       {unfinished}
       <p className="send-said">
         Paying from <span className="send-from">{shortAddress(wallet.address)}</span>.{' '}
-        <button type="button" className="send-link" disabled={checking} onClick={() => void wallet.disconnect()}>
+        <button type="button" className="send-link" disabled={checking || sending} onClick={() => connect({ walletChainType: 'ethereum-only' })}>
           Use another wallet
+        </button>{' '}
+        <span aria-hidden="true">·</span>{' '}
+        <button type="button" className="send-link" disabled={checking || sending} onClick={() => drop()}>
+          Disconnect
         </button>
       </p>
+      {onBase && passkey && walletAddress !== null ? <Newcomer key="newcomer" address={walletAddress} total={total} sponsor={sponsor} /> : null}
       {current === null ? (
         <button type="button" className="btn btn-dark" disabled={!canCheck || checking} onClick={() => void check()}>
           {checking ? 'Checking the gift' : total === undefined ? 'Check this gift' : `Check this ${dollarsText(total)} gift`}

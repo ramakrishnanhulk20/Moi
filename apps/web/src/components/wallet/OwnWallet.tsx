@@ -20,6 +20,9 @@ const SETTINGS: PrivyClientConfig = {
     walletChainType: 'ethereum-only',
     // Wallets are the only way in here, so they are what the list opens on. Privy warns on every render otherwise.
     showWalletLoginFirst: true,
+    // Privy's own list, with Base's passkey wallet named outright: the "I'm new" button on the send page opens the
+    // list with that wallet alone, and Privy only builds a wallet's connector when the wallet is in this list.
+    walletList: ['detected_ethereum_wallets', 'detected_solana_wallets', 'metamask', 'coinbase_wallet', 'rainbow', 'robinhood_wallet', 'base_account', 'wallet_connect', 'phantom'],
   },
 }
 

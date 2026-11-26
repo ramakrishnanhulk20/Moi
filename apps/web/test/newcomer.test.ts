@@ -1,0 +1,181 @@
+// Not covered here: a real passkey wallet, Privy's connect list, the live paymaster route, or the page itself.
+// These tests prove the parts that decide what the newcomer sees and what the wallet is asked: the three-step
+// checklist, the reading of the server's sponsor answer, the rule for when Moi's paymaster is handed to a
+// wallet, and that the wallet port adds the paymaster capability to a batch only when it is given one.
+import type { ConnectedWallet } from '@privy-io/react-auth'
+import type { Address, Hex } from 'viem'
+import { describe, expect, it } from 'vitest'
+import { newcomerSteps } from '../src/lib/newcomerSteps.ts'
+import { PASSKEY_WALLET, paymasterUrlFor, readSponsorReply, sponsorPays } from '../src/lib/sponsor.ts'
+import { openWallet } from '../src/lib/walletPort.ts'
+
+const GIFT = 25_000_000n
+
+describe('newcomerSteps', () => {
+  it('starts at the wallet when nothing has happened', () => {
+    expect(newcomerSteps({ walletConnected: false, usdcHeld: null, giftTotal: GIFT, sent: false })).toEqual(['current', 'waiting', 'waiting'])
+  })
+
+  it('moves to the USDC step once a wallet is connected, whether or not its balance is known', () => {
+    expect(newcomerSteps({ walletConnected: true, usdcHeld: null, giftTotal: GIFT, sent: false })).toEqual(['done', 'current', 'waiting'])
+  })
+
+  it('stays on the USDC step while the wallet holds less than the gift costs, including nothing at all', () => {
+    expect(newcomerSteps({ walletConnected: true, usdcHeld: 24_999_999n, giftTotal: GIFT, sent: false })).toEqual(['done', 'current', 'waiting'])
+    expect(newcomerSteps({ walletConnected: true, usdcHeld: 0n, giftTotal: GIFT, sent: false })).toEqual(['done', 'current', 'waiting'])
+  })
+
+  it('moves to the send step when the wallet holds exactly the gift, or more', () => {
+    expect(newcomerSteps({ walletConnected: true, usdcHeld: GIFT, giftTotal: GIFT, sent: false })).toEqual(['done', 'done', 'current'])
+    expect(newcomerSteps({ walletConnected: true, usdcHeld: GIFT * 4n, giftTotal: GIFT, sent: false })).toEqual(['done', 'done', 'current'])
+  })
+
+  it('does not call the USDC step done while the gift has no total yet', () => {
+    expect(newcomerSteps({ walletConnected: true, usdcHeld: GIFT, giftTotal: undefined, sent: false })).toEqual(['done', 'current', 'waiting'])
+  })
+
+  it('has every step done once the gift is sent', () => {
+    expect(newcomerSteps({ walletConnected: true, usdcHeld: GIFT, giftTotal: GIFT, sent: true })).toEqual(['done', 'done', 'done'])
+  })
+
+  it('never shows a later step as done while an earlier one is not', () => {
+    expect(newcomerSteps({ walletConnected: false, usdcHeld: GIFT, giftTotal: GIFT, sent: true })).toEqual(['current', 'waiting', 'waiting'])
+    expect(newcomerSteps({ walletConnected: true, usdcHeld: 0n, giftTotal: GIFT, sent: true })).toEqual(['done', 'current', 'waiting'])
+  })
+})
+
+describe('readSponsorReply', () => {
+  it('reads a yes with no per-wallet count', () => {
+    expect(readSponsorReply({ kind: 'sponsor', available: true, perSenderLeft: null })).toEqual({ state: 'available', left: null })
+  })
+
+  it('reads a yes with gifts left, and with none left', () => {
+    expect(readSponsorReply({ kind: 'sponsor', available: true, perSenderLeft: 3 })).toEqual({ state: 'available', left: 3 })
+    expect(readSponsorReply({ kind: 'sponsor', available: true, perSenderLeft: 0 })).toEqual({ state: 'available', left: 0 })
+  })
+
+  it('reads available false as unavailable', () => {
+    expect(readSponsorReply({ kind: 'sponsor', available: false, perSenderLeft: null })).toEqual({ state: 'unavailable' })
+    expect(readSponsorReply({ kind: 'sponsor', available: false, perSenderLeft: 4 })).toEqual({ state: 'unavailable' })
+  })
+
+  it('reads a refusal, and anything that is not an object, as unavailable', () => {
+    expect(readSponsorReply({ kind: 'refused', code: 'rate_limited' })).toEqual({ state: 'unavailable' })
+    expect(readSponsorReply({ error: 'nope' })).toEqual({ state: 'unavailable' })
+    for (const odd of [null, undefined, 'sponsor', 7, true, []]) expect(readSponsorReply(odd)).toEqual({ state: 'unavailable' })
+  })
+
+  it('reads a reply missing one of the three fields as unavailable', () => {
+    expect(readSponsorReply({ available: true, perSenderLeft: null })).toEqual({ state: 'unavailable' })
+    expect(readSponsorReply({ kind: 'sponsor', perSenderLeft: null })).toEqual({ state: 'unavailable' })
+    expect(readSponsorReply({ kind: 'sponsor', available: true })).toEqual({ state: 'unavailable' })
+  })
+
+  it('reads a wrong kind, a non-boolean yes, or a count that is not a whole number of zero or more as unavailable', () => {
+    expect(readSponsorReply({ kind: 'stocks', available: true, perSenderLeft: null })).toEqual({ state: 'unavailable' })
+    expect(readSponsorReply({ kind: 'sponsor', available: 'true', perSenderLeft: null })).toEqual({ state: 'unavailable' })
+    expect(readSponsorReply({ kind: 'sponsor', available: 1, perSenderLeft: null })).toEqual({ state: 'unavailable' })
+    expect(readSponsorReply({ kind: 'sponsor', available: true, perSenderLeft: -1 })).toEqual({ state: 'unavailable' })
+    expect(readSponsorReply({ kind: 'sponsor', available: true, perSenderLeft: 1.5 })).toEqual({ state: 'unavailable' })
+    expect(readSponsorReply({ kind: 'sponsor', available: true, perSenderLeft: '3' })).toEqual({ state: 'unavailable' })
+    expect(readSponsorReply({ kind: 'sponsor', available: true, perSenderLeft: Number.NaN })).toEqual({ state: 'unavailable' })
+  })
+
+  it('ignores fields it does not know, when the three it needs are right', () => {
+    expect(readSponsorReply({ kind: 'sponsor', available: true, perSenderLeft: 2, resetsAt: 1_800_000_000 })).toEqual({ state: 'available', left: 2 })
+    expect(readSponsorReply({ kind: 'sponsor', available: false, perSenderLeft: 2, extra: true })).toEqual({ state: 'unavailable' })
+  })
+})
+
+describe('when Moi pays the fee', () => {
+  const YES = { state: 'available', left: null } as const
+  const origin = 'https://moi.example'
+
+  it('pays when the server said yes, and a wallet with gifts left still has some', () => {
+    expect(sponsorPays(YES)).toBe(true)
+    expect(sponsorPays({ state: 'available', left: 2 })).toBe(true)
+  })
+
+  it('does not pay when the answer is unknown, no, or the wallet has used its gifts for the day', () => {
+    expect(sponsorPays({ state: 'unknown' })).toBe(false)
+    expect(sponsorPays({ state: 'unavailable' })).toBe(false)
+    expect(sponsorPays({ state: 'available', left: 0 })).toBe(false)
+  })
+
+  it('hands the passkey wallet the paymaster on Base only when all three hold', () => {
+    expect(paymasterUrlFor({ chainId: 8453, walletClientType: PASSKEY_WALLET, sponsor: YES, origin })).toBe('https://moi.example/api/base/paymaster')
+    expect(paymasterUrlFor({ chainId: 8453, walletClientType: PASSKEY_WALLET, sponsor: { state: 'available', left: 1 }, origin })).toBe('https://moi.example/api/base/paymaster')
+  })
+
+  it('hands nothing to another wallet, another chain, or a wallet Moi will not pay for', () => {
+    expect(paymasterUrlFor({ chainId: 8453, walletClientType: 'metamask', sponsor: YES, origin })).toBeUndefined()
+    expect(paymasterUrlFor({ chainId: 8453, walletClientType: 'coinbase_wallet', sponsor: YES, origin })).toBeUndefined()
+    expect(paymasterUrlFor({ chainId: 84532, walletClientType: PASSKEY_WALLET, sponsor: YES, origin })).toBeUndefined()
+    expect(paymasterUrlFor({ chainId: 56, walletClientType: PASSKEY_WALLET, sponsor: YES, origin })).toBeUndefined()
+    expect(paymasterUrlFor({ chainId: 8453, walletClientType: PASSKEY_WALLET, sponsor: { state: 'unknown' }, origin })).toBeUndefined()
+    expect(paymasterUrlFor({ chainId: 8453, walletClientType: PASSKEY_WALLET, sponsor: { state: 'unavailable' }, origin })).toBeUndefined()
+    expect(paymasterUrlFor({ chainId: 8453, walletClientType: PASSKEY_WALLET, sponsor: { state: 'available', left: 0 }, origin })).toBeUndefined()
+  })
+})
+
+describe('the wallet port and the paymaster', () => {
+  const ADDRESS: Address = '0x1111111111111111111111111111111111111111'
+  const CALL = { to: '0x2222222222222222222222222222222222222222' as Address, data: '0xdeadbeef' as Hex, gas: 100_000n }
+  const HASH: Hex = '0x00000000000000000000000000000000000000000000000000000000000000c3'
+
+  type Request = Readonly<{ method: string; params: unknown }>
+
+  // A wallet that records what it is asked and says the batch landed. It stands in for the whole wallet client.
+  function fakeWallet(requests: Request[]): ConnectedWallet {
+    const provider = {
+      async request({ method, params }: { method: string; params?: unknown }) {
+        requests.push({ method, params })
+        if (method === 'wallet_sendCalls') return { id: '0xabc123' }
+        if (method === 'wallet_getCallsStatus') {
+          return {
+            version: '2.0.0',
+            id: '0xabc123',
+            chainId: '0x2105',
+            status: 200,
+            atomic: true,
+            receipts: [{ logs: [], status: '0x1', blockHash: HASH, blockNumber: '0x1', gasUsed: '0x1', transactionHash: HASH }],
+          }
+        }
+        throw new Error(`The test wallet was not expecting ${method}.`)
+      },
+    }
+    return { address: ADDRESS, chainId: 'eip155:8453', switchChain: async () => undefined, getEthereumProvider: async () => provider } as unknown as ConnectedWallet
+  }
+
+  async function sentWith(options?: { paymasterUrl?: string }): Promise<Record<string, unknown>> {
+    const requests: Request[] = []
+    const port = await openWallet(fakeWallet(requests), 8453, options)
+    let accepted = 0
+    const landing = await port.sendBatch([CALL], () => {
+      accepted += 1
+    })
+    expect(landing.kind).toBe('landed')
+    expect(accepted).toBe(1)
+    const sends = requests.filter((request) => request.method === 'wallet_sendCalls')
+    expect(sends).toHaveLength(1)
+    return (sends[0]?.params as Record<string, unknown>[])[0] as Record<string, unknown>
+  }
+
+  it('adds the paymaster capability to the batch when it is given a paymaster address', async () => {
+    const sent = await sentWith({ paymasterUrl: 'https://moi.example/api/base/paymaster' })
+    expect(sent.capabilities).toEqual({ paymasterService: { url: 'https://moi.example/api/base/paymaster' } })
+    expect(sent.atomicRequired).toBe(true)
+    expect(sent.from).toBe(ADDRESS)
+    expect(sent.calls).toHaveLength(1)
+  })
+
+  it('sends the batch with no capabilities when it is given none', async () => {
+    expect((await sentWith()).capabilities).toBeUndefined()
+    expect((await sentWith({})).capabilities).toBeUndefined()
+    expect((await sentWith({ paymasterUrl: undefined })).capabilities).toBeUndefined()
+  })
+
+  it('treats an empty paymaster address as none', async () => {
+    expect((await sentWith({ paymasterUrl: '' })).capabilities).toBeUndefined()
+  })
+})

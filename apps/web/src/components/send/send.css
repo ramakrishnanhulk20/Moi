@@ -772,3 +772,177 @@
     animation: none !important;
   }
 }
+
+/* The way in for someone with no wallet: two buttons, a guide to getting USDC, and where card payment will go. */
+.send-newcomer-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.send-soon {
+  color: var(--gold-deep);
+  font: 600 11px / 1 var(--font-mono);
+  letter-spacing: 0.14em;
+}
+
+.send-newcomer {
+  display: grid;
+  justify-items: start;
+  gap: 18px;
+  width: 100%;
+  max-width: 40em;
+  padding: 20px 22px;
+  border: 1px solid var(--paper-line);
+  border-radius: 12px;
+  background: var(--paper-raised);
+}
+
+.send-newcomer .send-said {
+  margin: 0;
+}
+
+.send-newcomer a {
+  color: var(--ink-dark);
+  text-decoration: underline;
+  text-decoration-color: var(--gold-deep);
+  text-underline-offset: 3px;
+}
+
+.send-newcomer a:hover {
+  color: var(--gold-deep);
+}
+
+.send-newcomer-intro {
+  max-width: 40em;
+  margin: 0;
+  color: var(--ink-dark-muted);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+/* The steps, one under another. The mark is a number until the step is done. */
+.send-rail {
+  display: grid;
+  gap: 16px;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.send-rail-item {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.send-rail-mark {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--paper-line);
+  border-radius: 8px;
+  color: var(--ink-dark-muted);
+  font: 600 13px / 1 var(--font-mono);
+  transition:
+    background-color 240ms ease,
+    border-color 240ms ease,
+    color 240ms ease;
+}
+
+.send-rail-title {
+  margin: 4px 0 0;
+  color: var(--ink-dark-muted);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.send-rail-body {
+  max-width: 40em;
+  margin: 6px 0 0;
+  color: var(--ink-dark-muted);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.send-rail-address {
+  display: block;
+  margin-top: 6px;
+  color: var(--ink-dark);
+  font: 500 13px / 1.5 var(--font-mono);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.send-rail-item[data-state='current'] .send-rail-title {
+  color: var(--ink-dark);
+  font-weight: 700;
+}
+
+.send-rail-item[data-state='current'] .send-rail-mark {
+  border-color: var(--gold);
+  background: var(--gold);
+  color: var(--ink-dark);
+}
+
+.send-rail-item[data-state='done'] .send-rail-title,
+.send-rail-item[data-state='plain'] .send-rail-title {
+  color: var(--ink-dark);
+}
+
+.send-rail-item[data-state='done'] .send-rail-mark {
+  border-color: var(--ok);
+  background: var(--ok);
+  color: #ffffff;
+}
+
+.send-rail-live {
+  color: var(--ink-dark);
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .send-rail-item {
+    animation: send-rail-rise 320ms var(--ease-out) both;
+    animation-delay: calc(var(--rail-index, 0) * 70ms);
+  }
+
+  .send-rail-item[data-state='current'] .send-rail-mark {
+    animation: send-row-wait 1.4s ease-in-out infinite;
+  }
+}
+
+@keyframes send-rail-rise {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+}
+
+@media (max-width: 599px) {
+  .send-newcomer-buttons {
+    flex-direction: column;
+    width: 100%;
+  }
+
+  .send-newcomer {
+    padding: 16px;
+  }
+
+  /* The two long choice names do not fit side by side in one line each, so they wrap inside their buttons. */
+  .send-newcomer .send-switch {
+    display: grid;
+    width: 100%;
+  }
+
+  .send-newcomer .send-switch button {
+    height: auto;
+    min-height: 44px;
+    padding: 10px 12px;
+    line-height: 1.25;
+  }
+}

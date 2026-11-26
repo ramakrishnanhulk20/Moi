@@ -15,18 +15,22 @@ export type PortCall = Readonly<{ to: Address; data: Hex; gas?: bigint }>
 
 export type WalletPort = Omit<SendWalletPort, 'sendOne'> & Readonly<{ sendOne: (call: PortCall) => Promise<Hex> }>
 
+/** `paymasterUrl`, when set, is handed to the wallet with the batch so that Moi's paymaster can pay the network fee. */
+export type OpenOptions = Readonly<{ paymasterUrl?: string }>
+
 /**
  * Gets a connected wallet ready for one chain. A wallet on another chain is asked to switch first, and its
  * provider is fetched only after that, because a provider fetched before a switch keeps talking to the old
  * chain. Throws what the wallet threw when it will not switch, and RangeError for a chain this page does not send on.
  */
-export async function openWallet(wallet: ConnectedWallet, chainId: number): Promise<WalletPort> {
+export async function openWallet(wallet: ConnectedWallet, chainId: number, options?: OpenOptions): Promise<WalletPort> {
   const chain = CHAINS[chainId as keyof typeof CHAINS]
   if (chain === undefined) throw new RangeError('This page does not send on that chain.')
   if (wallet.chainId !== `eip155:${chainId}`) await wallet.switchChain(chainId)
   const provider = (await wallet.getEthereumProvider()) as EIP1193Provider
   const address = getAddress(wallet.address)
   const client = createWalletClient({ account: address, chain, transport: custom(provider) })
+  const paymasterUrl = options?.paymasterUrl
 
   return {
     address,
@@ -51,7 +55,13 @@ export async function openWallet(wallet: ConnectedWallet, chainId: number): Prom
     },
     async sendBatch(calls, accepted): Promise<BatchLanding> {
       // All or nothing is required, not preferred: a wallet that cannot promise it must refuse.
-      const { id } = await client.sendCalls({ account: address, chain, calls: calls.map(({ to, data }) => ({ to, data })), forceAtomic: true })
+      const { id } = await client.sendCalls({
+        account: address,
+        chain,
+        calls: calls.map(({ to, data }) => ({ to, data })),
+        forceAtomic: true,
+        ...(paymasterUrl === undefined || paymasterUrl === '' ? {} : { capabilities: { paymasterService: { url: paymasterUrl } } }),
+      })
       accepted()
       try {
         const landed = await client.waitForCallsStatus({ id, timeout: BATCH_WAIT_MS, pollingInterval: 1_500, throwOnFailure: false })
