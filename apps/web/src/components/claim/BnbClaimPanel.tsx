@@ -1,6 +1,6 @@
 'use client'
 
-import { DECLARATION_V1 } from '@moi/base/declaration'
+import { BNB_DECLARATION } from '@/lib/bnbDeclaration.ts'
 import { ClaimFlowError, claimGift, type ClaimFlowErrorCode } from '@moi/bnb/client/claim'
 import { PrivyProvider, getEmbeddedConnectedWallet, usePrivy, useWallets, type PrivyClientConfig } from '@privy-io/react-auth'
 import { Component, useState, type ReactNode } from 'react'
@@ -126,7 +126,7 @@ function ClaimSteps({ giftId, vault, claimKey, publicClient, onProgress, onMine 
       </p>
       <label className="claim-declare">
         <input type="checkbox" checked={agreed} disabled={busy} onChange={(event) => setAgreed(event.target.checked)} />
-        <span>{DECLARATION_V1}</span>
+        <span>{BNB_DECLARATION}</span>
       </label>
       <button type="button" className="btn btn-gold" disabled={!agreed || wallet === null || busy} onClick={() => void open()}>
         {wallet === null ? 'Setting up your wallet' : 'Open my gift'}
