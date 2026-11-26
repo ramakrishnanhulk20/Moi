@@ -395,6 +395,128 @@
   text-transform: uppercase;
 }
 
+/* The chain: two buttons to start with, then a switch to change it. */
+.pick-chains {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.pick-chain {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  min-height: 88px;
+  padding: 14px;
+  border: 1px solid var(--paper-line);
+  border-radius: var(--radius-button);
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 180ms ease,
+    translate 240ms var(--ease-out);
+}
+
+.pick-chain:hover {
+  border-color: var(--ink-dark);
+  translate: 0 -2px;
+}
+
+.pick-chain:focus-visible {
+  outline: 2px solid var(--gold-deep);
+  outline-offset: 3px;
+}
+
+.pick-chain-name {
+  font: 600 17px / 1.1 var(--font-body);
+}
+
+.pick-chain-line {
+  font-size: 14px;
+  opacity: 0.72;
+}
+
+.pick-chain-count {
+  margin-top: auto;
+  font: 500 11px / 1 var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--gold-deep);
+}
+
+.pick-switch {
+  display: inline-grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  margin-bottom: 12px;
+  padding: 4px;
+  border-radius: 10px;
+  background: rgba(26, 16, 18, 0.06);
+}
+
+.pick-switch button {
+  height: 36px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--ink-dark);
+  font: 600 14px / 1 var(--font-body);
+  cursor: pointer;
+  transition:
+    background-color 180ms ease,
+    color 180ms ease;
+}
+
+.pick-switch button[aria-pressed='true'] {
+  background: var(--ink-dark);
+  color: var(--ink);
+}
+
+.pick-switch button:not([aria-pressed='true']):not(:disabled):hover {
+  background: rgba(26, 16, 18, 0.08);
+}
+
+.pick-switch button:focus-visible {
+  outline: 2px solid var(--gold-deep);
+  outline-offset: 2px;
+}
+
+/* The chips rise in again each time the chain changes. */
+@keyframes pick-enter {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+  }
+}
+
+.pick-stocks {
+  animation: pick-enter 260ms var(--ease-out) both;
+}
+
+@media (max-width: 599px) {
+  .pick-chains {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pick-switch {
+    display: grid;
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pick-chain:hover {
+    translate: none;
+  }
+
+  .pick-stocks {
+    animation: none;
+  }
+}
+
 /* Card two: the link */
 .link-ticket {
   padding: 20px;

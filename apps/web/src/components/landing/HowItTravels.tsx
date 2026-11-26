@@ -3,6 +3,7 @@
 import type { GiftLinkChainId } from '@moi/base/link'
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { VMark } from '@/components/gift/VMark.tsx'
+import { CHAIN_CARDS, chainStocks, stockCountText } from '@/lib/chainChoice.ts'
 import { shareCount, usdPrice } from '@/lib/giftFigures.ts'
 import { AMOUNTS_USD, useGiftChoice } from './GiftChoice.tsx'
 import { useSeen } from './useSeen.ts'
@@ -30,35 +31,61 @@ function Card({ tone, place, children }: { tone: 'paper' | 'gold' | 'ink'; place
 }
 
 function PickCard() {
-  const { feed, stock, amountUsd, pickStock, pickAmount } = useGiftChoice()
+  const { feed, chain, stock, shown, amountUsd, pickChain, pickStock, pickAmount } = useGiftChoice()
   const priced = stock !== undefined && stock.priceUsd8 !== null
 
   return (
     <Card tone="paper" place={0}>
       <div className="card-ui">
         <p className="card-step">01</p>
-        {feed.state === 'ready' ? (
-          <fieldset className="pick-stocks">
-            <legend className="sr-only">Stock</legend>
-            {feed.stocks.map((entry) => (
-              <label className="pick-chip" key={entry.id}>
-                <input type="radio" name="stock" value={entry.id} checked={stock?.id === entry.id} onChange={() => pickStock(entry.id)} />
-                <span className="pick-ticker">{entry.ticker}</span>
-                <span className="pick-price">{entry.priceUsd8 === null ? 'No price' : usdPrice(entry.priceUsd8)}</span>
-              </label>
-            ))}
-          </fieldset>
-        ) : feed.state === 'loading' ? (
+        {feed.state === 'loading' || chain === undefined ? (
           <div className="pick-stocks" role="status" aria-label="Loading the stock list">
             {Array.from({ length: WAITING_CHIPS }, (_, index) => (
               <span className="pick-chip pick-chip-waiting" key={index} />
             ))}
           </div>
-        ) : (
+        ) : feed.state === 'error' ? (
           <p className="card-problem" role="status">
             The price list is not loading right now. It comes straight from the chain, so nothing is shown rather
             than a guess. It will fill in by itself when the chain answers.
           </p>
+        ) : chain === null ? (
+          <div className="pick-chains" role="group" aria-label="Chain">
+            {CHAIN_CARDS.map((card) => (
+              <button type="button" className="pick-chain" key={card.chain} onClick={() => pickChain(card.chain)}>
+                <span className="pick-chain-name">{card.name}</span>
+                <span className="pick-chain-line">{card.pay}</span>
+                <span className="pick-chain-count">{stockCountText(chainStocks(feed.stocks, card.chain).length)}</span>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <>
+            <div className="pick-switch" role="group" aria-label="Chain">
+              {CHAIN_CARDS.map((card) => (
+                <button type="button" key={card.chain} aria-pressed={chain === card.chain} onClick={() => pickChain(card.chain)}>
+                  {card.name}
+                </button>
+              ))}
+            </div>
+            {shown.length > 0 ? (
+              <fieldset className="pick-stocks" key={chain}>
+                <legend className="sr-only">Stock</legend>
+                {shown.map((entry) => (
+                  <label className="pick-chip" key={entry.id}>
+                    <input type="radio" name="stock" value={entry.id} checked={stock?.id === entry.id} onChange={() => pickStock(entry.id)} />
+                    <span className="pick-ticker">{entry.ticker}</span>
+                    <span className="pick-price">{entry.priceUsd8 === null ? 'No price' : usdPrice(entry.priceUsd8)}</span>
+                  </label>
+                ))}
+              </fieldset>
+            ) : (
+              <p className="card-problem" role="status">
+                The price list is not loading right now. It comes straight from the chain, so nothing is shown rather
+                than a guess. It will fill in by itself when the chain answers.
+              </p>
+            )}
+          </>
         )}
 
         <fieldset className="pick-amounts">
@@ -84,6 +111,8 @@ function PickCard() {
             </>
           ) : stock !== undefined ? (
             <span className="pick-what">{stock.name} has no price on the chain right now.</span>
+          ) : chain === null ? (
+            <span className="pick-what">Pick a chain to see its stocks at live prices.</span>
           ) : null}
         </p>
       </div>
@@ -149,7 +178,9 @@ function Scramble({ text }: { text: string }) {
 }
 
 function LinkCard() {
-  const { stock } = useGiftChoice()
+  const { stock: picked, sample: onStage } = useGiftChoice()
+  // Before a chain is picked, the sample link is drawn for the stock the gift on the stage shows.
+  const stock = picked ?? onStage
   const chainId = stock === undefined ? undefined : stock.bnb === true ? 'bnb' : stock.chainId
   const [sample, setSample] = useState<SampleLink | null>(null)
   const [round, setRound] = useState(0)

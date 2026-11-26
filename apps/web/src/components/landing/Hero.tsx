@@ -17,8 +17,8 @@ const turn = (place: number) => ({ '--turn': place }) as CSSProperties
  * visitor has picked in the cards below, at the live price.
  */
 export function Hero() {
-  const { feed, stock, amountUsd } = useGiftChoice()
-  const certificate = giftCertificate(stock, amountUsd, feed.state === 'loading')
+  const { feed, sample, amountUsd } = useGiftChoice()
+  const certificate = giftCertificate(sample, amountUsd, feed.state === 'loading')
 
   return (
     <section className="stage" aria-labelledby="hero-title">

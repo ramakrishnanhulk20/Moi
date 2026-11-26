@@ -32,6 +32,7 @@
   margin-top: 44px;
   padding-top: 28px;
   border-top: 1px solid var(--paper-line);
+  transition: opacity 240ms var(--ease-out);
 }
 
 .send-label {
@@ -161,15 +162,10 @@
 }
 
 /* The company's name, and under it the chain the stock lives on. */
-.send-chip-line,
-.send-chip-chain {
+.send-chip-line {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.send-chip-chain {
-  font-size: 12px;
 }
 
 /* A choice that cannot be picked, such as a BNB Chain stock with no price. */
@@ -282,9 +278,121 @@
   color: var(--ink);
 }
 
+.send-switch button:not([aria-pressed='true']):not(:disabled):hover {
+  background: rgba(26, 16, 18, 0.08);
+}
+
 .send-switch button:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+/* The chain a sender pays from: two cards to start with, then a switch to change it. */
+.send-chain-lead {
+  margin: 0 0 14px;
+}
+
+.send-chains {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.send-chain {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  min-height: 112px;
+  padding: 18px;
+  border: 1px solid var(--paper-line);
+  border-radius: var(--radius-button);
+  background: var(--paper-raised);
+  color: var(--ink-dark);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 180ms ease,
+    translate 240ms var(--ease-out),
+    box-shadow 240ms var(--ease-out);
+}
+
+.send-chain:hover {
+  border-color: var(--ink-dark);
+  translate: 0 -2px;
+  box-shadow: 0 10px 24px -18px rgba(26, 16, 18, 0.5);
+}
+
+.send-chain:focus-visible {
+  outline: 2px solid var(--gold-deep);
+  outline-offset: 3px;
+}
+
+.send-chain-name {
+  font: 600 20px / 1.1 var(--font-body);
+  letter-spacing: -0.01em;
+}
+
+.send-chain-line {
+  font-size: 14px;
+  color: var(--ink-dark-muted);
+}
+
+.send-chain-count {
+  margin-top: auto;
+  font: 500 12px / 1 var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--gold-deep);
+}
+
+.send-chain-switch {
+  margin-bottom: 10px;
+}
+
+/* The list of stocks rises in again each time the chain changes. */
+@keyframes send-enter {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+  }
+}
+
+.send-stocks {
+  animation: send-enter 260ms var(--ease-out) both;
+}
+
+/* The steps that need a chain: dimmed and out of reach until one is picked. */
+.send-part[data-waiting='true'] {
+  opacity: 0.4;
+}
+
+@media (max-width: 599px) {
+  .send-chains {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .send-chain {
+    min-height: 88px;
+  }
+
+  .send-chain-switch {
+    display: grid;
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .send-chain:hover {
+    translate: none;
+  }
+
+  .send-stocks {
+    animation: none;
+  }
+
+  .send-part {
+    transition: none;
+  }
 }
 
 .send-people {

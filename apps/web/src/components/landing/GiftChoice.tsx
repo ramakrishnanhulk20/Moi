@@ -1,6 +1,7 @@
 'use client'
 
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { chainFromQuery, chainStocks, chooseStock, readChain, sampleStock, watchChain, writeChain, type StockChain } from '@/lib/chainChoice.ts'
 import { STOCK_SOURCES, readStockReply, sortStocks, type StockChoice, type StockSource } from '@/lib/stockFeed.ts'
 
 // The price lists are shared for 30 seconds by the server, so asking more often would only read the same answer.
@@ -12,11 +13,20 @@ export const AMOUNTS_USD = Object.freeze([10, 25, 50, 100] as const)
 /** The stocks on offer: still loading, ready, or not readable from any chain. */
 export type StockFeed = Readonly<{ state: 'loading' } | { state: 'ready'; stocks: readonly StockChoice[] } | { state: 'error' }>
 
-/** The stock and amount a visitor has picked. The gift in the hero and the cards under it read the same choice. */
+/**
+ * The chain, stock and amount a visitor has picked. The gift in the hero and the cards under it read the same choice.
+ * `chain` is undefined until this device's saved choice has been read (the server render and the first paint), and
+ * null when none was made. No chain is ever chosen for the visitor, so `stock` is undefined until one is picked.
+ * `sample` is what the gift on the stage shows meanwhile.
+ */
 export type GiftChoice = Readonly<{
   feed: StockFeed
+  chain: StockChain | null | undefined
   stock: StockChoice | undefined
+  shown: readonly StockChoice[]
+  sample: StockChoice | undefined
   amountUsd: number
+  pickChain: (chain: StockChain) => void
   pickStock: (id: string) => void
   pickAmount: (amountUsd: number) => void
 }>
@@ -84,13 +94,27 @@ export function GiftChoiceProvider({ children }: { children: ReactNode }) {
   const feed = useStockFeed()
   const [pickedId, setPickedId] = useState<string | null>(null)
   const [amountUsd, setAmountUsd] = useState<number>(AMOUNTS_USD[1])
+  // Undefined on the server and for the first paint, so a saved chain never shows as a flash of the picker.
+  const chain = useSyncExternalStore<StockChain | null | undefined>(watchChain, readChain, () => undefined)
+
+  // A campaign link such as /send?chain=base opens on that chain, and the choice is kept like a click.
+  useEffect(() => {
+    const asked = chainFromQuery(window.location.search)
+    if (asked !== null) writeChain(asked)
+  }, [])
 
   const choice = useMemo<GiftChoice>(() => {
     const stocks = feed.state === 'ready' ? feed.stocks : []
-    // Until the visitor picks, the gift holds the first stock of the sorted list that has a price.
-    const stock = stocks.find((entry) => entry.id === pickedId) ?? stocks.find((entry) => entry.priceUsd8 !== null) ?? stocks[0]
-    return { feed, stock, amountUsd, pickStock: setPickedId, pickAmount: setAmountUsd }
-  }, [feed, pickedId, amountUsd])
+    // Until the visitor picks a stock, the gift holds the first stock of the chosen chain that has a price.
+    const stock = chooseStock(stocks, chain, pickedId)
+    const shown = chain === null || chain === undefined ? [] : chainStocks(stocks, chain)
+    const pickChain = (next: StockChain) => {
+      // The old pick may be on the other chain, so it is dropped and the new chain's first priced stock is chosen.
+      writeChain(next)
+      setPickedId(null)
+    }
+    return { feed, chain, stock, shown, sample: stock ?? sampleStock(stocks), amountUsd, pickChain, pickStock: setPickedId, pickAmount: setAmountUsd }
+  }, [feed, chain, pickedId, amountUsd])
 
   return <Choice.Provider value={choice}>{children}</Choice.Provider>
 }
