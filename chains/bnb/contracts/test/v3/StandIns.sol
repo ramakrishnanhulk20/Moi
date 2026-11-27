@@ -240,7 +240,8 @@ contract HostileTrader {
         SeizeStock,
         Reenter,
         ReturnBomb,
-        ReturnExtra
+        ReturnExtra,
+        PushNative
     }
 
     address private constant USDT = 0x55d398326f99059fF775485246999027B3197955;
@@ -248,6 +249,7 @@ contract HostileTrader {
     bytes4 public constant WENT_THROUGH = 0xffffffff;
 
     error RouteExpired();
+    error NativeRefused();
 
     Mode public mode;
     address public other;
@@ -306,6 +308,12 @@ contract HostileTrader {
         IERC20(m == Mode.WrongToken ? other : stock).transfer(vault, deliver);
         // Sends back one unit more USDT than it took, out of its own pocket.
         if (m == Mode.ReturnExtra) IERC20(USDT).transfer(vault, pull + 1);
+        // Hands its whole native balance to the caller after the trade and fails if the caller refuses it, as a
+        // router that refunds leftover native coin does.
+        if (m == Mode.PushNative) {
+            (bool sent,) = vault.call{value: address(this).balance}("");
+            if (!sent) revert NativeRefused();
+        }
         if (m == Mode.ReturnBomb) {
             assembly {
                 return(0, 400000)

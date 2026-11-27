@@ -520,4 +520,25 @@ contract BStockGiftVaultTest is BStockVaultSetup {
         _claim(giftId, p.keyPk, friend);
         assertEq(stock.balanceOf(friend), STOCK_OUT);
     }
+
+    /// @dev V3-C24, chain part: stocks are refused by the chain's own test, not by the list, so a delisted bStock
+    ///      that gifts still owe and a bStock never listed here cannot hold a slot either.
+    function test_claim_refusesDelistedAndUnlistedStocksByTheStockTest() public {
+        Purchase memory p = _purchase(2, 2 * STOCK_OUT);
+        uint256 giftId = _send(p, payer);
+        BStockStandIn unlisted = new BStockStandIn("Tesla bStock", "TSLAB", address(compliance), address(pause));
+        vm.prank(owner);
+        vault.delistToken(address(otherStock));
+        assertGt(vault.liabilities(address(otherStock)), 0, "gifts still owe the delisted stock");
+        assertFalse(vault.isListed(address(otherStock)) || vault.isListed(address(unlisted)), "neither is listed");
+
+        address[2] memory refused = [address(otherStock), address(unlisted)];
+        for (uint256 i = 0; i < 2; ++i) {
+            (bytes memory keySig, bytes memory approval, uint64 deadline) = _claimArgs(giftId, p.keyPk, refused[i]);
+            vm.expectRevert(GiftEscrow.BadRecipient.selector);
+            vault.claim(giftId, refused[i], keySig, approval, deadline);
+        }
+        _claim(giftId, p.keyPk, friend);
+        assertEq(stock.balanceOf(friend), STOCK_OUT, "a plain wallet still claims");
+    }
 }

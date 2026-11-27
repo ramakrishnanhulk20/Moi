@@ -33,10 +33,10 @@ contract DeployBStockGiftVaultForkTest is Test {
     function setUp() public {
         if (block.chainid != 56) vm.createSelectFork("bsc");
         assertEq(block.chainid, 56);
-        vm.setEnv("OWNER", vm.toString(owner));
-        vm.setEnv("APPROVER", vm.toString(approver));
-        vm.setEnv("SERVICE_END", vm.toString(uint256(SERVICE_END)));
-        vm.setEnv("TOKENS", _joined(_nine()));
+        vm.setEnv("BNB_VAULT_OWNER", vm.toString(owner));
+        vm.setEnv("BNB_VAULT_APPROVER", vm.toString(approver));
+        vm.setEnv("BNB_VAULT_SERVICE_END", vm.toString(uint256(SERVICE_END)));
+        vm.setEnv("BNB_VAULT_TOKENS", _joined(_nine()));
         script = new DeployBStockGiftVault();
         vault = script.run();
     }
@@ -164,7 +164,8 @@ contract DeployBStockGiftVaultForkTest is Test {
     /// @dev The line for the deploy packet: the nine bStocks this file proves, with placeholders for the rest.
     function test_printsTheBroadcastCommand() public view {
         string memory line = string.concat(
-            "OWNER=<OWNER_ADDRESS> APPROVER=<APPROVER_ADDRESS> SERVICE_END=<UNIX_SECONDS> TOKENS=",
+            "BNB_VAULT_OWNER=<OWNER_ADDRESS> BNB_VAULT_APPROVER=<APPROVER_ADDRESS>",
+            " BNB_VAULT_SERVICE_END=<UNIX_SECONDS> BNB_VAULT_TOKENS=",
             _joined(_nine()),
             " ~/.foundry/bin/forge script script/DeployBStockGiftVault.s.sol:DeployBStockGiftVault",
             " --rpc-url bsc --broadcast --slow --legacy --private-key <DEPLOYER_KEY>"

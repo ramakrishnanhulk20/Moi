@@ -7,15 +7,18 @@ pragma solidity 0.8.28;
 // simulates, before anything is sent: one failed check aborts the run with nothing broadcast.
 //
 // Environment, read by name (nothing else is read, and no key ever is):
-//   OWNER        the owner wallet. Not zero and not the approver.
-//   APPROVER     the approver's address (Moi's server signs with its key). Not zero.
-//   SERVICE_END  unix time in seconds no gift may expire after (V3-C74): later than now, at most ten years out.
-//   TOKENS       the bStocks to list, comma separated. Each must name Binance's bStock compliance and pause
-//                contracts and have a symbol ending in "B".
+//   BNB_VAULT_OWNER        the owner wallet. Not zero and not the approver.
+//   BNB_VAULT_APPROVER     the approver's address (Moi's server signs with its key). Not zero.
+//   BNB_VAULT_SERVICE_END  unix time in seconds no gift may expire after (V3-C74): later than now, at most
+//                          ten years out.
+//   BNB_VAULT_TOKENS       the bStocks to list, comma separated. Each must name Binance's bStock compliance
+//                          and pause contracts and have a symbol ending in "B".
+// The prefix keeps these from colliding with another deploy's names in a shared shell or .env file.
 // The deploying key comes from forge's own flags, so this script never sees it and cannot log it.
 //
 // Run from chains/bnb/contracts. Simulation against live BNB Chain, sends nothing:
-//   OWNER=<owner address> APPROVER=<approver address> SERVICE_END=<unix seconds> TOKENS=<token,token,...> \
+//   BNB_VAULT_OWNER=<owner address> BNB_VAULT_APPROVER=<approver address> \
+//   BNB_VAULT_SERVICE_END=<unix seconds> BNB_VAULT_TOKENS=<token,token,...> \
 //   ~/.foundry/bin/forge script script/DeployBStockGiftVault.s.sol:DeployBStockGiftVault --rpc-url bsc
 // Broadcast, the real mainnet deploy: the same line with --broadcast --slow --legacy --private-key <DEPLOYER_KEY>
 // added. Swap --private-key <DEPLOYER_KEY> for --interactives 1 to type the key at a hidden prompt instead, which
@@ -44,7 +47,7 @@ contract DeployBStockGiftVault is Script {
     address public constant BSTOCK_COMPLIANCE = 0x53dBa7AaBDe774787A1F57236B235567dA8e14F4;
     /// @notice The pause contract every bStock names, read on BNB Chain on 2026-11-28.
     address public constant BSTOCK_PAUSE_MANAGER = 0x9fc74Be63f3589485B2423984a7a0557e0CF700a;
-    /// @notice Furthest past the current block SERVICE_END may be.
+    /// @notice Furthest past the current block BNB_VAULT_SERVICE_END may be.
     /// @dev A time typed in milliseconds lands about 55,000 years out, so this refuses it; ten years is far beyond
     ///      any date Moi would commit to keep its domain (V3-C74).
     uint256 public constant MAX_SERVICE_HORIZON = 3650 days;
@@ -61,19 +64,20 @@ contract DeployBStockGiftVault is Script {
     error TokenRulesMismatch(address token);
     error DeployedVaultMismatch(string field);
 
-    /// @notice Reads OWNER, APPROVER, SERVICE_END and TOKENS from the environment.
+    /// @notice Reads BNB_VAULT_OWNER, BNB_VAULT_APPROVER, BNB_VAULT_SERVICE_END and BNB_VAULT_TOKENS from the
+    ///         environment.
     /// @return c The configuration as read, unchecked.
     /// @dev Reverts inside forge's env cheatcodes when a name is missing or malformed, and ServiceEndTooFar when
-    ///      SERVICE_END does not fit in 64 bits.
+    ///      BNB_VAULT_SERVICE_END does not fit in 64 bits.
     function readConfig() public view returns (Config memory c) {
-        c.owner = vm.envAddress("OWNER");
-        c.approver = vm.envAddress("APPROVER");
-        uint256 serviceEnd = vm.envUint("SERVICE_END");
+        c.owner = vm.envAddress("BNB_VAULT_OWNER");
+        c.approver = vm.envAddress("BNB_VAULT_APPROVER");
+        uint256 serviceEnd = vm.envUint("BNB_VAULT_SERVICE_END");
         if (serviceEnd > type(uint64).max) revert ServiceEndTooFar(serviceEnd);
         // The cast cannot truncate: checked against type(uint64).max just above.
         // forge-lint: disable-next-line(unsafe-typecast)
         c.serviceEnd = uint64(serviceEnd);
-        c.tokens = vm.envAddress("TOKENS", ",");
+        c.tokens = vm.envAddress("BNB_VAULT_TOKENS", ",");
     }
 
     /// @notice Reverts unless the configuration is safe to deploy on this chain.
@@ -90,7 +94,8 @@ contract DeployBStockGiftVault is Script {
         if (c.serviceEnd <= block.timestamp) revert ServiceEndNotInFuture(c.serviceEnd);
         if (c.serviceEnd > block.timestamp + MAX_SERVICE_HORIZON) revert ServiceEndTooFar(c.serviceEnd);
         if (c.tokens.length == 0) revert NoTokens();
-        // Runs once per TOKENS entry inside forge's local simulation, never on chain, so its length costs no gas.
+        // Runs once per BNB_VAULT_TOKENS entry inside forge's local simulation, never on chain, so its length
+        // costs no gas.
         for (uint256 i = 0; i < c.tokens.length; ++i) {
             checkToken(c.tokens[i]);
         }

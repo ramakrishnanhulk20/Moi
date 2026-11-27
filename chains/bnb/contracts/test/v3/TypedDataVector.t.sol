@@ -140,7 +140,7 @@ contract TypedDataVectorTest is Test {
     }
 
     function _hashPurchase(Vector memory v) internal view {
-        BStockGiftVault vault = BStockGiftVault(v.vault);
+        BStockGiftVault vault = BStockGiftVault(payable(v.vault));
         v.noteHash = keccak256(v.note);
         v.termsHash = keccak256(
             abi.encode(
@@ -199,7 +199,7 @@ contract TypedDataVectorTest is Test {
     }
 
     function _hashClaimSide(Vector memory v) internal view {
-        BStockGiftVault vault = BStockGiftVault(v.vault);
+        BStockGiftVault vault = BStockGiftVault(payable(v.vault));
         v.keyProofDigest =
             _digest(v.moiDomainSeparator, keccak256(abi.encode(keccak256("KeyProof(address sender)"), v.b.payer)));
         assertEq(vault.keyProofDigest(v.b.payer), v.keyProofDigest, "KeyProof digest");

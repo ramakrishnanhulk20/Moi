@@ -149,6 +149,14 @@ contract BStockGiftVault is GiftEscrow {
         }
     }
 
+    /// @notice Takes native coin and does nothing else. The trading contract's code is unpublished and one key can
+    ///         replace it, so if it ever pushes leftover BNB to its caller after a trade, a vault that refused the
+    ///         coin would revert every purchase. No gift is ever owed native coin; rescueSurplus(address(0), to)
+    ///         sends it out (V3-C34).
+    /// @dev Outside the shared guard on purpose, because such a push arrives in the middle of a purchase. It writes
+    ///      nothing and calls nothing (V3-C4).
+    receive() external payable {}
+
     /// @notice Buys a listed bStock with the payer's USDT through the trading contract and records it as a personal
     ///         gift (one slot) or a drop (up to 500 slots) in the same call. Either the gift exists afterwards or
     ///         nothing moved.
@@ -219,10 +227,12 @@ contract BStockGiftVault is GiftEscrow {
     }
 
     /// @dev V3-C24, chain part. A stock, the pay-in coin, the trading contract or Permit2 holding a slot would
-    ///      strand it for good. This is a list, so it misses every other address that cannot use the stock, such as
-    ///      a delisted stock or the old vault.
+    ///      strand it for good. Stocks are refused by the chain's own stock test rather than the list, so a delisted
+    ///      bStock that gifts still owe, or one never listed here, is refused too. It does not cover any other
+    ///      address that cannot use the stock, such as the old vault, nor a stock whose compliance getter has
+    ///      stopped answering within RULE_READ_GAS, which the test then reads as not a stock.
     function _refusedRecipient(address account) internal view override returns (bool) {
-        return account == USDT || account == TRADER || account == PERMIT2 || isListed[account];
+        return account == USDT || account == TRADER || account == PERMIT2 || _isStockToken(account);
     }
 
     function _isStockToken(address token) internal view override returns (bool) {

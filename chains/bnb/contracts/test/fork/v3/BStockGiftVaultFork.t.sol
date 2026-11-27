@@ -4,21 +4,25 @@ pragma solidity 0.8.28;
 // BStockGiftVault on a fork of the latest BNB Chain block, against real state: real BSC-USD, Binance's real trading
 // contract (and hostile code etched at its address), real Permit2, and the nine real bStocks with their live
 // compliance and pause contracts. A fresh vault is deployed in the fork listing all nine. Purchases run real
-// trading call data that scratchpad/bnb-vault-v3-fork/run-fork.mjs passes in as MOI_V3_ROUTES; without it, the
-// tests that need a real trade are skipped. The issuer's blocklist and pause accounts, checked with hasRole in
-// setUp, are impersonated in the fork only. Nothing here signs or sends a mainnet transaction.
+// trading call data that scratchpad/bnb-vault-v3-fork/run-fork.mjs passes in as MOI_V3_ROUTES; without it every
+// test fails in setUp with a message naming that script, so no run can pass with the real trade left out. The
+// issuer's blocklist and pause accounts, checked with hasRole in setUp, are impersonated in the fork only. Nothing
+// here signs or sends a mainnet transaction.
 // Run: node scratchpad/bnb-vault-v3-fork/run-fork.mjs (gets call data, forks, runs).
-// Does NOT cover: live wallet apps (MetaMask, OKX, Binance Wallet) building or signing these messages; any trading
-// route other than the ones passed in (run-fork.mjs records which, and when only gift 15's NVDAB route is
+// Does NOT cover: live wallet apps (MetaMask, OKX, Binance Wallet) building or signing these messages, since the
+// EIP-7702 tests sign with a fresh key delegated to each vendor's live delegate, as a wallet signs typed data; any
+// trading route other than the ones passed in (run-fork.mjs records which, and when only gift 15's NVDAB route is
 // available every other stock and amount is unproven here); RFQ routes, which settle outside the transaction; Moi's
 // server deciding what to approve; a forced transfer by the issuer, which today's bStock code cannot do (the unit
 // suite proves the vault's check with a stand-in); and anything on the live chain beyond the fork block, such as a
-// beacon upgrade, a new compliance contract or new trading contract code. Gas figures are execution inside the
-// call, measured with every touched account cold; add the 21,000 base and the call data for a whole transaction.
+// beacon upgrade, a new compliance contract, new trading contract code or a new delegate version. Gas figures are
+// execution inside the call, measured with every touched account cold; add the 21,000 base and the call data for
+// a whole transaction.
 
 import {Test, console} from "forge-std/Test.sol";
 import {Vm, VmSafe} from "forge-std/Vm.sol";
 import {IAccessControl} from "@openzeppelin/contracts/access/IAccessControl.sol";
+import {IERC1271} from "@openzeppelin/contracts/interfaces/IERC1271.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {ReentrancyGuardTransient} from "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
 import {GiftEscrow} from "@moi/vault-core/GiftEscrow.sol";
@@ -53,6 +57,7 @@ interface IRealBStock {
 interface IRealPermit2 {
     error InvalidNonce();
     error InvalidSigner();
+    error InvalidContractSignature();
     error SignatureExpired(uint256 signatureDeadline);
 
     function DOMAIN_SEPARATOR() external view returns (bytes32);
@@ -101,6 +106,10 @@ contract BStockGiftVaultForkTest is Test {
     /// @dev Holds OPS_ROLE on PauseManager, the role allowed to pause a token.
     address internal constant PAUSE_OPS = 0x6A8ba4A89E6877Be3170a559C4Cec29A4cF77F46;
     bytes32 internal constant OPS_ROLE = keccak256("OPS_ROLE");
+    /// @dev MetaMask's EIP-7702 delegate contract on BNB Chain.
+    address internal constant METAMASK_DELEGATE = 0x63c0c19a282a1B52b07dD5a65b58948A07DAE32B;
+    /// @dev OKX's EIP-7702 delegator contract on BNB Chain. Ram's own BNB wallet is delegated to it today.
+    address internal constant OKX_DELEGATOR = 0xe40ccB2D94975c51bff0C004eFDfd9B3a5796fA4;
     bytes4 internal constant TRADE_SELECTOR = 0xad43f73d;
     bytes32 internal constant TOKEN_PERMISSIONS_TYPEHASH = keccak256("TokenPermissions(address token,uint256 amount)");
     /// @dev Fresh keys only: a well-known test key is already delegated by a stranger on BSC mainnet, and Permit2
@@ -159,11 +168,6 @@ contract BStockGiftVaultForkTest is Test {
         heldAapl = _hold(AAPLB, HELD, _nextKey(), LIFETIME);
     }
 
-    modifier needsRoutes() {
-        if (_routes.length == 0) vm.skip(true, "no trading call data: run scratchpad/bnb-vault-v3-fork/run-fork.mjs");
-        _;
-    }
-
     // Setup helpers
 
     function _nine() internal pure returns (address[] memory list) {
@@ -181,8 +185,9 @@ contract BStockGiftVaultForkTest is Test {
 
     function _loadRoutes() internal {
         bytes memory raw = vm.envOr("MOI_V3_ROUTES", bytes(""));
-        if (raw.length == 0) return;
+        require(raw.length != 0, "MOI_V3_ROUTES is not set: run node scratchpad/bnb-vault-v3-fork/run-fork.mjs");
         Route[] memory list = abi.decode(raw, (Route[]));
+        require(list.length != 0, "MOI_V3_ROUTES holds no route: run node scratchpad/bnb-vault-v3-fork/run-fork.mjs");
         for (uint256 i = 0; i < list.length; ++i) {
             assertTrue(vault.isListed(list[i].stock), "a route buys a stock the vault lists");
             assertEq(bytes4(list[i].data), TRADE_SELECTOR, "a route calls the one trading function");
@@ -277,8 +282,8 @@ contract BStockGiftVaultForkTest is Test {
         );
     }
 
-    /// @dev The payer's Permit2 signature over this purchase as it stands, with the vault as spender.
-    function _permitSignature(Purchase memory p, uint256 nonce) internal view returns (bytes memory) {
+    /// @dev The Permit2 signature by key `pk` over this purchase as it stands, with the vault as spender.
+    function _permitSignatureBy(uint256 pk, Purchase memory p, uint256 nonce) internal view returns (bytes memory) {
         bytes32 typeHash = keccak256(
             abi.encodePacked(
                 "PermitWitnessTransferFrom(TokenPermissions permitted,address spender,uint256 nonce,uint256 deadline,",
@@ -289,15 +294,19 @@ contract BStockGiftVaultForkTest is Test {
         bytes32 structHash =
             keccak256(abi.encode(typeHash, permitted, address(vault), nonce, uint256(p.b.deadline), _witness(p)));
         bytes32 digest = keccak256(abi.encodePacked("\x19\x01", IRealPermit2(PERMIT2).DOMAIN_SEPARATOR(), structHash));
-        return _sign(payerPk, digest);
+        return _sign(pk, digest);
     }
 
     function _signPayment(Purchase memory p, uint256 nonce) internal view {
-        p.payment = abi.encode(nonce, _permitSignature(p, nonce));
+        p.payment = abi.encode(nonce, _permitSignatureBy(payerPk, p, nonce));
     }
 
     function _nonceUsed(uint256 nonce) internal view returns (bool) {
-        return IRealPermit2(PERMIT2).nonceBitmap(payer, nonce >> 8) & (uint256(1) << (nonce & 0xff)) != 0;
+        return _nonceUsedBy(payer, nonce);
+    }
+
+    function _nonceUsedBy(address owner_, uint256 nonce) internal view returns (bool) {
+        return IRealPermit2(PERMIT2).nonceBitmap(owner_, nonce >> 8) & (uint256(1) << (nonce & 0xff)) != 0;
     }
 
     function _claimArgs(uint256 giftId, uint256 keyPk, address recipient)
@@ -363,7 +372,7 @@ contract BStockGiftVaultForkTest is Test {
 
     /// @dev V3-C3, C14, C18, C19, C20: every route passed in buys through the real trading contract, the vault
     ///      records exactly what arrived, the payer pays exactly amountIn, and a relayed claim pays the recipient.
-    function test_a_allowancePath_realTradeArrivesAndAClaimPays() public needsRoutes {
+    function test_a_allowancePath_realTradeArrivesAndAClaimPays() public {
         console.log("fork block %d, time %d", block.number, block.timestamp);
         for (uint256 i = 0; i < _routes.length; ++i) {
             Route memory r = _routes[i];
@@ -391,7 +400,7 @@ contract BStockGiftVaultForkTest is Test {
     }
 
     /// @dev V3-C14: the payer's standing approval to the vault can be spent only by the payer's own call.
-    function test_a_C14_payersApprovalUsableOnlyByThePayer() public needsRoutes {
+    function test_a_C14_payersApprovalUsableOnlyByThePayer() public {
         Purchase memory p = _purchase(_route(), 1);
         _approveVault(p.b.amountIn);
         uint256 payerUsdt = usdt.balanceOf(payer);
@@ -403,7 +412,7 @@ contract BStockGiftVaultForkTest is Test {
     }
 
     /// @dev V3-C20: the vault's own minimum binds even where it is above the trading contract's.
-    function test_a_C20_vaultMinimumAboveWhatArrivesRefusesTheRealTrade() public needsRoutes {
+    function test_a_C20_vaultMinimumAboveWhatArrivesRefusesTheRealTrade() public {
         Purchase memory p = _purchase(_route(), 1);
         uint256 snapshot = vm.snapshotState();
         uint256 received = vault.getGift(_buy(p)).amountPerSlot;
@@ -424,7 +433,7 @@ contract BStockGiftVaultForkTest is Test {
     /// @dev V3-C14, C16, C85: one approval to Permit2, then the payer only signs. The relayer submits and pays
     ///      nothing; real Permit2 pulls exactly amountIn from the signer. Without serverOk, or with a key proof bound
     ///      to the relayer, it is refused.
-    function test_b_relayedPath_realPermit2PullsOnTheSignature() public needsRoutes {
+    function test_b_relayedPath_realPermit2PullsOnTheSignature() public {
         Purchase memory p = _purchase(_route(), 1);
         vm.prank(payer);
         usdt.approve(PERMIT2, p.b.amountIn);
@@ -456,7 +465,7 @@ contract BStockGiftVaultForkTest is Test {
     /// @dev V3-C16, C17: the payer's signature binds the router bytes and the minimum. Changed bytes under the
     ///      original serverOk are refused by the vault; even with a serverOk signed over the change, real Permit2
     ///      refuses the payer's signature. The untouched purchase then goes through.
-    function test_b_relayedPath_changedBytesOrMinimumRefusedByRealPermit2() public needsRoutes {
+    function test_b_relayedPath_changedBytesOrMinimumRefusedByRealPermit2() public {
         Purchase memory p = _purchase(_route(), 1);
         vm.prank(payer);
         usdt.approve(PERMIT2, p.b.amountIn);
@@ -492,7 +501,7 @@ contract BStockGiftVaultForkTest is Test {
     /// @dev V3-C16: a payment signature funds one purchase. Sent again whole, the vault refuses the used claim key;
     ///      moved onto a new purchase, real Permit2 refuses the spent nonce, and so it does for a fresh signature
     ///      that reuses it.
-    function test_b_relayedPath_replayRefusedByRealPermit2() public needsRoutes {
+    function test_b_relayedPath_replayRefusedByRealPermit2() public {
         Route memory r = _route();
         Purchase memory first = _purchase(r, 1);
         vm.prank(payer);
@@ -520,7 +529,7 @@ contract BStockGiftVaultForkTest is Test {
 
     /// @dev V3-C16, C17: past the deadline the vault refuses before Permit2 is reached, and the same signature shown
     ///      to real Permit2 by the vault itself is refused as expired.
-    function test_b_relayedPath_expiredDeadlineRefused() public needsRoutes {
+    function test_b_relayedPath_expiredDeadlineRefused() public {
         Purchase memory p = _purchase(_route(), 1);
         vm.prank(payer);
         usdt.approve(PERMIT2, p.b.amountIn);
@@ -584,32 +593,51 @@ contract BStockGiftVaultForkTest is Test {
         _assertOthersSafe();
     }
 
-    /// @dev V3-C18 to V3-C21 on real USDT and real bStocks. A trading contract that reverts, takes the money for
-    ///      nothing or too little, delivers the wrong stock, or sends back more USDT than it took fails the buy. The
-    ///      two seize modes fail inside the trade, because today's real bStock has no forced transfer.
+    /// @dev V3-C18 to V3-C20 on real USDT and real bStocks. A trading contract that reverts, takes the money for
+    ///      nothing or too little, delivers the wrong stock, or sends back more USDT than it took fails the buy.
     function test_c_hostileModesThatMustFailTheBuy() public {
-        HostileTrader.Mode[7] memory modes = [
+        HostileTrader.Mode[5] memory modes = [
             HostileTrader.Mode.Revert,
             HostileTrader.Mode.TakeAll,
             HostileTrader.Mode.UnderDeliver,
             HostileTrader.Mode.WrongToken,
-            HostileTrader.Mode.SeizeOther,
-            HostileTrader.Mode.SeizeStock,
             HostileTrader.Mode.ReturnExtra
         ];
-        bytes4[7] memory errors = [
+        bytes4[5] memory errors = [
             BStockGiftVault.TradeFailed.selector,
             BStockGiftVault.StockShort.selector,
             BStockGiftVault.StockShort.selector,
             BStockGiftVault.StockShort.selector,
-            BStockGiftVault.TradeFailed.selector,
-            BStockGiftVault.TradeFailed.selector,
             BStockGiftVault.UsdtNotRestored.selector
         ];
         for (uint256 i = 0; i < modes.length; ++i) {
             (Purchase memory p, uint256 payerUsdt) = _etchHostile(modes[i]);
             if (modes[i] == HostileTrader.Mode.ReturnExtra) deal(USDT, TRADER, 1);
             vm.expectRevert(errors[i]);
+            _send(p, payer);
+            _assertNothingMoved(payerUsdt);
+        }
+    }
+
+    /// @dev Named for what it proves, which is less than V3-C21. Today's real bStock has no forced transfer, so the
+    ///      stand-in's seize call reverts inside the real token, the trade fails, and the vault reverts TradeFailed
+    ///      before its own after-trade checks ever run. Only that refusal by the real bStock is proven here. The
+    ///      vault's own V3-C21 checks (OtherTokenMoved for another owed token, StockShort for the gift's own stock)
+    ///      are proven by the unit edge tests test_trader_thatSeizesAnotherListedTokenRevertsTheBuy,
+    ///      test_trader_thatSeizesADelistedButOwedTokenRevertsTheBuy and
+    ///      test_trader_thatSeizesTheGiftsOwnStockRevertsTheBuy.
+    function test_c_seizeModesRefusedInsideTheRealBStock_C21ProvenByTheUnitEdges() public {
+        bytes memory seize = abi.encodeWithSignature("seize(address,address,uint256)", address(vault), TRADER, 1);
+        vm.prank(TRADER);
+        (bool seizedNvda,) = NVDAB.call(seize);
+        vm.prank(TRADER);
+        (bool seizedTsla,) = TSLAB.call(seize);
+        assertFalse(seizedNvda || seizedTsla, "today's real bStock has no forced transfer");
+
+        HostileTrader.Mode[2] memory modes = [HostileTrader.Mode.SeizeOther, HostileTrader.Mode.SeizeStock];
+        for (uint256 i = 0; i < modes.length; ++i) {
+            (Purchase memory p, uint256 payerUsdt) = _etchHostile(modes[i]);
+            vm.expectRevert(BStockGiftVault.TradeFailed.selector);
             _send(p, payer);
             _assertNothingMoved(payerUsdt);
         }
@@ -693,7 +721,7 @@ contract BStockGiftVaultForkTest is Test {
 
     /// @dev V3-C3, C14, C40: a 3-slot drop splits what arrived evenly and sends the remainder to the payer, two
     ///      recipients claim one slot each, and closing returns the last slot to the payer, each with its event.
-    function test_d_dropOfThree_twoClaims_thenClose() public needsRoutes {
+    function test_d_dropOfThree_twoClaims_thenClose() public {
         Purchase memory p = _purchase(_route(), 3);
         uint256 payerStock = IERC20(NVDAB).balanceOf(payer);
         uint256 owedBefore = vault.liabilities(p.t.token);
@@ -731,7 +759,7 @@ contract BStockGiftVaultForkTest is Test {
 
     /// @dev V3-C14, C40: a personal gift taken back by the payer, one declined by its link holder through anyone,
     ///      and one refunded by anyone at expiry, each paying only the payer and each with its event.
-    function test_d_personalGifts_takenBack_declined_refundedAtExpiry() public needsRoutes {
+    function test_d_personalGifts_takenBack_declined_refundedAtExpiry() public {
         Route memory r = _route();
         Purchase memory a = _purchase(r, 1);
         Purchase memory b = _purchase(r, 1);
@@ -783,7 +811,7 @@ contract BStockGiftVaultForkTest is Test {
 
     /// @dev A recipient the real compliance blocks cannot be paid: the real token refuses the transfer, the claim
     ///      reverts whole and the gift stays open. Once the block is lifted the same claim pays.
-    function test_e_blockedRecipient_refusedByTheRealToken_paysOnceLifted() public needsRoutes {
+    function test_e_blockedRecipient_refusedByTheRealToken_paysOnceLifted() public {
         Purchase memory p = _purchase(_route(), 1);
         uint256 giftId = _buy(p);
         uint256 amount = vault.getGift(giftId).amountPerSlot;
@@ -810,7 +838,7 @@ contract BStockGiftVaultForkTest is Test {
     /// @dev V3-C35 on the real blocklist: a blocked payer cannot buy, and cannot cash out through a friend's claim.
     ///      The exits add no refusal of their own, but the real token will not pay a blocked address (non-goal N1),
     ///      so the take-back reverts until the issuer lifts the block, and then pays.
-    function test_e_C35_blockedSender_claimRefused_exitPaysOnceLifted() public needsRoutes {
+    function test_e_C35_blockedSender_claimRefused_exitPaysOnceLifted() public {
         Purchase memory p = _purchase(_route(), 1);
         uint256 claimable = _buy(p);
         uint256 taken = _buy(_purchase(_route(), 1));
@@ -847,7 +875,7 @@ contract BStockGiftVaultForkTest is Test {
     /// @dev V3-C36 on the real pause manager and blocklist: while the token is paused, or the vault itself is
     ///      blocked, neither a purchase nor a gift from held stock can be made. A gift already open waits through the
     ///      pause (the real token refuses its claim) and pays after.
-    function test_e_C36_pausedTokenOrBlockedVaultRefusesNewGifts() public needsRoutes {
+    function test_e_C36_pausedTokenOrBlockedVaultRefusesNewGifts() public {
         Purchase memory p = _purchase(_route(), 1);
         _approveVault(p.b.amountIn);
         uint256 keyPk = _nextKey();
@@ -915,7 +943,7 @@ contract BStockGiftVaultForkTest is Test {
     ///      change state, and the trading contract with exactly the bytes serverOk bound. The real bStocks are beacon
     ///      proxies and the trading contract is a diamond: their own delegate calls keep the vault as msg.sender, so
     ///      the record credits them to the vault one level deeper than the calls the vault itself makes.
-    function test_C79_aRealPurchaseCallsOnlyFixedAddressesAndListedTokens() public needsRoutes {
+    function test_C79_aRealPurchaseCallsOnlyFixedAddressesAndListedTokens() public {
         Purchase memory p = _purchase(_route(), 3);
         vm.prank(payer);
         usdt.approve(PERMIT2, p.b.amountIn);
@@ -1010,7 +1038,7 @@ contract BStockGiftVaultForkTest is Test {
         vm.cool(account);
     }
 
-    function test_f_gas_buyClaimAndEveryExitOnRealState() public needsRoutes {
+    function test_f_gas_buyClaimAndEveryExitOnRealState() public {
         Route memory r = _route();
         Purchase memory gift = _purchase(r, 1);
         _approveVault(r.amountIn);
@@ -1045,7 +1073,7 @@ contract BStockGiftVaultForkTest is Test {
 
     /// @dev V3-C8 and the 6d loop rule: with an open gift in all nine bStocks, a purchase reads every owed balance
     ///      twice through the beacon proxies.
-    function test_f_gas_buyWhileAllNineStocksHaveOpenGifts() public needsRoutes {
+    function test_f_gas_buyWhileAllNineStocksHaveOpenGifts() public {
         address[] memory nine = _nine();
         for (uint256 i = 0; i < nine.length; ++i) {
             if (vault.liabilities(nine[i]) == 0) _hold(nine[i], HELD, _nextKey(), LIFETIME);
@@ -1057,5 +1085,126 @@ contract BStockGiftVaultForkTest is Test {
         _approveVault(p.b.amountIn);
         _measure("buyAndGift with all nine stocks owed", payer, _buyCall(p));
         _assertOthersSafe();
+    }
+
+    // (g) Native coin on the real trading contract
+
+    /// @dev V3-C34 on real state. With 1 BNB added to the real trading contract, a real purchase still lands; on
+    ///      the route passed in, today's code keeps its BNB, so none reaches the vault. Then code at the same
+    ///      address that pushes all its BNB to its caller after the trade, and fails if the caller refuses it,
+    ///      still lets a purchase in real USDT and real NVDAB land. The pushed coin is owed to no gift, and
+    ///      rescueSurplus(address(0), owner) sends all of it out.
+    function test_g_C34_nativeCoinAtTheTradingContractNeverStopsABuy_andIsRescued() public {
+        vm.deal(TRADER, TRADER.balance + 1 ether);
+        uint256 traderNative = TRADER.balance;
+        Purchase memory real = _purchase(_route(), 1);
+        uint256 realGift = _buy(real);
+        assertGe(vault.getGift(realGift).amountPerSlot, real.b.minStockOut, "the real purchase landed");
+        assertEq(TRADER.balance, traderNative, "today's trading contract kept its BNB");
+        assertEq(address(vault).balance, 0, "so none reached the vault");
+        _assertOthersSafe();
+
+        (Purchase memory p,) = _etchHostile(HostileTrader.Mode.PushNative);
+        uint256 pushed = TRADER.balance;
+        uint256 giftId = _send(p, payer);
+        assertEq(vault.getGift(giftId).amountPerSlot, HOSTILE_OUT, "the purchase landed despite the push");
+        assertEq(address(vault).balance, pushed, "every pushed wei sits in the vault");
+        assertEq(TRADER.balance, 0);
+        _assertOthersSafe();
+
+        uint256 ownerBefore = owner.balance;
+        vm.expectEmit(true, true, false, true, address(vault));
+        emit GiftEscrow.SurplusRescued(address(0), owner, pushed);
+        vm.prank(owner);
+        vault.rescueSurplus(address(0), owner);
+        assertEq(owner.balance - ownerBefore, pushed, "the rescue sent out all the native coin");
+        assertEq(address(vault).balance, 0);
+        _assertOthersSafe();
+    }
+
+    // (h) Recipients the chain refuses
+
+    /// @dev V3-C24 on real tokens: the stock test refuses a listed real bStock and a delisted one gifts still owe
+    ///      (TSLAB, after delisting, with the TSLAB gift from setUp still open), and USDT, the trading contract and
+    ///      Permit2 are refused by address. A plain wallet then claims.
+    function test_h_C24_claimRefusesRealStocksListedOrNot_andTheFixedAddresses() public {
+        vm.prank(owner);
+        vault.delistToken(TSLAB);
+        assertFalse(vault.isListed(TSLAB));
+        assertGt(vault.liabilities(TSLAB), 0, "a gift still owes the delisted TSLAB");
+
+        address[5] memory refused = [AAPLB, TSLAB, USDT, TRADER, PERMIT2];
+        for (uint256 i = 0; i < refused.length; ++i) {
+            (bytes memory keySig, bytes memory approval, uint64 deadline) =
+                _claimArgs(heldNvda, heldNvdaKey, refused[i]);
+            vm.prank(relayer, relayer);
+            vm.expectRevert(GiftEscrow.BadRecipient.selector);
+            vault.claim(heldNvda, refused[i], keySig, approval, deadline);
+        }
+        _claim(heldNvda, heldNvdaKey, friend);
+        assertEq(IERC20(NVDAB).balanceOf(friend), HELD, "a plain wallet still claims");
+    }
+
+    // (i) EIP-7702 payers on the relayed path
+
+    /// @dev A fresh key whose account holds the code an EIP-7702 upgrade to `delegate` leaves behind (0xef0100 and
+    ///      the delegate's address), the state Ram's own BNB wallet is in today. BNB Chain has run EIP-7702 since
+    ///      its Pascal upgrade, so from here on the fork runs Prague rules; under the suite's default Cancun rules
+    ///      that code would not run as a delegation.
+    function _delegated(address delegate, string memory label) internal returns (address account, uint256 pk) {
+        vm.setEvmVersion("prague");
+        assertGt(delegate.code.length, 0, "the delegate is live on BNB Chain");
+        (account, pk) = makeAddrAndKey(label);
+        vm.etch(account, abi.encodePacked(hex"ef0100", delegate));
+        assertEq(account.code, abi.encodePacked(hex"ef0100", delegate), "the account is delegated");
+    }
+
+    /// @dev V3-C14, C16, C85 for a payer whose account is delegated to `delegate`. Real Permit2 judges a signer with
+    ///      code by ERC-1271 alone, so it asks the account's delegate code whether the signature is good. The payer
+    ///      signs the Permit2 witness transfer the way a wallet signs typed data (a plain signature by the account's
+    ///      key over the digest), and a relayer submits. A signature by any other key is refused first, so the
+    ///      delegate really checks. A claim to a second account delegated the same way then pays, because the stock
+    ///      test that refuses recipients finds no compliance contract behind the delegate code.
+    function _relayedBuyFrom7702Payer(address delegate, string memory label) internal {
+        (address account, uint256 pk) = _delegated(delegate, string.concat(label, " payer"));
+        Purchase memory p = _purchase(_route(), 1);
+        p.b.payer = account;
+        _seal(p);
+        deal(USDT, account, PAYER_USDT);
+        vm.prank(account);
+        usdt.approve(PERMIT2, p.b.amountIn);
+
+        p.payment = abi.encode(uint256(71), _permitSignatureBy(payerPk, p, 71));
+        vm.expectRevert(IRealPermit2.InvalidContractSignature.selector);
+        _send(p, relayer);
+        assertFalse(_nonceUsedBy(account, 71), "the refused attempt spent no nonce");
+
+        p.payment = abi.encode(uint256(71), _permitSignatureBy(pk, p, 71));
+        vm.expectCall(account, abi.encodeWithSelector(IERC1271.isValidSignature.selector));
+        uint256 giftId = _send(p, relayer);
+        GiftEscrow.Gift memory g = vault.getGift(giftId);
+        assertEq(g.sender, account, "the delegated signer, not the relayer, is the sender");
+        assertEq(usdt.balanceOf(account), PAYER_USDT - p.b.amountIn, "real Permit2 pulled exactly amountIn");
+        assertEq(usdt.balanceOf(relayer), 0, "the relayer paid nothing");
+        assertTrue(_nonceUsedBy(account, 71), "real Permit2 spent the nonce");
+        assertGe(g.amountPerSlot, p.b.minStockOut);
+        _assertOthersSafe();
+        console.log("%s: real Permit2 accepted the delegated payer through ERC-1271", label);
+
+        (address recipient,) = _delegated(delegate, string.concat(label, " recipient"));
+        _claim(giftId, p.keyPk, recipient);
+        assertEq(IERC20(p.t.token).balanceOf(recipient), g.amountPerSlot, "a delegated recipient was paid");
+        _assertOthersSafe();
+    }
+
+    /// @dev MetaMask's delegate: real Permit2 accepts the delegated payer's signature through ERC-1271.
+    function test_i_7702MetaMaskPayer_realPermit2AcceptsThroughErc1271() public {
+        _relayedBuyFrom7702Payer(METAMASK_DELEGATE, "moi v3 fork metamask 7702");
+    }
+
+    /// @dev OKX's delegator, the one Ram's own BNB wallet is delegated to today: real Permit2 accepts the delegated
+    ///      payer's signature through ERC-1271.
+    function test_i_7702OkxPayer_realPermit2AcceptsThroughErc1271() public {
+        _relayedBuyFrom7702Payer(OKX_DELEGATOR, "moi v3 fork okx 7702");
     }
 }

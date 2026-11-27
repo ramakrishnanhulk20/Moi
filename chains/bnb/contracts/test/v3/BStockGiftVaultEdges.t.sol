@@ -119,6 +119,26 @@ contract BStockGiftVaultEdgesTest is BStockVaultSetup {
         _assertPayerKeptEverything(payerBefore);
     }
 
+    /// @dev V3-C34: a trading contract that pushes native coin to its caller after the trade, and fails if the caller
+    ///      refuses it, cannot stop a purchase. The coin is owed to no gift, and rescueSurplus sends it out.
+    function test_trader_thatPushesNativeCoinToTheVault_buyStillLands() public {
+        vm.deal(TRADER, 1 ether);
+        (Purchase memory p, uint256 payerBefore) = _hostile(HostileTrader.Mode.PushNative);
+        uint256 giftId = _send(p, payer);
+        assertEq(vault.getGift(giftId).amountPerSlot, STOCK_OUT);
+        assertEq(usdt.balanceOf(payer), payerBefore - AMOUNT_IN);
+        assertEq(address(vault).balance, 1 ether, "the pushed coin sits in the vault");
+        _assertOthersSafe();
+
+        vm.expectEmit(true, true, false, true, address(vault));
+        emit GiftEscrow.SurplusRescued(address(0), owner, 1 ether);
+        vm.prank(owner);
+        vault.rescueSurplus(address(0), owner);
+        assertEq(owner.balance, 1 ether);
+        assertEq(address(vault).balance, 0);
+        _assertOthersSafe();
+    }
+
     function test_trader_thatSeizesTheGiftsOwnStockRevertsTheBuy() public {
         (Purchase memory p, uint256 payerBefore) = _hostile(HostileTrader.Mode.SeizeStock);
         vm.expectRevert(BStockGiftVault.StockShort.selector);
