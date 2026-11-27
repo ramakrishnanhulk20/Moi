@@ -4,9 +4,9 @@ pragma solidity 0.8.30;
 // B20GiftVault's purchase paths on a copy of Base mainnet at the latest block (B20GiftVaultForkSetup): the
 // allowance path; the relayed path with a plain key, with the payer delegated by EIP-7702 to MetaMask's and to
 // OKX's real delegate, and with a real Coinbase Smart Wallet signing through ERC-1271; a Builder Code suffix on the
-// relayed call; a minimum above what the pool gives; a billion-USDC purchase and one beyond the pool's whole depth;
-// a wei forced onto the router. Every signature is checked by the real USDC and every swap runs in the real Aero
-// pool.
+// relayed call; a minimum above what the pool gives, which the router refuses; a billion-USDC purchase and one
+// beyond the pool's whole depth; a wei forced onto the router. Every signature is checked by the real USDC and
+// every swap runs in the real Aero pool.
 // Does NOT cover: live wallet apps (whether MetaMask, OKX or Coinbase Wallet actually hand back these signatures);
 // a Coinbase Smart Wallet that is not deployed yet (USDC refuses ERC-6492, a known limit); passkey owners; Moi's
 // server, its quotes and its relayer; the live chain after the fork block (a policy, pause, fee hook or MEV tax
@@ -186,8 +186,10 @@ contract B20GiftVaultForkTest is B20GiftVaultForkSetup {
         assertTrue(IUSDCState(USDC).authorizationState(wallet, _buyNonce(o)));
     }
 
-    // V3-C20
-    function test_aMinimumAboveWhatThePoolGivesRevertsAndThePayerKeepsTheUsdc() public {
+    // V3-C20. The real router checks its own amountOut against the minimum and refuses first, so this never reaches
+    // the vault's own check on the stock it measured arriving (TooLittleReceived). That check is proven by the unit
+    // test test_buyAndGift_underDeliveryReverts, whose router reports the full amount but delivers one unit less.
+    function test_aMinimumAboveWhatThePoolGivesIsRefusedByTheRouterAndThePayerKeepsTheUsdc() public {
         uint256 tooHigh = _poolOut(NVDA, AMOUNT_IN) + 1;
         Order memory o = _order(NVDA, 1, payer, AMOUNT_IN, tooHigh);
         _signPayment(o, payerPk);

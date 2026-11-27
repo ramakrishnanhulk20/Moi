@@ -94,6 +94,9 @@ contract B20GiftVault is GiftEscrow {
     mapping(address token => int24) private _tickSpacing;
 
     /// @notice Purchases of `token` trade in Aero's USDC pool `pool`, named to the router by `tickSpacing`.
+    /// @param token The stock token just listed.
+    /// @param tickSpacing The spacing the vault passes to Aero's router for this token.
+    /// @param pool The pool Aero's factory reported for (USDC, token, tickSpacing) when the token was listed.
     event PoolListed(address indexed token, int24 tickSpacing, address pool);
 
     error LengthMismatch();
@@ -153,8 +156,9 @@ contract B20GiftVault is GiftEscrow {
     ///        minStockOut, 0, deadline) (V3-C17).
     /// @return giftId The new gift's id.
     /// @dev Reverts EnforcedPause; ZeroAddress for a zero payer; ZeroAmount for zero USDC in; ZeroMinStockOut
-    ///      (V3-C20); every _checkTerms error, the key proof bound to the payer (V3-C14, V3-C15) and SenderNotAllowed
-    ///      for a payer the token's sender policy already refuses (V3-C35, V3-C36); ServerOkExpired,
+    ///      (V3-C20); every _checkTerms error, the key proof bound to the payer (V3-C14, V3-C15), SenderNotAllowed
+    ///      for a payer the token's sender policy already refuses (V3-C35, V3-C36) and SenderCannotReceive for one
+    ///      its receiver policy refuses, since every way back pays the payer (V3-C36); ServerOkExpired,
     ///      ServerOkWindowTooLong or BadServerOk (V3-C17), which a stopped approver does not cause (V3-C80);
     ///      PayerNotCaller when payment is empty and the caller is not the payer (V3-C14); USDC's own error for a
     ///      bad, used or expired authorization (V3-C16); the router's own error for too little out;
@@ -382,6 +386,13 @@ contract B20GiftVault is GiftEscrow {
         return _authorized(token, B20Constants.TRANSFER_SENDER_POLICY, sender);
     }
 
+    /// @dev V3-C36, fail closed. A B20 token judges the receiving side by its own receiver policy, which can refuse
+    ///      an account the sender policy allows, so the default (the sender policy) would let through a gift whose
+    ///      four exits all revert.
+    function _senderCanReceive(address token, address sender) internal view override returns (bool) {
+        return _authorized(token, B20Constants.TRANSFER_RECEIVER_POLICY, sender);
+    }
+
     /// @dev V3-C36, fail closed. The token checks these roles on every transfer the vault takes part in: the pool
     ///      sends the stock to the vault as receiver, and every payout has the vault as sender and executor.
     function _vaultCanHoldAndSend(address token) internal view override returns (bool) {
@@ -448,7 +459,7 @@ contract B20GiftVault is GiftEscrow {
     /// @dev Every token, Policy Registry and factory rule read goes through here, capped at RULE_READ_GAS. A read
     ///      handed less than that could fail for want of gas alone and be taken as a refusal, so a caller that
     ///      leaves too little is refused with its own error instead, never BadRecipient, NoPool, NotStockToken,
-    ///      SenderNotAllowed or VaultCannotHoldAndSend.
+    ///      SenderNotAllowed, SenderCannotReceive or VaultCannotHoldAndSend.
     function _readRule(address target, bytes memory data) private view returns (bool ok, uint256 word) {
         // The constructor's listing loop reaches this too, and a starved read there must fail the deploy.
         // forge-lint: disable-next-line(require-revert-in-loop)

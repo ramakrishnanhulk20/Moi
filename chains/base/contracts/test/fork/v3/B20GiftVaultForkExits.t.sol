@@ -4,14 +4,19 @@ pragma solidity 0.8.30;
 // Every way out of a bought gift on a copy of Base mainnet at the latest block (B20GiftVaultForkSetup), each paid
 // by a real stock token's memo transfer: a three-slot drop claimed twice then closed, a personal gift taken back,
 // one declined by its key and one refunded at expiry. Then the real block list 5, changed by its real admin: a
-// recipient it refuses, a sender it blocks after buying, and the vault itself blocked.
+// recipient it refuses, a sender it blocks after buying, a payer it refuses as a receiver, and the vault itself
+// blocked.
 // Does NOT cover: live wallet apps; Moi's server and relayer; the live chain after the fork block (an issuer
 // pause, seizure or multiplier change while a gift is open, which the unit suite runs on base-std's mocks);
-// gated drops; a 500-slot drop; mainnet gas prices and the L1 data fee; fuzz runs.
+// a live stock whose sender and receiver rules differ (none exists: the receive-only case reaches the vault
+// through one mocked rule read, said where it is done); gated drops; a 500-slot drop; mainnet gas prices and the
+// L1 data fee; fuzz runs.
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {IB20} from "base-std/interfaces/IB20.sol";
+import {IPolicyRegistry} from "base-std/interfaces/IPolicyRegistry.sol";
 import {B20Constants} from "base-std/lib/B20Constants.sol";
+import {StdPrecompiles} from "base-std/StdPrecompiles.sol";
 import {GiftEscrow} from "@moi/vault-core/GiftEscrow.sol";
 import {B20GiftVaultForkSetup, IUSDCState} from "./B20GiftVaultForkSetup.sol";
 
@@ -168,6 +173,43 @@ contract B20GiftVaultForkExitsTest is B20GiftVaultForkSetup {
         vm.prank(relayer, relayer);
         vault.claim(giftId, friend, keySig, approval, deadline);
         assertEq(IERC20(NVDA).balanceOf(friend), amount);
+    }
+
+    // V3-C36
+    function test_aPayerTheRealReceiverRuleRefusesIsRefusedAtPurchaseOnBothPaths() public {
+        assertEq(IB20(NVDA).policyId(B20Constants.TRANSFER_RECEIVER_POLICY), BLOCKLIST);
+        _setBlocked(payer, true);
+        Order memory relayed = _order(NVDA, 1, payer, AMOUNT_IN, 1);
+        _signPayment(relayed, payerPk);
+        Order memory direct = _order(NVDA, 1, payer, AMOUNT_IN, 1);
+        vm.prank(payer);
+        assertTrue(usdc.approve(address(vault), AMOUNT_IN));
+
+        // List 5 is every launch stock's sender rule too, and the vault asks that one first.
+        _expectBuyRevert(relayed, relayer, abi.encodePacked(GiftEscrow.SenderNotAllowed.selector));
+
+        // The one mocked read: the vault's view of NVDAc's sender rule now names a fresh empty list the same admin
+        // owns. The receiver rule read, list 5, its admin's block and the registry's answer all stay live.
+        vm.prank(POLICY_ADMIN);
+        uint64 open = StdPrecompiles.POLICY_REGISTRY.createPolicy(POLICY_ADMIN, IPolicyRegistry.PolicyType.BLOCKLIST);
+        vm.mockCall(NVDA, abi.encodeCall(IB20.policyId, (B20Constants.TRANSFER_SENDER_POLICY)), abi.encode(open));
+        assertTrue(StdPrecompiles.POLICY_REGISTRY.isAuthorized(open, payer));
+
+        bytes memory refused = abi.encodePacked(GiftEscrow.SenderCannotReceive.selector);
+        _expectBuyRevert(relayed, relayer, refused);
+        _expectBuyRevert(direct, payer, refused);
+        assertFalse(IUSDCState(USDC).authorizationState(payer, _buyNonce(relayed)));
+        assertEq(usdc.balanceOf(payer), FUNDING);
+        assertEq(IERC20(NVDA).balanceOf(address(vault)), 0);
+        assertFalse(vault.keyUsed(relayed.t.claimKey));
+        assertFalse(vault.keyUsed(direct.t.claimKey));
+        assertEq(vault.nextGiftId(), 1);
+
+        // Lifting the block lets the same signed order through.
+        _setBlocked(payer, false);
+        uint256 giftId = _submit(relayed, relayer);
+        assertEq(vault.getGift(giftId).sender, payer);
+        assertGt(vault.liabilities(NVDA), 0);
     }
 
     // V3-C36

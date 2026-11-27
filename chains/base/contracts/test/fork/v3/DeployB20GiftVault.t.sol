@@ -47,11 +47,11 @@ contract DeployB20GiftVaultForkTest is Test {
         assertEq(tokens.length, 10);
         assertEq(pools.length, 10);
 
-        vm.setEnv("OWNER", vm.toString(owner));
-        vm.setEnv("APPROVER", vm.toString(approver));
-        vm.setEnv("SERVICE_END", vm.toString(uint256(SERVICE_END)));
-        vm.setEnv("TOKENS", _joinedTokens());
-        vm.setEnv("TICK_SPACINGS", _joinedSpacings());
+        vm.setEnv("BASE_VAULT_OWNER", vm.toString(owner));
+        vm.setEnv("BASE_VAULT_APPROVER", vm.toString(approver));
+        vm.setEnv("BASE_VAULT_SERVICE_END", vm.toString(uint256(SERVICE_END)));
+        vm.setEnv("BASE_VAULT_TOKENS", _joinedTokens());
+        vm.setEnv("BASE_VAULT_TICK_SPACINGS", _joinedSpacings());
         script = new DeployB20GiftVault();
 
         vm.recordLogs();
@@ -174,18 +174,40 @@ contract DeployB20GiftVaultForkTest is Test {
         vm.expectRevert(abi.encodeWithSelector(DeployB20GiftVault.LengthMismatch.selector, 10, 9));
         script.checkConfig(c);
 
-        // Aero enables no tick spacing 7, so it names no NVDAc pool and a spacing mistyped as 7 is refused before
-        // the deploy. NVDAc does have thin pools at 1 and 50, which this check alone would accept.
-        c = _config();
-        c.tickSpacings[6] = 7;
+        // NVDAc has real, thin Aero pools at 1 and 50 beside the pinned one at 10, so a spacing mistyped as either
+        // names a live pool, and only the pinned pool's own spacing passes. Aero enables no spacing 7 at all.
+        assertEq(tickers[6], "NVDA");
+        assertTrue(IAeroCLFactory(CL_FACTORY).getPool(USDC, tokens[6], 1) != address(0));
+        assertTrue(IAeroCLFactory(CL_FACTORY).getPool(USDC, tokens[6], 50) != address(0));
         assertEq(IAeroCLFactory(CL_FACTORY).getPool(USDC, tokens[6], 7), address(0));
-        vm.expectRevert(abi.encodeWithSelector(DeployB20GiftVault.NoPool.selector, tokens[6], int24(7)));
-        script.checkConfig(c);
+        int24[3] memory mistyped = [int24(1), int24(50), int24(7)];
+        for (uint256 i = 0; i < mistyped.length; ++i) {
+            c = _config();
+            c.tickSpacings[6] = mistyped[i];
+            vm.expectRevert(
+                abi.encodeWithSelector(
+                    DeployB20GiftVault.TickSpacingNotPinned.selector, tokens[6], mistyped[i], TICK_SPACING
+                )
+            );
+            script.checkConfig(c);
+        }
 
         c = _config();
         c.tokens[3] = owner;
-        vm.expectRevert(abi.encodeWithSelector(DeployB20GiftVault.NoPool.selector, owner, TICK_SPACING));
+        vm.expectRevert(abi.encodeWithSelector(DeployB20GiftVault.NotLaunchStock.selector, owner));
         script.checkConfig(c);
+
+        // A factory that names some other pool at the pinned spacing, as a changed factory would, is refused too.
+        address elsewhere = makeAddr("moi v3 base deploy other pool");
+        vm.mockCall(
+            CL_FACTORY, abi.encodeCall(IAeroCLFactory.getPool, (USDC, tokens[0], TICK_SPACING)), abi.encode(elsewhere)
+        );
+        c = _config();
+        vm.expectRevert(
+            abi.encodeWithSelector(DeployB20GiftVault.PoolNotPinned.selector, tokens[0], elsewhere, pools[0])
+        );
+        script.checkConfig(c);
+        vm.clearMockedCalls();
 
         c = _config();
         vm.chainId(84532);
@@ -207,11 +229,11 @@ contract DeployB20GiftVaultForkTest is Test {
     /// @dev The line for the deploy packet: the ten launch stocks this file proves, with placeholders for the rest.
     function test_printsTheBroadcastCommand() public view {
         string memory line = string.concat(
-            "OWNER=<OWNER_ADDRESS> APPROVER=<APPROVER_ADDRESS> SERVICE_END=",
+            "BASE_VAULT_OWNER=<OWNER_ADDRESS> BASE_VAULT_APPROVER=<APPROVER_ADDRESS> BASE_VAULT_SERVICE_END=",
             vm.toString(uint256(SERVICE_END)),
-            " TOKENS=",
+            " BASE_VAULT_TOKENS=",
             _joinedTokens(),
-            " TICK_SPACINGS=",
+            " BASE_VAULT_TICK_SPACINGS=",
             _joinedSpacings(),
             " FOUNDRY_PROFILE=denim ~/.foundry/bin/base-forge script script/DeployB20GiftVault.s.sol:DeployB20GiftVault",
             " --rpc-url base --broadcast --slow --private-key <DEPLOYER_KEY>"

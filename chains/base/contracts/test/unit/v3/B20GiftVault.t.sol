@@ -493,6 +493,44 @@ contract B20GiftVaultTest is B20GiftVaultSetup {
         _submit(_personalOrder(true), relayer);
     }
 
+    /// @dev The sender policy allows the payer throughout, so only the receive check can refuse them: every way
+    ///      back from the gift would pay the payer, and the token would refuse each one.
+    function test_buyAndGift_payerTheReceiverPolicyRefusesIsRefusedOnBothPaths() public {
+        (address split, uint64[3] memory lists) = _listSplitRulesStock("moi-v3-receiver-rule");
+        address[] memory thePayer = new address[](1);
+        thePayer[0] = payer;
+        vm.prank(issuer);
+        StdPrecompiles.POLICY_REGISTRY.updateBlocklist(lists[0], true, thePayer);
+        assertTrue(StdPrecompiles.POLICY_REGISTRY.isAuthorized(lists[1], payer));
+        bytes memory refused = abi.encodePacked(GiftEscrow.SenderCannotReceive.selector);
+
+        Order memory direct = _personalOrder(false);
+        direct.t.token = split;
+        _signAll(direct, vault, false);
+        _expectBuyRevert(direct, payer, refused);
+
+        Order memory relayed = _personalOrder(true);
+        relayed.t.token = split;
+        _signAll(relayed, vault, true);
+        _expectBuyRevert(relayed, relayer, refused);
+
+        bytes32 nonce = _nonce(vault, vault.termsHash(relayed.t, relayed.note), relayed.b);
+        assertFalse(usdc.authorizationState(payer, nonce));
+        assertEq(usdc.balanceOf(payer), USDC_FUNDING);
+        assertEq(usdc.balanceOf(pool), USDC_FUNDING);
+        assertEq(IB20(split).balanceOf(pool), POOL_STOCK);
+        assertEq(IB20(split).balanceOf(address(vault)), 0);
+        assertEq(vault.liabilities(split), 0);
+        assertFalse(vault.keyUsed(direct.t.claimKey));
+        assertFalse(vault.keyUsed(relayed.t.claimKey));
+        assertEq(vault.nextGiftId(), 1);
+
+        vm.prank(issuer);
+        StdPrecompiles.POLICY_REGISTRY.updateBlocklist(lists[0], false, thePayer);
+        _submit(relayed, relayer);
+        assertEq(vault.liabilities(split), STOCK_OUT);
+    }
+
     function test_buyAndGift_refusesWhenTheTokenWouldFreezeTheGift() public {
         Order memory o = _personalOrder(false);
         bytes memory frozen = abi.encodePacked(GiftEscrow.VaultCannotHoldAndSend.selector);
@@ -505,9 +543,9 @@ contract B20GiftVaultTest is B20GiftVaultSetup {
         _submit(o, payer);
     }
 
-    /// @dev A token with its own block list per role, so each of the three role checks has to refuse on its own.
-    function test_buyAndGift_refusesATokenThatBlocksTheVaultInAnyOneRole() public {
-        uint64[3] memory lists;
+    /// @dev A listed stock with its own block list for each transfer role: lists[0] receiver, lists[1] sender,
+    ///      lists[2] executor. Funded in the pool, which has approved the router.
+    function _listSplitRulesStock(bytes32 salt) internal returns (address split, uint64[3] memory lists) {
         vm.startPrank(issuer);
         for (uint256 i = 0; i < 3; ++i) {
             lists[i] = StdPrecompiles.POLICY_REGISTRY.createPolicy(issuer, IPolicyRegistry.PolicyType.BLOCKLIST);
@@ -517,9 +555,9 @@ contract B20GiftVaultTest is B20GiftVaultSetup {
         initCalls[1] = B20FactoryLib.encodeUpdatePolicy(B20Constants.TRANSFER_RECEIVER_POLICY, lists[0]);
         initCalls[2] = B20FactoryLib.encodeUpdatePolicy(B20Constants.TRANSFER_SENDER_POLICY, lists[1]);
         initCalls[3] = B20FactoryLib.encodeUpdatePolicy(B20Constants.TRANSFER_EXECUTOR_POLICY, lists[2]);
-        address split = StdPrecompiles.B20_FACTORY.createB20(
+        split = StdPrecompiles.B20_FACTORY.createB20(
             IB20Factory.B20Variant.ASSET,
-            "moi-v3-split-rules",
+            salt,
             B20FactoryLib.encodeAssetCreateParams("Split Rules", "SPLc", issuer, 8),
             initCalls
         );
@@ -530,6 +568,11 @@ contract B20GiftVaultTest is B20GiftVaultSetup {
         clFactory.setPool(USDC, split, TICK_SPACING, pool);
         vm.prank(owner);
         vault.listToken(split, TICK_SPACING);
+    }
+
+    /// @dev A token with its own block list per role, so each of the three role checks has to refuse on its own.
+    function test_buyAndGift_refusesATokenThatBlocksTheVaultInAnyOneRole() public {
+        (address split, uint64[3] memory lists) = _listSplitRulesStock("moi-v3-split-rules");
 
         address[] memory theVault = new address[](1);
         theVault[0] = address(vault);
