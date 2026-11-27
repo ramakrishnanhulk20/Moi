@@ -1,6 +1,6 @@
 # Moi architecture
 
-This is how Moi is put together, and the exact interface the web app is built against. The backend described here is built, tested and live on Base Sepolia. The web app and its API routes are the next step and are marked "to be built".
+This is how Moi is put together, and the exact interface the web app is built against. The backend described here is built, tested and live on Base mainnet and Base Sepolia, and the web app in `apps/web` is built against it. The few items not built yet are marked "to be built" or "not built yet".
 
 ## 1. What Moi is
 
@@ -18,8 +18,8 @@ flowchart LR
     receiver["Receiver on the claim page<br/>key in the link fragment"]
   end
 
-  subgraph web["Next.js web app (to be built)"]
-    pages["Pages<br/>send, claim, drop, proof, break, docs"]
+  subgraph web["Next.js web app (apps/web)"]
+    pages["Pages<br/>send, open, gift, sent, proof, docs"]
     routes["API routes<br/>send, wallet challenge, claim, decline"]
     cron["Daily keeper route<br/>calls runKeeper"]
   end
@@ -505,6 +505,10 @@ The app reads these directly over the network's RPC, with `giftVaultAbi`:
 | `/api/base/wallet-challenge` | POST | `handleWalletChallengeRequest` | |
 | `/api/base/decline` | POST | `handleDeclineRequest` | |
 | `/api/base/keeper` | GET | `runKeeper`, once per served network | only with `Authorization: Bearer <CRON_SECRET>`; Vercel's daily schedule in `apps/web/vercel.json` sends it, everyone else gets 401 before anything is built |
+| `/api/base/stocks` | GET | `listStocks` in `chains/base/core/src/stockList.ts`, through `cachedStocks` in `apps/web/src/server/stocks.ts` | The ten launch stocks with their feed prices. One read is shared for 30 seconds, and it needs only `BASE_MAINNET_RPC` |
+| `/api/base/paymaster` | POST, GET | `answerPaymaster` and `answerSponsorStatus` in `apps/web/src/server/paymaster.ts` | Passes a Moi gift's sponsorship request to Coinbase's paymaster (rule C48), and tells the send page whether Moi will pay a passkey wallet's fee |
+
+Two more routes span every chain Moi serves and so carry no chain word: `/api/proof` and `/api/proof/details`. They are described in `ARCHITECTURE.md` at the repository root.
 
 What the routes share, in `apps/web/src/server`:
 
@@ -555,11 +559,11 @@ The rules are section C of [docs/security/threat-model.md](docs/security/threat-
 | C30 keeper | keeper.ts `runKeeper`; relayer.ts `dayCapFor` |
 | C31 the swap handed out | aero.ts pinned router, `verifyStock`, `failedPoolChecks`; quote.ts `quoteBuy`; send.ts `prepareGift`, `bundleGift` |
 | C32 upstream answers | stocks.ts `stockByToken`; chain.ts `assertChainId`; http.ts `boundedFetch` |
-| C33 proof page counts | The proof page (to be built) |
+| C33 proof page counts | `apps/web/src/server/proofCount.ts` `readProofCount`, `readProofDetails`; the proof page in `apps/web/src/components/proof` |
 | C34 break page | The break page (to be built) |
-| C35 to C37 and C39 the web app | The web app (to be built), held to rules 1, 6, 7 and 8 above |
+| C35 to C37 and C39 the web app | `apps/web`, held to rules 1, 6, 7 and 8 above. C35: `src/proxy.ts`, `src/lib/giftPagePolicy.ts`, the headers in `next.config.ts`, `src/lib/claimKeyStore.ts`. C36: `tokenLabel` in `src/lib/giftView.ts`. C37: `bundleFault` in `src/lib/sendCheck.ts` and `runSend` in `src/lib/sendRun.ts`. C39: the terms paragraph in `src/components/claim/GiftPage.tsx` |
 | C38 sealed note | note.ts `sealNote`, `openNote`, `publicNote`, `cleanNoteText`: HKDF-SHA256 from the claim key, bound to the chain, vault and claim key address, then AES-256-GCM |
-| C40 figures | GiftVault `giftSharesPerSlot`; the app's one formatter (to be built) |
+| C40 figures | GiftVault `giftSharesPerSlot`; the app's formatters `sharesText` in `apps/web/src/lib/giftView.ts` and `sharesForUsdc` in `apps/web/src/lib/giftFigures.ts` |
 | C41 one parser per value | gate.ts `parseClaimRequest`; send.ts `parseRequest`; the request schemas in decline.ts and walletChallenge.ts; walletProof.ts parsers |
 | C42 separate keys | boot.ts `bootCheck`; env.ts loaders |
 | C43 Builder Code | builderCode.ts `withBuilderCode`; relayer.ts `makeRelayerWalletClient`; send.ts `giftCallData` |

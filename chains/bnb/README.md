@@ -10,6 +10,8 @@ Moi is the gift of money that Tamil families give at weddings, written in the fa
 
 Built for BNB Hack: Tokenized Stocks Edition. Everything below runs on BNB Smart Chain mainnet (chain id 56) with real tokenized stocks.
 
+This page is the record of that entry as it was judged in October 2026, so its dated reads, its judge path and its links describe the site of that time. Moi today runs on Base and BNB Chain from one site with no wrap fee; the [main README](../../README.md) describes it as it is now.
+
 ## Live on BNB Smart Chain mainnet
 
 | Thing | What it does | Address |
@@ -85,7 +87,7 @@ A bStock records dividends by raising an on-chain multiplier, `uiMultiplier()`, 
 ### For judges
 
 - A "For judges" section on the home page hands each judge one real gift of about one US dollar of NVDAB, made from Moi's own wallet before judging. One per judge.
-- The vault source is verified on Sourcify, and the threat model has 51 numbered rules, C1 to C51.
+- The vault source is verified on Sourcify, and the threat model has 61 numbered rules, C1 to C61.
 - The attack record: 51 attacks, all refused, with the commands to run them yourself.
 - Test counts from 8 October 2026 are below, with the commands to repeat them.
 
@@ -309,7 +311,7 @@ The core and agent suites ran on 26 November 2026 on Node v26.7.0 and npm 11.19.
 ```text
 npm test --workspace=@moi/bnb
  Test Files  30 passed | 2 skipped (32)
-      Tests  494 passed | 2 skipped (496)
+      Tests  533 passed | 2 skipped (535)
 
 npm test --workspace=@moi/agent
  Test Files  4 passed (4)
@@ -360,7 +362,7 @@ ARCHITECTURE.md      the map: what runs where and the exact calls the website ma
 
 ## Security
 
-The rules the code keeps are numbered C1 to C51 in [docs/security/threat-model.md](docs/security/threat-model.md), with the weaknesses Moi accepts named as N1 to N9. [docs/security/system-description.md](docs/security/system-description.md) says what the system does before any protection is added.
+The rules the code keeps are numbered C1 to C61 in [docs/security/threat-model.md](docs/security/threat-model.md), with the weaknesses Moi accepts named as N1 to N9. [docs/security/system-description.md](docs/security/system-description.md) says what the system does before any protection is added.
 
 - A gift pays out once, in full, to one address: the recipient in a valid claim, or the stored sender on a refund.
 - A claim needs a signature by that gift's own key over this vault, this chain, this gift and this recipient. Only Moi's relayer can submit it, and it still needs that signature.

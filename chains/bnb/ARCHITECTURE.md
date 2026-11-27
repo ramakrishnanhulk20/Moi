@@ -101,7 +101,7 @@ What the browser does itself, never the server:
 ## 5. Security model
 
 The rules the code keeps are in [docs/security/threat-model.md](docs/security/threat-model.md)
-(invariants C1 to C51, non-goals N1 to N9). In short: only the link's key can release a gift and only
+(invariants C1 to C61, non-goals N1 to N9). In short: only the link's key can release a gift and only
 to the recipient it signed for; only Moi's relayer submits claims; unclaimed gifts return to the
 sender after expiry; nobody, the owner included, can move a gift; and the vault refuses to release
 a gift whose sender the bStock's own compliance contract now refuses.

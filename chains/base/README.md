@@ -12,16 +12,22 @@ Built for Base's Stocks Maxxing Season, on Coinbase tokenized stocks.
 - A note travels with the gift, sealed so that only someone holding the link can read it.
 - If nobody claims a gift, the stock returns to the sender by itself when the gift expires. A receiver can also decline, which returns it at once.
 
-## Where it stands (23 November 2026)
+## Where it stands (27 November 2026)
 
 | Part | State |
 |---|---|
-| Gift vault, `chains/base/contracts` | Live on Base Sepolia, immutable, source verified on Sourcify |
+| Gift vault, `chains/base/contracts` | Live on Base mainnet and Base Sepolia, immutable, source verified on Sourcify |
 | Server, `chains/base/core` | Built, and proven against Base Sepolia and Base mainnet reads |
-| Website, `apps/web` | The API routes answer; the pages are not built yet |
-| Base mainnet | Not deployed yet |
+| Website, `apps/web` | Built: the pages, the docs and every API route |
+| Base mainnet | Vault deployed 25 November 2026 at block 61,980,240. Gift 1 was made and opened the same day: [made](https://basescan.org/tx/0xbfe7bdc917783e710b583c96438cba8e14c38c7685e13095dd844cd432c80518), [opened](https://basescan.org/tx/0x540c4f8ccaf9c1fa33c9f768e4ace09ccd411c8ecf0a490921b26374992e2de8) |
 
-## Addresses on Base Sepolia
+## Addresses
+
+| Network | Contract | Address |
+|---|---|---|
+| Base mainnet | GiftVault | [`0xf97e6c5e16233092a566a619c5e74F2303139C74`](https://basescan.org/address/0xf97e6c5e16233092a566a619c5e74F2303139C74) |
+
+On Base Sepolia, the test network:
 
 | Contract | Address |
 |---|---|
@@ -33,29 +39,28 @@ The two stand-ins were made through Base's own B20 token factory and play the pa
 
 ## Check it yourself
 
-No keys are needed for the tests:
+No keys are needed for the tests. The contracts come first, because one server test compares its copy of the vault's ABI with the compiled contract. They need [Foundry](https://getfoundry.sh):
 
 ```sh
 npm ci
+sh chains/base/contracts/install-deps.sh
+cd chains/base/contracts
+forge build
+FOUNDRY_PROFILE=unit forge test --match-path "test/unit/*"
+cd ../../..
 npm test
 ```
 
-That runs 1,127 TypeScript tests. The contract tests need [Foundry](https://getfoundry.sh):
+At the repository root `npm test` runs every TypeScript suite, 2,594 tests on 27 November 2026. This chain's server code alone is `npm test --workspace=@moi/base`, 1,149 tests.
 
-```sh
-sh chains/base/contracts/install-deps.sh
-cd chains/base/contracts
-FOUNDRY_PROFILE=unit forge test --match-path "test/unit/*"
-```
-
-We also attacked our own vault on the live test network: 319 transactions, and none broke a rule. Every one is listed, with its transaction hash, in [chains/base/security/results/sepolia-attacks.md](chains/base/security/results/sepolia-attacks.md).
+We also attacked our own vault on the live test network: 319 transactions, and none broke a rule. Every one is listed, with its transaction hash, in [chains/base/security/results/sepolia-attacks.md](security/results/sepolia-attacks.md).
 
 The live proofs (`npm run prove:sepolia`, `prove:gate`, `prove:send`, `prove:routes` and the rest) call real networks and services, so they need the settings named in [.env.example](../../.env.example).
 
 ## How it is built
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): the whole system, with diagrams, and where each rule lives in code.
-- [docs/security/threat-model.md](docs/security/threat-model.md): what can go wrong, and the 47 rules the build is held to.
+- [docs/security/threat-model.md](docs/security/threat-model.md): what can go wrong, and the 48 rules the build is held to.
 
 ## Licence
 
