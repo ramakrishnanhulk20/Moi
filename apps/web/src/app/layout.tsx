@@ -4,8 +4,11 @@ import { mono, sans } from './fonts.ts'
 import './globals.css'
 
 export const metadata: Metadata = {
+  metadataBase: new URL('https://moigift.site'),
   title: { default: 'Moi: give someone their first stock', template: '%s · Moi' },
   description: 'Send a real share of a company as a link. Your friend opens it with an email and owns it.',
+  openGraph: { siteName: 'Moi', type: 'website', locale: 'en' },
+  twitter: { card: 'summary_large_image', site: '@moi_gift' },
 }
 
 export default function RootLayout({ children }: { children: ReactNode }) {
