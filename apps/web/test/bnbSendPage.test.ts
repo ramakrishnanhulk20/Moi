@@ -174,7 +174,7 @@ describe('the limits and words of each chain', () => {
 describe('the sentences the page adds for BNB Chain', () => {
   it('says each line word for word', () => {
     expect(words.BNB_PAYS_WORDS).toBe('You pay in USDT from your own wallet, at the market price of the moment.')
-    expect(words.BNB_NO_GROUP_WORDS).toBe('Drops are on Base only for now.')
+    expect(words.BNB_NO_GROUP_WORDS).toBe('Group gifts, called drops, are on Base only for now.')
     expect(words.BNB_NO_PRICE_WORDS).toBe('No price right now')
     expect(words.BNB_WALLET_WORDS).toBe('The wallet that pays. It needs USDT on BNB Chain for the gift and a little BNB for the network fee.')
     expect(words.BNB_SEND_WORDS).toBe('Send it')

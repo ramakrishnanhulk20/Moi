@@ -33,6 +33,11 @@ const DAY = { day: 'numeric', month: 'long', year: 'numeric' } as const
 const UNCHECKED: SentChip = { text: 'Could not check', tone: 'over' }
 const nothingToWatch = () => () => undefined
 
+/** Said of a row whose chain answered, and holds no gift with this number from the wallet that made it. */
+export const NOT_FROM_THIS_WALLET = 'The chain shows no gift with this number from this wallet. If you sent it from another browser or wallet, look there.'
+/** Said of a gift the first BNB Chain site made, once it has been opened or taken back: this site never edits those. */
+export const OLD_SITE_ENDED = 'Made on the old Moi site. It has ended, so there is nothing left to do here.'
+
 const dayText = (seconds: number | bigint) => new Intl.DateTimeFormat(undefined, DAY).format(new Date(Number(seconds) * 1000))
 
 type Back =
@@ -88,6 +93,7 @@ function BaseSentRow({ sent, reading, chainNow, vault, onChanged }: { sent: Sent
   // A record is believed only when the vault's gift has the same sender: an id alone could be someone else's gift.
   const ours = reading !== undefined && reading.gift.sender.toLowerCase() === sent.sender.toLowerCase() ? reading : undefined
   const chip = ours === undefined || chainNow === undefined ? UNCHECKED : sentChip(ours.gift, chainNow)
+  const notOurs = reading !== undefined && chainNow !== undefined && ours === undefined
   const way = ours === undefined || chainNow === undefined || vault === undefined || route === null ? null : takeBackWay(ours.gift, sent.claimKey !== null, chainNow)
   const link = sent.claimKey === null || route === null || origin === '' ? null : linkFor(origin, route, sent.claimKey)
   const open = ours !== undefined && chip.tone === 'waiting'
@@ -146,6 +152,7 @@ function BaseSentRow({ sent, reading, chainNow, vault, onChanged }: { sent: Sent
         {open && ours !== undefined ? <p className="sent-facts">Waits until {dayText(ours.gift.expiry)}. After that, what is left comes back to your wallet by itself.</p> : null}
         {ours !== undefined && chip.tone === 'over' ? <p className="sent-facts">It comes back to the wallet that sent it by itself, within a day.</p> : null}
         {reading === undefined || chainNow === undefined ? <p className="sent-facts">The chain did not answer for this one. Look again in a minute.</p> : null}
+        {notOurs ? <p className="sent-facts">{NOT_FROM_THIS_WALLET}</p> : null}
 
         <div className="sent-actions">
           {open && link !== null ? (
@@ -165,7 +172,7 @@ function BaseSentRow({ sent, reading, chainNow, vault, onChanged }: { sent: Sent
               {TAKE_BACK_WORDS[way].offer}
             </button>
           ) : null}
-          {sent.final !== null ? (
+          {sent.final !== null || notOurs ? (
             <button type="button" className="sent-link" onClick={() => void dropSent(sent.chainId, sent.giftId)}>
               Remove from this list
             </button>
@@ -268,6 +275,8 @@ function BnbSentRow({ sent, readings, fromOldSite, onChanged }: { sent: SentGift
   const chip = checked === undefined ? UNCHECKED : bnbSentChip(checked.gift, checked.now)
   const way = checked === undefined || giftId === null ? null : bnbTakeBackWay(checked.gift, checked.now)
   const open = standing === 'waiting'
+  const notOurs = gift !== undefined && chainNow !== undefined && ours === undefined
+  const ended = standing === 'opened' || standing === 'back'
   const link = bnbLinkOrNull(origin, giftId, sent.claimKey)
 
   const copy = async () => {
@@ -299,6 +308,8 @@ function BnbSentRow({ sent, readings, fromOldSite, onChanged }: { sent: SentGift
         {open && checked !== undefined ? <p className="sent-facts">{BNB_SENT_WORDS.waits(dayText(checked.gift.expiry))}</p> : null}
         {standing === 'ran_out' ? <p className="sent-facts">{BNB_SENT_WORDS.ranOut}</p> : null}
         {gift === undefined || chainNow === undefined ? <p className="sent-facts">The chain did not answer for this one. Look again in a minute.</p> : null}
+        {notOurs ? <p className="sent-facts">{NOT_FROM_THIS_WALLET}</p> : null}
+        {fromOldSite && ended ? <p className="sent-facts">{OLD_SITE_ENDED}</p> : null}
 
         <div className="sent-actions">
           {open && link !== null ? (
@@ -318,7 +329,7 @@ function BnbSentRow({ sent, readings, fromOldSite, onChanged }: { sent: SentGift
               {BNB_TAKE_BACK_WORDS.offer}
             </button>
           ) : null}
-          {sent.final !== null && !fromOldSite ? (
+          {(sent.final !== null || notOurs) && !fromOldSite ? (
             <button type="button" className="sent-link" onClick={() => void dropSent(sent.chainId, sent.giftId)}>
               Remove from this list
             </button>

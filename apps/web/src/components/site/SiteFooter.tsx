@@ -48,7 +48,7 @@ export function SiteFooter() {
             <p className="site-footer-heading">Follow</p>
             <ul>
               <li>
-                <a href="https://x.com/ram_krish2000" target="_blank" rel="noreferrer">
+                <a href="https://x.com/moi_gift" target="_blank" rel="noreferrer">
                   X
                 </a>
               </li>

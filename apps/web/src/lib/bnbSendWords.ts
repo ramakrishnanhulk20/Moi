@@ -23,7 +23,7 @@ export const BNB_WAIT_WORDS = Object.freeze({ before: 'If nobody opens the gift 
 export const BNB_BASE_ONLY_WORDS = 'This wallet works on Base only. Use another wallet for BNB Chain.'
 
 export const BNB_PAYS_WORDS = 'You pay in USDT from your own wallet, at the market price of the moment.'
-export const BNB_NO_GROUP_WORDS = 'Drops are on Base only for now.'
+export const BNB_NO_GROUP_WORDS = 'Group gifts, called drops, are on Base only for now.'
 export const BNB_NO_PRICE_WORDS = 'No price right now'
 export const BNB_WALLET_WORDS = 'The wallet that pays. It needs USDT on BNB Chain for the gift and a little BNB for the network fee.'
 

@@ -14,6 +14,7 @@ const PROBLEMS: Record<Extract<PastedLink, { kind: 'problem' }>['problem'], stri
   not_a_gift: 'That link is not a Moi gift. A gift link has /g/ in it, then the gift, then a # and a long key.',
   no_key: 'The link is missing its key, the part after the #. Copy the whole link again, right to the end.',
   bad_key: 'The key after the # is not complete. Part of the link was cut off: copy it again, right to the end.',
+  unreadable_key: 'The key after the # does not look right. Paste the whole link again, exactly as it was sent.',
 }
 
 /** The "I have a link" page: paste a gift link, and land on that gift's own page. */

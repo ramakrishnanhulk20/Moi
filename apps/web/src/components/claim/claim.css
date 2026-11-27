@@ -63,6 +63,18 @@
   margin-top: 36px;
 }
 
+/* Two buttons side by side under the words: the pair shares one top margin, so they line up in a row. */
+.desk-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 36px;
+}
+
+.desk-actions .desk-action {
+  margin-top: 0;
+}
+
 /* Something the visitor has to put right. Rose, the colder status family, never the gold. */
 .desk-alert {
   max-width: 32em;

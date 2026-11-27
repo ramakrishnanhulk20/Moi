@@ -8,7 +8,7 @@ import { bsc } from 'viem/chains'
 import type { CertificateProps } from '@/components/gift/Certificate.tsx'
 import { ClaimGift, type ClaimGiftStep } from '@/components/gift/GiftStage.tsx'
 import { bnbGiftStanding, type BnbGiftStanding } from '@/lib/bnbGiftView.ts'
-import { bnbAddressBarIsClean, bnbKeyFor, forgetBnbKey, takeBnbKeyIn, watchBnbKeys } from '@/lib/bnbLinkKey.ts'
+import { bnbAddressBarIsClean, bnbKeyFor, bnbKeyIsCutShort, forgetBnbKey, takeBnbKeyIn, watchBnbKeys } from '@/lib/bnbLinkKey.ts'
 import { vaultFor } from '@/lib/giftRead.ts'
 import { sharesText, tokenLabel } from '@/lib/giftView.ts'
 import { VAULTS, shortAddress } from '@/lib/vaults.ts'
@@ -70,6 +70,12 @@ function certificateOf(gift: GiftView | undefined, readFailed: boolean): Certifi
   return { figure: shares === null ? { state: 'error' } : { state: 'ready', text: shares }, holding, worth: null, heldOn: 'BNB CHAIN' }
 }
 
+// The two ways a link can come without a key: with no # at all, or with a # whose key is not whole or not a key.
+const KEY_WORDS = {
+  none: { title: 'This link is missing its key.', text: 'The part after the # is the key that opens the gift. Paste the whole link from the message it came in, right to the end.' },
+  cut: { title: "This link's key is cut short.", text: 'The part after the # is not complete. Paste the whole link from the message it came in, right to the end.' },
+} as const
+
 // The words for a gift nobody can open right now, or that is not there.
 const CLOSED_WORDS: Record<Exclude<BnbGiftStanding, 'ready'> | 'missing', { title: string; text: string }> = {
   missing: { title: 'There is no gift here.', text: 'This link does not lead to a gift. Check that it was copied whole, or ask the sender for it again.' },
@@ -97,6 +103,12 @@ export function BnbGiftPage({ giftId }: { giftId: string }) {
     () => null,
   )
   const clean = useSyncExternalStore(watchBnbKeys, bnbAddressBarIsClean, () => false)
+  // A # with something after it that is not a whole key, as against a link with no # at all.
+  const cutShort = useSyncExternalStore(
+    watchBnbKeys,
+    () => bnbKeyIsCutShort(id),
+    () => false,
+  )
   const [read, setRead] = useState<Read | null>(null)
   const [progress, setProgress] = useState<BnbClaimProgress>('idle')
   const [mine, setMine] = useState<Mine | null>(null)
@@ -202,14 +214,19 @@ export function BnbGiftPage({ giftId }: { giftId: string }) {
   if (held === null) return finding
 
   if (key === undefined) {
+    const words = cutShort ? KEY_WORDS.cut : KEY_WORDS.none
     return (
       <Desk kicker="A gift" gift={gift}>
         <h1 className="desk-title" id="gift-title">
-          This link is missing its key.
+          {words.title}
         </h1>
         <p className="desk-alert" role="status">
-          The part after the # is the key that opens the gift. Paste the whole link from the message it came in, right to the end.
+          {words.text}
         </p>
+        {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- A plain anchor on purpose: leaving a gift page is a full page load, so the next page does not keep this page's script policy (C35). */}
+        <a className="btn btn-gold desk-action" href="/open">
+          Paste your link
+        </a>
       </Desk>
     )
   }
@@ -225,7 +242,7 @@ export function BnbGiftPage({ giftId }: { giftId: string }) {
         </h1>
         <p className="desk-text">{words.text}</p>
         {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- A plain anchor on purpose: leaving a gift page is a full page load, so the next page does not keep this page's script policy (C35). */}
-        <a className="btn btn-line desk-action" href="/">
+        <a className="btn btn-line desk-action" href="/send">
           Send a gift of your own
         </a>
       </Desk>
@@ -254,6 +271,10 @@ export function BnbGiftPage({ giftId }: { giftId: string }) {
         <p className="desk-alert" role="status">
           Part of the link may have been cut off or changed. Ask the sender to send it again, whole.
         </p>
+        {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- A plain anchor on purpose: leaving a gift page is a full page load, so the next page does not keep this page's script policy (C35). */}
+        <a className="btn btn-gold desk-action" href="/open">
+          Paste your link
+        </a>
       </Desk>
     )
   }
@@ -269,7 +290,7 @@ export function BnbGiftPage({ giftId }: { giftId: string }) {
         </h1>
         <p className="desk-text">{words.text}</p>
         {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- A plain anchor on purpose: leaving a gift page is a full page load, so the next page does not keep this page's script policy (C35). */}
-        <a className="btn btn-line desk-action" href="/">
+        <a className="btn btn-line desk-action" href="/send">
           Send a gift of your own
         </a>
       </Desk>

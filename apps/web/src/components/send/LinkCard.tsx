@@ -160,11 +160,8 @@ export function LinkCard({ target, kept, people, chain, onAgain }: { target: Lin
       ) : null}
       <div role="status">
         {sentence !== null ? (
-          <p className="send-said">
-            {sentence.before}
-            <Link href="/sent">{sentence.link}</Link>
-            {sentence.after}
-          </p>
+          // Plain words here: the one link to the gifts page is in the line under the buttons.
+          <p className="send-said">{`${sentence.before}${sentence.link}${sentence.after}`}</p>
         ) : target.kind === 'base' && holds !== null && until !== null ? (
           <p className="send-said">
             {people === 1 ? `It holds ${holds}.` : `It holds ${holds} for each person.`} If nobody opens it by {until}, what is left comes back to your wallet by itself.
@@ -173,7 +170,15 @@ export function LinkCard({ target, kept, people, chain, onAgain }: { target: Lin
       </div>
       {kept ? (
         <p className="send-said">
-          The link is also kept in this browser, under <Link href="/sent">your gifts</Link>, where you can copy it again or take the gift back.
+          {onBnb ? (
+            <>
+              The link is also kept in this browser, under <Link href="/sent">your gifts</Link>, where you can copy it again, or take the gift back once it runs out.
+            </>
+          ) : (
+            <>
+              The link is also kept in this browser, under <Link href="/sent">your gifts</Link>, where you can copy it again or take the gift back.
+            </>
+          )}
         </p>
       ) : (
         <p className="send-alert">This browser would not save the link. Copy it now: once you leave this page it cannot be shown again.</p>

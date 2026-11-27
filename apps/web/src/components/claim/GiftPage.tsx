@@ -33,8 +33,28 @@ const ClaimPanel = dynamic(() => import('./ClaimPanel.tsx').then((module) => mod
 const LOOK_AGAIN_MS = 20_000
 const WHEN = { weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' } as const
 
-/** What the page knows about the key in the link: still finding out, none, one that fits the gift, or one that does not. */
-type KeyState = 'unknown' | 'none' | 'fits' | 'wrong'
+/**
+ * What the page knows about the key in the link: still finding out, none at all, a # with something after it that is
+ * not a whole key (cut short), one that fits the gift, or one that does not.
+ */
+type KeyState = 'unknown' | 'none' | 'cut' | 'fits' | 'wrong'
+
+// What each key problem says. The way out under it is always the same: paste the whole link again.
+const KEY_WORDS: Readonly<Record<'none' | 'cut' | 'wrong', string>> = {
+  none: 'This link is missing its key, the part after the #. Open the gift from the whole link, exactly as it was sent.',
+  cut: 'The part after the # is not complete. Paste the whole link from the message it came in, right to the end.',
+  wrong: 'The key in this link does not open this gift. Open the link exactly as it was sent, with nothing changed.',
+}
+
+// Gifts whose link arrived with a # holding no whole key. The page wipes the address bar once it has looked, so this
+// is what is left to tell a link with its key cut short from a link with no key at all. In memory only: a reload
+// finds no # at all, and says the plainer thing.
+const cutShortOn = new Set<string>()
+
+function hashIsCutShort(): boolean {
+  const after = window.location.hash.replace(/^#/, '')
+  return after !== '' && parseClaimKeyFragment(after) === undefined
+}
 
 type OpenedNote = Readonly<{ kind: 'none' }> | Readonly<{ kind: 'text'; text: string; sealed: boolean }> | Readonly<{ kind: 'locked' }> | Readonly<{ kind: 'unreadable' }>
 
@@ -136,10 +156,17 @@ export function GiftPage({ chainId, giftId }: { chainId: GiftLinkChainId; giftId
   const [mine, setMine] = useState<Mine | null>(null)
   // Bumped to make the page look at the chain again at once, after a claim or a hand-back.
   const [looks, setLooks] = useState(0)
+  const here = `${chainId}:${giftId}`
+  const cutShort = useSyncExternalStore(
+    watchClaimKeys,
+    () => hashIsCutShort() || cutShortOn.has(here),
+    () => false,
+  )
 
   useEffect(() => {
+    if (hashIsCutShort()) cutShortOn.add(here)
     takeClaimKeyIn(route)
-  }, [route])
+  }, [route, here])
 
   useEffect(() => {
     let live = true
@@ -163,7 +190,7 @@ export function GiftPage({ chainId, giftId }: { chainId: GiftLinkChainId; giftId
   const key = fragment === null || fragment === '' ? undefined : parseClaimKeyFragment(fragment)
   const claimKey = snapshot?.gift.claimKey
   const keyState: KeyState =
-    fragment === null || snapshot === undefined ? 'unknown' : key === undefined ? 'none' : isAddressEqual(privateKeyToAddress(key), snapshot.gift.claimKey) ? 'fits' : 'wrong'
+    fragment === null || snapshot === undefined ? 'unknown' : key === undefined ? (cutShort ? 'cut' : 'none') : isAddressEqual(privateKeyToAddress(key), snapshot.gift.claimKey) ? 'fits' : 'wrong'
   const sealedNote = snapshot?.gift.sealedNote
   const vault = snapshot?.vault
 
@@ -296,7 +323,7 @@ export function GiftPage({ chainId, giftId }: { chainId: GiftLinkChainId; giftId
         </h1>
         <p className="desk-text">{words.text}</p>
         {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- A plain anchor on purpose: leaving a gift page is a full page load, so the next page does not keep this page's script policy (C35). */}
-        <a className="btn btn-line desk-action" href="/">
+        <a className="btn btn-line desk-action" href="/send">
           Send a gift of your own
         </a>
       </Desk>
@@ -326,15 +353,16 @@ export function GiftPage({ chainId, giftId }: { chainId: GiftLinkChainId; giftId
         </p>
       ) : null}
 
-      {keyState === 'none' ? (
-        <p className="desk-alert" role="status">
-          This link is missing its key, the part after the #. Open the gift from the whole link, exactly as it was sent.
-        </p>
-      ) : null}
-      {keyState === 'wrong' ? (
-        <p className="desk-alert" role="status">
-          The key in this link does not open this gift. Open the link exactly as it was sent, with nothing changed.
-        </p>
+      {keyState === 'none' || keyState === 'cut' || keyState === 'wrong' ? (
+        <>
+          <p className="desk-alert" role="status">
+            {KEY_WORDS[keyState]}
+          </p>
+          {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- A plain anchor on purpose: leaving a gift page is a full page load, so the next page does not keep this page's script policy (C35). */}
+          <a className="btn btn-gold desk-action" href="/open">
+            Paste your link
+          </a>
+        </>
       ) : null}
       {senderAllowed ? null : (
         <p className="desk-alert" role="status">

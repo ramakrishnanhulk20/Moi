@@ -13,10 +13,15 @@ export type PastedLink =
   | Readonly<{ kind: 'gift'; route: GiftRoute; href: string }>
   | Readonly<{ kind: 'gift'; href: string }>
   | Readonly<{ kind: 'first'; giftId: bigint; key: string }>
-  | Readonly<{ kind: 'problem'; problem: 'empty' | 'not_a_link' | 'not_a_gift' | 'no_key' | 'bad_key' }>
+  | Readonly<{ kind: 'problem'; problem: 'empty' | 'not_a_link' | 'not_a_gift' | 'no_key' | 'bad_key' | 'unreadable_key' }>
 
 // Moi's first links, on BNB Chain, carry their key as 64 hex characters.
 const FIRST_KEY = /^[0-9a-fA-F]{64}$/
+// The lengths a whole key is written at: 43 base64url characters, or 64 hex characters (66 with a leading 0x on BNB
+// Chain). A key that is one of these lengths and still is not a key was not cut off, it was changed.
+const BASE_KEY_LENGTH = 43
+const HEX_KEY_LENGTH = 64
+const PREFIXED_HEX_KEY_LENGTH = 66
 const HAS_SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i
 const MAX_LENGTH = 2_048
 
@@ -41,6 +46,11 @@ function isBnbKey(fragment: string): boolean {
   }
 }
 
+// Why a key after the # was refused: cut off (shorter than any whole key) or at a whole key's length and still not a key.
+function keyProblem(fragment: string, lengths: readonly number[]): 'bad_key' | 'unreadable_key' {
+  return lengths.includes(fragment.length) ? 'unreadable_key' : 'bad_key'
+}
+
 /**
  * Reads a pasted link. A link in today's form (`/g/<chain>/<gift>#<key>`, Base or BNB Chain) answers 'gift'. One
  * of Moi's first links (`/g/<gift>#<key>`, BNB Chain) answers 'first'. Anything else answers the first thing
@@ -58,21 +68,21 @@ export function readPastedLink(pasted: string): PastedLink {
   if (route !== undefined) {
     if (fragment === '') return { kind: 'problem', problem: 'no_key' }
     const key = parseClaimKeyFragment(fragment)
-    if (key === undefined) return { kind: 'problem', problem: 'bad_key' }
+    if (key === undefined) return { kind: 'problem', problem: keyProblem(fragment, [BASE_KEY_LENGTH]) }
     return { kind: 'gift', route, href: `${giftPath(route)}#${claimKeyFragment(key)}` }
   }
 
   const bnbId = parseBnbGiftPath(url.pathname)
   if (bnbId !== undefined) {
     if (fragment === '') return { kind: 'problem', problem: 'no_key' }
-    if (!isBnbKey(fragment)) return { kind: 'problem', problem: 'bad_key' }
+    if (!isBnbKey(fragment)) return { kind: 'problem', problem: keyProblem(fragment, [BASE_KEY_LENGTH, HEX_KEY_LENGTH, PREFIXED_HEX_KEY_LENGTH]) }
     return { kind: 'gift', href: `${bnbGiftPath(bnbId)}#${fragment}` }
   }
 
   const firstId = parseFirstLinkPath(url.pathname)
   if (firstId !== undefined) {
     if (fragment === '') return { kind: 'problem', problem: 'no_key' }
-    if (!FIRST_KEY.test(fragment)) return { kind: 'problem', problem: 'bad_key' }
+    if (!FIRST_KEY.test(fragment)) return { kind: 'problem', problem: keyProblem(fragment, [HEX_KEY_LENGTH]) }
     return { kind: 'first', giftId: firstId, key: fragment }
   }
 

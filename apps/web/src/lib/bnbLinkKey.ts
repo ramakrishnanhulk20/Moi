@@ -10,6 +10,9 @@ import type { Hex } from 'viem'
 // plan as claimKeyStore.ts, for BNB Chain. The stored form is always the 0x hex key.
 
 const held = new Map<string, string>()
+// Gifts whose link arrived with something after the # that was not a whole key. Kept in memory only: it says what
+// happened on this page load, and a reload that finds no # at all is told the plainer thing, that there is no key.
+const cutShort = new Set<string>()
 const watchers = new Set<() => void>()
 
 const slot = (giftId: bigint) => `moi:claim:${giftId}`
@@ -23,13 +26,23 @@ function stored(name: string): string | null {
   }
 }
 
-function keyIn(text: string | null): Hex | undefined {
-  if (text === null || text === '') return undefined
+/** What the part after a link's # holds: nothing, a whole key, or something that is there but is not a whole key. */
+export type BnbFragment = Readonly<{ kind: 'none' }> | Readonly<{ kind: 'key'; key: Hex }> | Readonly<{ kind: 'cut' }>
+
+/** Reads the part after a link's # (without the # itself). A key of either spelling is a key; any other text is cut short. */
+export function readBnbFragment(text: string | null): BnbFragment {
+  if (text === null || text === '') return { kind: 'none' }
   try {
-    return parseClaimKey(text)
+    return { kind: 'key', key: parseClaimKey(text) }
   } catch {
-    return parseClaimKeyFragment(text)
+    const key = parseClaimKeyFragment(text)
+    return key === undefined ? { kind: 'cut' } : { kind: 'key', key }
   }
+}
+
+function keyIn(text: string | null): Hex | undefined {
+  const read = readBnbFragment(text)
+  return read.kind === 'key' ? read.key : undefined
 }
 
 /** Calls `notify` whenever a key is taken in or forgotten. Returns the way to stop. */
@@ -48,6 +61,14 @@ export function bnbKeyFor(giftId: bigint): Hex | undefined {
   return keyIn(window.location.hash.replace(/^#/, '')) ?? keyIn(stored(slot(giftId)))
 }
 
+/**
+ * True when this gift's link came with something after the # that is not a whole key: still in the address bar, or
+ * taken out of it by this page load. False for a link with no # at all. Reading changes nothing.
+ */
+export function bnbKeyIsCutShort(giftId: bigint): boolean {
+  return readBnbFragment(window.location.hash.replace(/^#/, '')).kind === 'cut' || cutShort.has(slot(giftId))
+}
+
 /** True once no key is left in the address bar, so nothing that loads after this can read one from it. */
 export function bnbAddressBarIsClean(): boolean {
   return window.location.hash === '' || window.location.hash === '#'
@@ -57,14 +78,17 @@ export function bnbAddressBarIsClean(): boolean {
 export function takeBnbKeyIn(giftId: bigint): void {
   const fragment = window.location.hash.replace(/^#/, '')
   if (fragment === '') return
-  const key = keyIn(fragment)
-  if (key !== undefined) {
-    held.set(slot(giftId), key)
+  const read = readBnbFragment(fragment)
+  if (read.kind === 'key') {
+    cutShort.delete(slot(giftId))
+    held.set(slot(giftId), read.key)
     try {
-      window.sessionStorage.setItem(slot(giftId), key)
+      window.sessionStorage.setItem(slot(giftId), read.key)
     } catch {
       // Kept in memory above.
     }
+  } else {
+    cutShort.add(slot(giftId))
   }
   window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search)
   for (const notify of watchers) notify()
@@ -73,6 +97,7 @@ export function takeBnbKeyIn(giftId: bigint): void {
 /** Erases this gift's key from the tab, once the gift is claimed. */
 export function forgetBnbKey(giftId: bigint): void {
   held.delete(slot(giftId))
+  cutShort.delete(slot(giftId))
   try {
     window.sessionStorage.removeItem(slot(giftId))
   } catch {

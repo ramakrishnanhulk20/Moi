@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { VAULTS, shortAddress } from '@/lib/vaults.ts'
 import { useMinute, useSeen } from './useSeen.ts'
 
-// How long a gift may wait: the choices the card offers, inside the vault's own range of one hour to 90 days.
+// How long a gift may wait: the four choices the send page offers, from one day to 90 days.
 const WAITS = Object.freeze([
   { label: '1 day', hours: 24 },
   { label: '7 days', hours: 24 * 7 },
@@ -50,7 +50,7 @@ function ReturnCard() {
       </div>
       <h3 className="guard-title">Never opened? It comes back.</h3>
       <p className="guard-text">
-        You choose how long a gift waits, from one hour to 90 days. After that the shares can only go back to the
+        You choose how long a gift waits, from one day to 90 days. After that the shares can only go back to the
         wallet that sent them.
       </p>
     </Guard>

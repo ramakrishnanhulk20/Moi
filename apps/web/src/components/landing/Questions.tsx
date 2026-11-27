@@ -1,7 +1,7 @@
 'use client'
 
 import type { ReactNode } from 'react'
-import { VAULTS } from '@/lib/vaults.ts'
+import { VAULTS, type VaultRecord } from '@/lib/vaults.ts'
 import { useGiftChoice } from './GiftChoice.tsx'
 
 function Question({ ask, children }: { ask: string; children: ReactNode }) {
@@ -21,11 +21,23 @@ function listed(names: readonly string[]): string {
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
 }
 
+const alphabetical = (names: Iterable<string>): string[] => [...new Set(names)].sort((a, b) => a.localeCompare(b, 'en'))
+
+/**
+ * What the chains answer says: the chains with a live vault, in alphabetical order, and a testing sentence only for
+ * a chain that has a testing vault and no live one. A chain with both is a live chain, and is never named twice.
+ */
+export function chainsAnswer(vaults: readonly Pick<VaultRecord, 'chain' | 'live'>[]): string {
+  const live = alphabetical(vaults.filter((vault) => vault.live).map((vault) => vault.chain))
+  const testing = alphabetical(vaults.filter((vault) => !vault.live && !live.includes(vault.chain)).map((vault) => vault.chain))
+  const now = live.length > 0 ? `Gifts are live on ${listed(live)}.` : 'No chain is live yet.'
+  const next = testing.length > 0 ? ` ${listed(testing)} ${testing.length === 1 ? 'is' : 'are'} in testing and ${testing.length === 1 ? 'comes' : 'come'} next.` : ''
+  return `${now}${next} Every gift link names its chain, so your friend never has to pick one.`
+}
+
 /** The questions a sender asks before trusting a link with money. Answers that can change are read, not typed. */
 export function Questions() {
   const { feed } = useGiftChoice()
-  const live = VAULTS.filter((vault) => vault.live).map((vault) => vault.chain)
-  const testing = VAULTS.filter((vault) => !vault.live).map((vault) => vault.chain)
   const byChain = new Map<string, string[]>()
   if (feed.state === 'ready') {
     for (const stock of feed.stocks) byChain.set(stock.chain, [...(byChain.get(stock.chain) ?? []), stock.ticker])
@@ -88,11 +100,7 @@ export function Questions() {
           )}
         </Question>
         <Question ask="Which chains does Moi work on?">
-          <p>
-            {live.length > 0 ? `Gifts are live on ${listed(live)}.` : 'No chain is live yet.'}
-            {testing.length > 0 ? ` ${listed(testing)} ${testing.length === 1 ? 'is' : 'are'} in testing and ${testing.length === 1 ? 'comes' : 'come'} next.` : ''} Every gift link names
-            its chain, so your friend never has to pick one.
-          </p>
+          <p>{chainsAnswer(VAULTS)}</p>
         </Question>
       </div>
     </section>
