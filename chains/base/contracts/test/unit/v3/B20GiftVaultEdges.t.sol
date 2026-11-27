@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
-// B20GiftVault edge tests: reads that fail or answer out of range must fail closed, and the purchase's USDC and
-// split checks must hold even when an outside contract misbehaves in ways the honest stand-ins never do. Same
-// setup as the main suite (B20GiftVaultSetup), plus OddStock and OversizedAnswer from Mocks.sol.
+// B20GiftVault edge tests: reads that fail or answer out of range must fail closed, a caller too short of gas for
+// a read is told so rather than refused, and the purchase's USDC and split checks must hold even when an outside
+// contract misbehaves in ways the honest stand-ins never do. Same setup as the main suite (B20GiftVaultSetup),
+// plus OddStock and OversizedAnswer from Mocks.sol.
 // Does NOT cover: whether the real USDC, Aero factory or Base's precompiles can ever answer this way (the fork
 // tests in the next work order run the real ones); gas; GiftEscrow rules that do not depend on the Base hooks.
 
@@ -171,5 +172,45 @@ contract B20GiftVaultEdgesTest is B20GiftVaultSetup {
         assertGt(used, vault.RULE_READ_GAS());
         assertLt(used, vault.RULE_READ_GAS() + 100_000);
         assertEq(usdc.balanceOf(payer), USDC_FUNDING);
+    }
+
+    function _claimCall(uint256 giftId, uint256 keyPk, address recipient) internal view returns (bytes memory) {
+        uint64 deadline = _deadline();
+        (bytes memory keySig, bytes memory approval) = _claimSigs(keyPk, giftId, recipient, deadline);
+        return abi.encodeCall(GiftEscrow.claim, (giftId, recipient, keySig, approval, deadline));
+    }
+
+    /// @dev The stand-in factory answers "not created" only when handed at least 99,000 gas and burns everything
+    ///      otherwise, as a read that needs its whole cap would. Raising a claim's gas 50 at a time across the point
+    ///      where that read starts shows every outcome is RuleGasTooLow or a later step, never a refused recipient,
+    ///      until the claim pays. The gas steps calibrate themselves, because isolate mode adds the transaction's
+    ///      own intrinsic cost to every call.
+    function test_ruleReads_aStarvedCallerGetsRuleGasTooLowNeverARefusal() public {
+        uint256 cap = vault.RULE_READ_GAS();
+        Order memory o = _personalOrder(true);
+        vm.expectRevert(B20GiftVault.RuleGasTooLow.selector);
+        vm.prank(relayer);
+        vault.buyAndGift{gas: cap}(o.t, o.note, o.keyProof, o.b, o.payment, o.serverOk);
+        vm.expectRevert(B20GiftVault.RuleGasTooLow.selector);
+        vm.prank(owner);
+        vault.listToken{gas: cap}(otherStock, OTHER_TICK_SPACING);
+
+        (uint256 giftId, uint256 keyPk) = _buyPersonal();
+        bytes memory claimCall = _claimCall(giftId, keyPk, friend);
+        // GAS, PUSH3 99000, GT, PUSH1 14, JUMPI, then return one zero word; at 14, JUMPDEST and INVALID.
+        vm.etch(StdPrecompiles.B20_FACTORY_ADDRESS, hex"5a620182b811600e5760206000f35bfe");
+
+        bool starved;
+        bool paid;
+        for (uint256 sent = cap / 2; !paid; sent += 50) {
+            assertLt(sent, 10 * cap, "the claim never paid");
+            (bool ok, bytes memory ret) = address(vault).call{gas: sent}(claimCall);
+            paid = ok;
+            assertTrue(bytes4(ret) != GiftEscrow.BadRecipient.selector, "a starved read was taken as a refusal");
+            if (bytes4(ret) == B20GiftVault.RuleGasTooLow.selector) starved = true;
+        }
+        assertTrue(starved);
+        assertEq(IB20(stock).balanceOf(friend), STOCK_OUT);
+        assertEq(uint8(_state(giftId)), uint8(GiftEscrow.State.Claimed));
     }
 }

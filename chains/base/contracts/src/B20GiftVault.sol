@@ -86,6 +86,11 @@ contract B20GiftVault is GiftEscrow {
     ///         target that burns gas costs a caller at most this much per read instead of nearly all it sent.
     uint256 public constant RULE_READ_GAS = 100_000;
 
+    /// @dev The EVM forwards at most 63/64 of the gas left (EIP-150), so a rule read gets its full RULE_READ_GAS
+    ///      only when the caller holds that plus a 64th of it, plus the cost of the call itself (a cold account read
+    ///      is 2,600) and the few instructions before it. 5,000 covers that with room to spare.
+    uint256 private constant RULE_READ_GAS_FLOOR = RULE_READ_GAS + RULE_READ_GAS / 63 + 5_000;
+
     mapping(address token => int24) private _tickSpacing;
 
     /// @notice Purchases of `token` trade in Aero's USDC pool `pool`, named to the router by `tickSpacing`.
@@ -99,6 +104,7 @@ contract B20GiftVault is GiftEscrow {
     error TooLittleReceived(uint256 received, uint256 minStockOut);
     error PayInBalanceMoved(uint256 balanceBefore, uint256 balanceAfter);
     error TransferFailed();
+    error RuleGasTooLow();
 
     /// @notice Deploys the vault with its owner, first approver, service end date and starting token list.
     /// @param initialOwner Holder of the owner powers. Reverts OwnableInvalidOwner if zero.
@@ -154,9 +160,10 @@ contract B20GiftVault is GiftEscrow {
     ///      bad, used or expired authorization (V3-C16); the router's own error for too little out;
     ///      TooLittleReceived when the vault's measured stock gain is below minStockOut (V3-C3, V3-C20);
     ///      PayInBalanceMoved when the vault's USDC does not end where it began (V3-C19); the token's error or
-    ///      TransferFailed on the remainder; ZeroAmount when the stock received is less than one unit per slot.
-    ///      Emits GiftCreated and GiftBought, whose amountIn is the USDC actually spent after any unspent part
-    ///      went back to the payer.
+    ///      TransferFailed on the remainder; ZeroAmount when the stock received is less than one unit per slot;
+    ///      RuleGasTooLow when the caller left too little gas for a token, Policy Registry or factory rule read
+    ///      to get its full RULE_READ_GAS. Emits GiftCreated and GiftBought, whose amountIn is the USDC actually
+    ///      spent after any unspent part went back to the payer.
     function buyAndGift(
         GiftTerms calldata t,
         bytes calldata note,
@@ -176,8 +183,8 @@ contract B20GiftVault is GiftEscrow {
     /// @param tickSpacing The tick spacing that names the token's USDC pool to Aero's router.
     /// @dev Only the owner. Reverts BadTickSpacing unless tickSpacing is above zero; NoPool unless Aero's factory
     ///      reports a pool for (USDC, token, tickSpacing), read fail closed; then ZeroAddress, AlreadyListed,
-    ///      NotStockToken (USDC, or anything that is not a created B20 ASSET token) or TooManyTokens. Emits
-    ///      TokenListed and PoolListed.
+    ///      NotStockToken (USDC, or anything that is not a created B20 ASSET token) or TooManyTokens; RuleGasTooLow
+    ///      when the caller left too little gas for the factory reads. Emits TokenListed and PoolListed.
     function listToken(address token, int24 tickSpacing) external nonReentrant onlyOwner {
         _listWithPool(token, tickSpacing);
     }
@@ -350,9 +357,8 @@ contract B20GiftVault is GiftEscrow {
         // The constructor lists its starting tokens in a loop, and one bad token must fail the deploy.
         // forge-lint: disable-start(require-revert-in-loop)
         if (tickSpacing <= 0) revert BadTickSpacing();
-        (bool ok, uint256 pool) = _readWord(
-            CL_FACTORY, abi.encodeCall(IAeroCLFactory.getPool, (USDC, token, tickSpacing)), RULE_READ_GAS
-        );
+        (bool ok, uint256 pool) =
+            _readRule(CL_FACTORY, abi.encodeCall(IAeroCLFactory.getPool, (USDC, token, tickSpacing)));
         if (!ok || pool == 0 || pool > type(uint160).max) revert NoPool();
         // forge-lint: disable-end(require-revert-in-loop)
         _list(token);
@@ -402,28 +408,25 @@ contract B20GiftVault is GiftEscrow {
     function _isAssetB20(address token) private view returns (bool) {
         if (bytes20(token)[10] != bytes1(uint8(IB20Factory.B20Variant.ASSET))) return false;
         (bool ok, uint256 shaped) =
-            _readWord(StdPrecompiles.B20_FACTORY_ADDRESS, abi.encodeCall(IB20Factory.isB20, (token)), RULE_READ_GAS);
+            _readRule(StdPrecompiles.B20_FACTORY_ADDRESS, abi.encodeCall(IB20Factory.isB20, (token)));
         if (!ok || shaped != 1) return false;
         uint256 created;
-        (ok, created) = _readWord(
-            StdPrecompiles.B20_FACTORY_ADDRESS, abi.encodeCall(IB20Factory.isB20Initialized, (token)), RULE_READ_GAS
-        );
+        (ok, created) =
+            _readRule(StdPrecompiles.B20_FACTORY_ADDRESS, abi.encodeCall(IB20Factory.isB20Initialized, (token)));
         return ok && created == 1;
     }
 
     /// @dev The address prefix alone would also catch ordinary accounts, so the factory's liveness answer decides.
     ///      Fails closed: an unreadable answer counts as a live token.
     function _isLiveB20(address account) private view returns (bool) {
-        (bool ok, uint256 created) = _readWord(
-            StdPrecompiles.B20_FACTORY_ADDRESS, abi.encodeCall(IB20Factory.isB20Initialized, (account)), RULE_READ_GAS
-        );
+        (bool ok, uint256 created) =
+            _readRule(StdPrecompiles.B20_FACTORY_ADDRESS, abi.encodeCall(IB20Factory.isB20Initialized, (account)));
         return !ok || created != 0;
     }
 
     /// @dev Fail closed: true only when the token answers exactly "not paused" for TRANSFER.
     function _transfersOpen(address token) private view returns (bool) {
-        (bool ok, uint256 paused) =
-            _readWord(token, abi.encodeCall(IB20.isPaused, (IB20.PausableFeature.TRANSFER)), RULE_READ_GAS);
+        (bool ok, uint256 paused) = _readRule(token, abi.encodeCall(IB20.isPaused, (IB20.PausableFeature.TRANSFER)));
         return ok && paused == 0;
     }
 
@@ -431,15 +434,25 @@ contract B20GiftVault is GiftEscrow {
     ///      which covers any list type, composites and inverted ids. True only when both reads return one
     ///      well-formed word and the answer is exactly true. Never reverts.
     function _authorized(address token, bytes32 scope, address account) private view returns (bool) {
-        (bool ok, uint256 policy) = _readWord(token, abi.encodeCall(IB20.policyId, (scope)), RULE_READ_GAS);
+        (bool ok, uint256 policy) = _readRule(token, abi.encodeCall(IB20.policyId, (scope)));
         if (!ok || policy > type(uint64).max) return false;
         uint256 answer;
-        (ok, answer) = _readWord(
+        (ok, answer) = _readRule(
             StdPrecompiles.POLICY_REGISTRY_ADDRESS,
             // forge-lint: disable-next-line(unsafe-typecast)
-            abi.encodeCall(IPolicyRegistry.isAuthorized, (uint64(policy), account)),
-            RULE_READ_GAS
+            abi.encodeCall(IPolicyRegistry.isAuthorized, (uint64(policy), account))
         );
         return ok && answer == 1;
+    }
+
+    /// @dev Every token, Policy Registry and factory rule read goes through here, capped at RULE_READ_GAS. A read
+    ///      handed less than that could fail for want of gas alone and be taken as a refusal, so a caller that
+    ///      leaves too little is refused with its own error instead, never BadRecipient, NoPool, NotStockToken,
+    ///      SenderNotAllowed or VaultCannotHoldAndSend.
+    function _readRule(address target, bytes memory data) private view returns (bool ok, uint256 word) {
+        // The constructor's listing loop reaches this too, and a starved read there must fail the deploy.
+        // forge-lint: disable-next-line(require-revert-in-loop)
+        if (gasleft() < RULE_READ_GAS_FLOOR) revert RuleGasTooLow();
+        return _readWord(target, data, RULE_READ_GAS);
     }
 }
