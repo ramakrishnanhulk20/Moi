@@ -1,0 +1,109 @@
+{
+  "buyNonce": "0xe10f3fa0d0a7fc628d5fce1dd9548e79c9665f0ed31c03420338d0b6f018a73b",
+  "buyNonceFormula": "keccak256(abi.encode(keccak256(\"Moi.buy.v3\"), chainId, vault, termsHash, amountIn, minStockOut, uint64 deadline))",
+  "chainId": "8453",
+  "digests": {
+    "approval": "0xf45397a7eaf553a8024ac52ae07f608b3887020237d07f231d90ab0dd228773e",
+    "claim": "0x755f2204faaff0c5638b35cca8dce8b158046e18177846904f66bb37a74e702a",
+    "decline": "0x26abcd9d79fddb4465a292f08cbcbbc5c6d7242fc00de4c4e0e83d2a3a2b941d",
+    "keyProof": "0xf43aceb127511d0119addf959470f9d75197b9def569ff88a1728023f0046547",
+    "receiveWithAuthorization": "0x78a689a90fa95416398ec6ab96d12fe079c169848f866cf5007e525a83845c01",
+    "serverOk": "0xe7671305db7c49634bbd3f03b3f161007595fc341a1c14b63ea98c095ef2d9b4"
+  },
+  "domains": {
+    "moi": {
+      "chainId": "8453",
+      "name": "Moi",
+      "separator": "0x018aa815c2bf4af97c807787eef6e37e74d94722bb825c0d16497682b948e741",
+      "verifyingContract": "0x7a3B6D2f5C1e8A4D9B0C6e2f1A5D8c3b7E9f4a21",
+      "version": "3"
+    },
+    "usdc": {
+      "chainId": "8453",
+      "name": "USD Coin",
+      "separator": "0x02fa7265e7c5d81118673727957699e4d68f74cd74b7db77da710fe8a2c7834f",
+      "verifyingContract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      "version": "2"
+    }
+  },
+  "inputs": {
+    "amountIn": "5000000",
+    "approvalDeadline": "1795000600",
+    "deadline": "1795000300",
+    "giftId": "42",
+    "minStockOut": "3300000",
+    "note": "0x666f7220796f752c2066726f6d204d6f69",
+    "noteHash": "0x4e681b2034e9cc7cc94a1d952b2a3521673469bad723045fe2b0248b2ff6cc7a",
+    "payer": "0x0376AAc07Ad725E01357B1725B5ceC61aE10473c",
+    "recipient": "0x2FbE5d18a830ABF220ccf3c4E74253Ef91496B41",
+    "route": "0x0000000000000000000000000000000000000000000000000000000000000000",
+    "terms": {
+      "claimKey": "0x35b1Ba3B702f9986CF4B7c471Aa1D528409Db1A4",
+      "expiry": "1795604800",
+      "gateMin": "100000000",
+      "gateToken": "0xb2000000000000000000001e800a7f5189430cD0",
+      "opensAt": "1795000000",
+      "slots": "3",
+      "token": "0xb20000000000000000000078ee7ce2fE4908108C"
+    },
+    "validAfter": "0"
+  },
+  "publicTestKeys": {
+    "approver": {
+      "address": "0xdF783e56F17E5dF0913cdDd007083ac4E441547a",
+      "privateKey": "0x000000000000000000000000000000000000000000000000000000000000a770"
+    },
+    "claimKey": {
+      "address": "0x35b1Ba3B702f9986CF4B7c471Aa1D528409Db1A4",
+      "privateKey": "0x000000000000000000000000000000000000000000000000000000000000c1a1"
+    },
+    "note": "Public test keys for these vectors only. Never fund their addresses.",
+    "payer": {
+      "address": "0x0376AAc07Ad725E01357B1725B5ceC61aE10473c",
+      "privateKey": "0x0000000000000000000000000000000000000000000000000000000000000b0b"
+    },
+    "recipient": {
+      "address": "0x2FbE5d18a830ABF220ccf3c4E74253Ef91496B41",
+      "privateKey": "0x000000000000000000000000000000000000000000000000000000000000f00d"
+    }
+  },
+  "signatures": {
+    "approval": {
+      "signature": "0x94aa6b9de821877950b859d8de0fa19c8318db0c7f53089a9bd5ab3364d3cb131efc073f07b1da93fc14ce009d76466d7edc63ff898ef3d127e13f90cd4474071c",
+      "signer": "0xdF783e56F17E5dF0913cdDd007083ac4E441547a"
+    },
+    "claim": {
+      "signature": "0xf5ed30aae737469e65ff2138b47e8e15fdff3bd98928fc38676782c7613e73c65f61a46da1af6687fdbe32a14dcb7f2b444cd03178de71324504501827ee69d51b",
+      "signer": "0x35b1Ba3B702f9986CF4B7c471Aa1D528409Db1A4"
+    },
+    "decline": {
+      "signature": "0x1b8ad2a444ae5a86d0cc0491cc1b0018f8f0e29fd696d77f048889b6adeb9ef43abbd92cd98917c99d388e89d430798faafb2fce6eb0357ebee39f33f2eb5a431c",
+      "signer": "0x35b1Ba3B702f9986CF4B7c471Aa1D528409Db1A4"
+    },
+    "keyProof": {
+      "signature": "0x78b2c432cefa90ed489525150877079049ff95118644ce8a3fc0a724dd01b54d64193e431c9d0f8f4c0111da98e00a36e2f48649f5b7f858d132735752f9e1171c",
+      "signer": "0x35b1Ba3B702f9986CF4B7c471Aa1D528409Db1A4"
+    },
+    "receiveWithAuthorization": {
+      "signature": "0x41ae9a09fa7522e79378b77aa92fc46a1da70281f39995adbf9ba3696cbcffde24b48745fc40225656d5be17a5c16095cbd20e3db3b1c6d7092e833b9e71321b1c",
+      "signer": "0x0376AAc07Ad725E01357B1725B5ceC61aE10473c"
+    },
+    "serverOk": {
+      "signature": "0xec624941ff5dc3e8142cdff18b53ee5880e5611a70cdcc8424fe9ccd20691c6d179553dfb708c4f1f9c96cc31f9cd1e2f174d81530d2bcc30ae3e1768ff6d08b1b",
+      "signer": "0xdF783e56F17E5dF0913cdDd007083ac4E441547a"
+    }
+  },
+  "termsHash": "0x4ea0dd9f06ec5df41c979cedae3ced7c2b4174d0ef1a9463f07edfae1d65196e",
+  "typeStrings": {
+    "Approval": "Approval(uint256 giftId,address recipient,uint64 deadline)",
+    "Claim": "Claim(uint256 giftId,address recipient)",
+    "Decline": "Decline(uint256 giftId)",
+    "EIP712Domain": "EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)",
+    "GiftTerms": "GiftTerms(address token,uint32 slots,uint64 opensAt,uint64 expiry,address gateToken,uint256 gateMin,bytes32 noteHash,address claimKey)",
+    "KeyProof": "KeyProof(address sender)",
+    "ReceiveWithAuthorization": "ReceiveWithAuthorization(address from,address to,uint256 value,uint256 validAfter,uint256 validBefore,bytes32 nonce)",
+    "ServerOk": "ServerOk(address sender,bytes32 terms,uint256 amountIn,uint256 minStockOut,bytes32 route,uint64 deadline)"
+  },
+  "usdc": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+  "vault": "0x7a3B6D2f5C1e8A4D9B0C6e2f1A5D8c3b7E9f4a21"
+}

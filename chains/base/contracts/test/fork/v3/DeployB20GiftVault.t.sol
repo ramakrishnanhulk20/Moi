@@ -1,0 +1,223 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.30;
+
+// The rehearsal of the Base mainnet deploy of B20GiftVault. It runs script/DeployB20GiftVault.s.sol's own run() on
+// a copy of Base mainnet at the latest block, with the ten launch stocks from deployments/base-launch-stocks.json at
+// tick spacing 10 and stand-in owner and approver addresses passed through the same environment names the real
+// deploy reads, then checks what it made against the real Aero factory. Run from chains/base/contracts:
+//   FOUNDRY_PROFILE=denim base-forge test --fork-url https://mainnet.base.org \
+//     --match-path test/fork/v3/DeployB20GiftVault.t.sol -vv
+// Does NOT cover: the real deploying key, which no test holds; forge's own sending of the transaction, its fee and
+// the L1 data fee; explorer verification; gifts, purchases and claims on the deployed vault (the other v3 fork
+// suites and the live simulation cover those); anything on the chain after the fork block.
+
+import {Test, console} from "forge-std/Test.sol";
+import {Vm} from "forge-std/Vm.sol";
+import {GiftEscrow} from "@moi/vault-core/GiftEscrow.sol";
+import {B20GiftVault, IAeroCLFactory} from "../../../src/B20GiftVault.sol";
+import {DeployB20GiftVault} from "../../../script/DeployB20GiftVault.s.sol";
+
+contract DeployB20GiftVaultForkTest is Test {
+    address internal constant USDC = 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913;
+    address internal constant ROUTER = 0x9Ee35Bf1bd69a03c6F0393582030fCe8Bb93D418;
+    address internal constant CL_FACTORY = 0x9CB220581b91b0C83223012FE69688b92aD07a76;
+    /// @dev Every launch stock's pool uses 10 (chains/base/core/src/stocks.ts); the tests check the factory agrees.
+    int24 internal constant TICK_SPACING = 10;
+    /// @dev 30 June 2027 23:59:59 UTC, the decided service end. Fixed, so every test writes the same environment
+    ///      values and tests running side by side cannot disturb each other.
+    uint64 internal constant SERVICE_END = 1_814_399_999;
+    string internal constant LAUNCH_LIST = "/deployments/base-launch-stocks.json";
+
+    DeployB20GiftVault internal script;
+    B20GiftVault internal vault;
+    address internal owner = makeAddr("moi v3 base deploy owner");
+    address internal approver = makeAddr("moi v3 base deploy approver");
+    address[] internal tokens;
+    address[] internal pools;
+    string[] internal tickers;
+    mapping(address token => address pool) internal poolListedFor;
+
+    function setUp() public {
+        assertEq(block.chainid, 8453, "run with --fork-url pointing at Base mainnet");
+        string memory list = vm.readFile(string.concat(vm.projectRoot(), LAUNCH_LIST));
+        assertEq(vm.parseJsonUint(list, ".chainId"), 8453);
+        tokens = vm.parseJsonAddressArray(list, ".tokens");
+        pools = vm.parseJsonAddressArray(list, ".pools");
+        tickers = vm.parseJsonStringArray(list, ".tickers");
+        assertEq(tokens.length, 10);
+        assertEq(pools.length, 10);
+
+        vm.setEnv("OWNER", vm.toString(owner));
+        vm.setEnv("APPROVER", vm.toString(approver));
+        vm.setEnv("SERVICE_END", vm.toString(uint256(SERVICE_END)));
+        vm.setEnv("TOKENS", _joinedTokens());
+        vm.setEnv("TICK_SPACINGS", _joinedSpacings());
+        script = new DeployB20GiftVault();
+
+        vm.recordLogs();
+        vault = script.run();
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        for (uint256 i = 0; i < logs.length; ++i) {
+            if (logs[i].emitter == address(vault) && logs[i].topics[0] == B20GiftVault.PoolListed.selector) {
+                (, address pool) = abi.decode(logs[i].data, (int24, address));
+                poolListedFor[address(uint160(uint256(logs[i].topics[1])))] = pool;
+            }
+        }
+    }
+
+    function _joinedTokens() internal view returns (string memory joined) {
+        for (uint256 i = 0; i < tokens.length; ++i) {
+            joined = string.concat(joined, i == 0 ? "" : ",", vm.toString(tokens[i]));
+        }
+    }
+
+    function _joinedSpacings() internal view returns (string memory joined) {
+        for (uint256 i = 0; i < tokens.length; ++i) {
+            joined = string.concat(joined, i == 0 ? "" : ",", vm.toString(TICK_SPACING));
+        }
+    }
+
+    function _config() internal view returns (DeployB20GiftVault.Config memory) {
+        return script.readConfig();
+    }
+
+    function test_immutablesAreTheMainnetAddresses() public view {
+        assertEq(vault.USDC(), USDC, "Circle's USDC");
+        assertEq(vault.ROUTER(), ROUTER, "Aero's SwapRouter");
+        assertEq(vault.CL_FACTORY(), CL_FACTORY, "Aero's CLFactory");
+        assertGt(USDC.code.length, 0, "USDC is live");
+        assertGt(ROUTER.code.length, 0, "the router is live");
+        assertGt(CL_FACTORY.code.length, 0, "the factory is live");
+        (, string memory name, string memory version, uint256 chainId, address verifying,,) = vault.eip712Domain();
+        assertEq(name, "Moi");
+        assertEq(version, "3");
+        assertEq(chainId, 8453);
+        assertEq(verifying, address(vault));
+    }
+
+    function test_everyListedTokenHasThePoolTheFactoryReports() public view {
+        address[] memory listed = vault.listedTokens();
+        assertEq(listed.length, 10);
+        for (uint256 i = 0; i < 10; ++i) {
+            address token = tokens[i];
+            assertEq(listed[i], token, "listed in the order given");
+            assertTrue(vault.isListed(token));
+            assertEq(vault.tickSpacingOf(token), TICK_SPACING, tickers[i]);
+            address reported = IAeroCLFactory(CL_FACTORY).getPool(USDC, token, vault.tickSpacingOf(token));
+            assertEq(reported, pools[i], string.concat(tickers[i], ": the factory reports the launch list's pool"));
+            assertEq(poolListedFor[token], reported, string.concat(tickers[i], ": PoolListed named that pool"));
+            assertEq(vault.liabilities(token), 0, "the vault starts owing nothing");
+        }
+        assertFalse(vault.isListed(USDC));
+    }
+
+    function test_ownerAndApproverAsGiven() public view {
+        assertEq(vault.owner(), owner);
+        assertEq(vault.pendingOwner(), address(0), "no ownership transfer waiting");
+        assertEq(vault.approver(), approver);
+        (address next, uint64 effectiveAt) = vault.pendingApprover();
+        assertEq(next, address(0), "no approver change waiting");
+        assertEq(effectiveAt, 0);
+        assertFalse(vault.approverStopped());
+        assertFalse(vault.paused());
+        assertEq(vault.nextGiftId(), 1);
+    }
+
+    function test_serviceEndAsGiven_andOwnershipNotRenounceable() public {
+        assertEq(vault.serviceEnd(), SERVICE_END);
+        vm.prank(owner);
+        vm.expectRevert(GiftEscrow.RenounceDisabled.selector);
+        vault.renounceOwnership();
+        address stranger = makeAddr("moi v3 base deploy stranger");
+        vm.prank(stranger);
+        vm.expectRevert(GiftEscrow.RenounceDisabled.selector);
+        vault.renounceOwnership();
+        assertEq(vault.owner(), owner, "still owned");
+    }
+
+    /// @dev Each refusal comes from checkConfig or checkDeployed, which run inside forge's simulation, before
+    ///      anything is broadcast. The configurations are built in memory, so no test changes the environment.
+    function test_scriptRefusesABadConfigBeforeBroadcast() public {
+        DeployB20GiftVault.Config memory c = _config();
+        c.approver = owner;
+        vm.expectRevert(DeployB20GiftVault.ApproverIsOwner.selector);
+        script.checkConfig(c);
+
+        c = _config();
+        c.owner = address(0);
+        vm.expectRevert(DeployB20GiftVault.OwnerIsZero.selector);
+        script.checkConfig(c);
+
+        c = _config();
+        c.approver = address(0);
+        vm.expectRevert(DeployB20GiftVault.ApproverIsZero.selector);
+        script.checkConfig(c);
+
+        c = _config();
+        c.serviceEnd = SERVICE_END * 1000;
+        vm.expectRevert(abi.encodeWithSelector(DeployB20GiftVault.ServiceEndTooFar.selector, c.serviceEnd));
+        script.checkConfig(c);
+
+        c = _config();
+        c.serviceEnd = uint64(block.timestamp);
+        vm.expectRevert(abi.encodeWithSelector(DeployB20GiftVault.ServiceEndNotInFuture.selector, c.serviceEnd));
+        script.checkConfig(c);
+
+        c = _config();
+        c.tokens = new address[](0);
+        c.tickSpacings = new int24[](0);
+        vm.expectRevert(DeployB20GiftVault.NoTokens.selector);
+        script.checkConfig(c);
+
+        c = _config();
+        c.tickSpacings = new int24[](9);
+        vm.expectRevert(abi.encodeWithSelector(DeployB20GiftVault.LengthMismatch.selector, 10, 9));
+        script.checkConfig(c);
+
+        // Aero enables no tick spacing 7, so it names no NVDAc pool and a spacing mistyped as 7 is refused before
+        // the deploy. NVDAc does have thin pools at 1 and 50, which this check alone would accept.
+        c = _config();
+        c.tickSpacings[6] = 7;
+        assertEq(IAeroCLFactory(CL_FACTORY).getPool(USDC, tokens[6], 7), address(0));
+        vm.expectRevert(abi.encodeWithSelector(DeployB20GiftVault.NoPool.selector, tokens[6], int24(7)));
+        script.checkConfig(c);
+
+        c = _config();
+        c.tokens[3] = owner;
+        vm.expectRevert(abi.encodeWithSelector(DeployB20GiftVault.NoPool.selector, owner, TICK_SPACING));
+        script.checkConfig(c);
+
+        c = _config();
+        vm.chainId(84532);
+        vm.expectRevert(abi.encodeWithSelector(DeployB20GiftVault.UnsupportedChain.selector, 84532));
+        script.checkConfig(c);
+        vm.chainId(8453);
+
+        c = _config();
+        c.approver = makeAddr("moi v3 base deploy someone else");
+        vm.expectRevert(abi.encodeWithSelector(DeployB20GiftVault.DeployedVaultMismatch.selector, "approver"));
+        script.checkDeployed(vault, c);
+
+        c = _config();
+        c.tickSpacings[0] = 100;
+        vm.expectRevert(abi.encodeWithSelector(DeployB20GiftVault.DeployedVaultMismatch.selector, "tickSpacingOf"));
+        script.checkDeployed(vault, c);
+    }
+
+    /// @dev The line for the deploy packet: the ten launch stocks this file proves, with placeholders for the rest.
+    function test_printsTheBroadcastCommand() public view {
+        string memory line = string.concat(
+            "OWNER=<OWNER_ADDRESS> APPROVER=<APPROVER_ADDRESS> SERVICE_END=",
+            vm.toString(uint256(SERVICE_END)),
+            " TOKENS=",
+            _joinedTokens(),
+            " TICK_SPACINGS=",
+            _joinedSpacings(),
+            " FOUNDRY_PROFILE=denim ~/.foundry/bin/base-forge script script/DeployB20GiftVault.s.sol:DeployB20GiftVault",
+            " --rpc-url base --broadcast --slow --private-key <DEPLOYER_KEY>"
+        );
+        console.log("broadcast, run from chains/base/contracts:");
+        console.log(line);
+        assertEq(vault.listedTokens().length, 10);
+    }
+}
