@@ -2,7 +2,7 @@ import 'server-only'
 import { swapRouterAbi } from '@moi/base/abi/aero'
 import { giftVaultAbi } from '@moi/base/abi/giftVault'
 import { AERO_SWAP_ROUTER, BASE_USDC } from '@moi/base/aero'
-import { withoutBuilderCode } from '@moi/base/builderCode'
+import { carriesBuilderCode, withoutBuilderCode } from '@moi/base/builderCode'
 import { clientAddressKeys } from '@moi/base/clientAddress'
 import { loadMainnetDeployment } from '@moi/base/deployment'
 import { loadStoreEnv } from '@moi/base/env'
@@ -10,7 +10,7 @@ import { BoundedFetchError, boundedFetch } from '@moi/base/http'
 import { checkLimits, makeLimiters, type Limiters } from '@moi/base/ratelimit'
 import { stockByToken } from '@moi/base/stocks'
 import { makeStore, type Store } from '@moi/base/store'
-import { decodeFunctionData, encodeFunctionData, erc20Abi, getAddress, isAddress, isAddressEqual, zeroAddress, type Abi, type Address, type Hex } from 'viem'
+import { decodeFunctionData, encodeFunctionData, erc20Abi, getAddress, hexToString, isAddress, isAddressEqual, zeroAddress, type Abi, type Address, type Hex } from 'viem'
 import { entryPoint06Address } from 'viem/account-abstraction'
 import { MAX_BODY_BYTES, readJsonBody, refusal } from './http.ts'
 import type { PlatformMeta } from './platform.ts'
@@ -292,15 +292,49 @@ function callBody<const abi extends Abi>(abi: abi, call: WalletCall) {
   return body === undefined ? undefined : strictDecode(abi, body)
 }
 
+const ATTRIBUTION_MARKER = '8021'.repeat(8)
+// Every byte a wallet adds is call data Moi's gas credit pays for. Moi's own suffix is 29 bytes, which leaves
+// room for a wallet's code or two merged into it, and no more.
+const MAX_WALLET_SUFFIX_BYTES = 64
+// Schema 0 frames the codes with their one-byte length, the one-byte schema id and the 16-byte marker.
+const SUFFIX_FRAME_BYTES = 18
+// ERC-8021 codes are ASCII and never hold the comma between them. Printable characters only and no empty code,
+// so whatever ox reads as Moi's code was written as exactly that.
+const SUFFIX_CODES = /^[\x21-\x2b\x2d-\x7e]+(?:,[\x21-\x2b\x2d-\x7e]+)*$/
+
+/**
+ * `callData` without the one ERC-8021 suffix a wallet writes after the batch when Moi asks for its Builder Code,
+ * or `callData` unchanged when it does not end with one. The suffix is read by its structure, not matched as
+ * fixed bytes, because a wallet may merge its own code into it: schema 0, at most 64 bytes in all, printable
+ * codes, and ox must read Moi's code from exactly those bytes. Anything else stays in place, where the exact
+ * decode refuses it (C48). A gift's batch always ends in the zero padding after createGift's data, so a suffix
+ * found here was added after the batch and is never part of it.
+ */
+function withoutWalletSuffix(callData: Hex): Hex {
+  if (!DATA.test(callData)) return callData
+  const hex = callData.slice(2).toLowerCase()
+  const marker = hex.length - ATTRIBUTION_MARKER.length
+  if (marker < 4 || hex.slice(marker) !== ATTRIBUTION_MARKER || hex.slice(marker - 2, marker) !== '00') return callData
+  const codesBytes = Number.parseInt(hex.slice(marker - 4, marker - 2), 16)
+  const suffixBytes = codesBytes + SUFFIX_FRAME_BYTES
+  if (suffixBytes > MAX_WALLET_SUFFIX_BYTES || suffixBytes * 2 > hex.length) return callData
+  const cut = hex.length - suffixBytes * 2
+  const suffix: Hex = `0x${hex.slice(cut)}`
+  if (!SUFFIX_CODES.test(hexToString(`0x${hex.slice(cut, cut + codesBytes * 2)}`)) || !carriesBuilderCode(suffix)) return callData
+  return `0x${hex.slice(0, cut)}`
+}
+
 /**
  * Why `callData` is not a Moi gift sent by `sender`, or undefined when it is: the smart wallet's executeBatch
  * with exactly four calls, each with no ETH and each call's data ending with Moi's Builder Code, in this order:
  * USDC's approve to Aero's router; the router's exactInputSingle from USDC into a launch stock, paid out to the
  * sender; that stock's approve to Moi's vault; and the vault's createGift of that stock. Every call is held to
- * its exact encoding, so nothing can be slipped in before the Builder Code or after the batch.
+ * its exact encoding, so nothing can be slipped in before the Builder Code or after the batch. The one addition
+ * allowed is a single ERC-8021 suffix after the batch, at most 64 bytes, naming Moi's code (withoutWalletSuffix):
+ * that is where Base reads a user operation's Builder Code, and only the wallet can write it.
  */
 export function giftFault(callData: Hex, sender: Address, vault: Address): GiftFault | undefined {
-  const batch = strictDecode(smartWalletAbi, callData)
+  const batch = strictDecode(smartWalletAbi, withoutWalletSuffix(callData))
   if (batch === undefined) return 'not_execute_batch'
   const [calls] = batch.args
   if (calls.length !== 4) return 'call_count'

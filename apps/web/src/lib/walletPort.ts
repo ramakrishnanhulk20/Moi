@@ -1,3 +1,4 @@
+import { DATA_SUFFIX } from '@moi/base/builderCode'
 import type { ConnectedWallet } from '@privy-io/react-auth'
 import { createWalletClient, custom, getAddress, type Address, type EIP1193Provider, type Hex, type Log } from 'viem'
 import { base, baseSepolia } from 'viem/chains'
@@ -55,12 +56,19 @@ export async function openWallet(wallet: ConnectedWallet, chainId: number, optio
     },
     async sendBatch(calls, accepted): Promise<BatchLanding> {
       // All or nothing is required, not preferred: a wallet that cannot promise it must refuse.
+      // Base credits a batch only by the Builder Code at the very end of the transaction input or the user
+      // operation's call data, and only the wallet writes those bytes, so it is asked to. Optional, because a
+      // wallet that does not know the capability must still send. Each call keeps its own suffix too: Moi's
+      // checks and the paymaster read it there.
       const { id } = await client.sendCalls({
         account: address,
         chain,
         calls: calls.map(({ to, data }) => ({ to, data })),
         forceAtomic: true,
-        ...(paymasterUrl === undefined || paymasterUrl === '' ? {} : { capabilities: { paymasterService: { url: paymasterUrl } } }),
+        capabilities: {
+          dataSuffix: { value: DATA_SUFFIX, optional: true },
+          ...(paymasterUrl === undefined || paymasterUrl === '' ? {} : { paymasterService: { url: paymasterUrl } }),
+        },
       })
       accepted()
       try {

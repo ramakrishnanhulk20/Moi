@@ -1,7 +1,9 @@
-// Not covered here: a real passkey wallet, Privy's connect list, the live paymaster route, or the page itself.
-// These tests prove the parts that decide what the newcomer sees and what the wallet is asked: the three-step
-// checklist, the reading of the server's sponsor answer, the rule for when Moi's paymaster is handed to a
-// wallet, and that the wallet port adds the paymaster capability to a batch only when it is given one.
+// Not covered here: a real passkey wallet, Privy's connect list, the live paymaster route, the page itself, or
+// whether a real wallet honours the Builder Code capability. These tests prove the parts that decide what the
+// newcomer sees and what the wallet is asked: the three-step checklist, the reading of the server's sponsor
+// answer, the rule for when Moi's paymaster is handed to a wallet, and that the wallet port asks for Moi's
+// Builder Code on every batch and adds the paymaster capability only when it is given one.
+import { DATA_SUFFIX, withBuilderCode } from '@moi/base/builderCode'
 import type { ConnectedWallet } from '@privy-io/react-auth'
 import type { Address, Hex } from 'viem'
 import { describe, expect, it } from 'vitest'
@@ -118,9 +120,16 @@ describe('when Moi pays the fee', () => {
   })
 })
 
-describe('the wallet port and the paymaster', () => {
+describe('the wallet port, the paymaster and the Builder Code', () => {
   const ADDRESS: Address = '0x1111111111111111111111111111111111111111'
-  const CALL = { to: '0x2222222222222222222222222222222222222222' as Address, data: '0xdeadbeef' as Hex, gas: 100_000n }
+  // Two calls as the send flow hands them over, each already ending with Moi's Builder Code.
+  const CALLS = [
+    { to: '0x2222222222222222222222222222222222222222' as Address, data: withBuilderCode('0xdeadbeef'), gas: 100_000n },
+    { to: '0x3333333333333333333333333333333333333333' as Address, data: withBuilderCode('0x095ea7b3'), gas: 60_000n },
+  ]
+  // The 29 bytes Base's dashboard shows as Moi's encoded Builder Code, written out so any change to them shows.
+  const SUFFIX: Hex = '0x62635f703231616d6d317a0b0080218021802180218021802180218021'
+  const PAYMASTER = 'https://moi.example/api/base/paymaster'
   const HASH: Hex = '0x00000000000000000000000000000000000000000000000000000000000000c3'
 
   type Request = Readonly<{ method: string; params: unknown }>
@@ -151,7 +160,7 @@ describe('the wallet port and the paymaster', () => {
     const requests: Request[] = []
     const port = await openWallet(fakeWallet(requests), 8453, options)
     let accepted = 0
-    const landing = await port.sendBatch([CALL], () => {
+    const landing = await port.sendBatch(CALLS, () => {
       accepted += 1
     })
     expect(landing.kind).toBe('landed')
@@ -161,21 +170,25 @@ describe('the wallet port and the paymaster', () => {
     return (sends[0]?.params as Record<string, unknown>[])[0] as Record<string, unknown>
   }
 
-  it('adds the paymaster capability to the batch when it is given a paymaster address', async () => {
-    const sent = await sentWith({ paymasterUrl: 'https://moi.example/api/base/paymaster' })
-    expect(sent.capabilities).toEqual({ paymasterService: { url: 'https://moi.example/api/base/paymaster' } })
+  it('asks the wallet to end the batch with the Builder Code, optionally, beside the paymaster it is given', async () => {
+    expect(DATA_SUFFIX).toBe(SUFFIX)
+    const sent = await sentWith({ paymasterUrl: PAYMASTER })
+    expect(sent.capabilities).toEqual({ dataSuffix: { value: SUFFIX, optional: true }, paymasterService: { url: PAYMASTER } })
     expect(sent.atomicRequired).toBe(true)
     expect(sent.from).toBe(ADDRESS)
-    expect(sent.calls).toHaveLength(1)
   })
 
-  it('sends the batch with no capabilities when it is given none', async () => {
-    expect((await sentWith()).capabilities).toBeUndefined()
-    expect((await sentWith({})).capabilities).toBeUndefined()
-    expect((await sentWith({ paymasterUrl: undefined })).capabilities).toBeUndefined()
+  it('asks for the Builder Code alone when it is given no paymaster, or an empty address', async () => {
+    for (const options of [undefined, {}, { paymasterUrl: undefined }, { paymasterUrl: '' }]) {
+      expect((await sentWith(options)).capabilities).toEqual({ dataSuffix: { value: SUFFIX, optional: true } })
+    }
   })
 
-  it('treats an empty paymaster address as none', async () => {
-    expect((await sentWith({ paymasterUrl: '' })).capabilities).toBeUndefined()
+  it('hands over every call exactly as built, with its own Builder Code once and nothing added', async () => {
+    for (const options of [undefined, { paymasterUrl: PAYMASTER }]) {
+      const calls = (await sentWith(options)).calls as ReadonlyArray<{ to: Address; data: Hex }>
+      expect(calls).toEqual(CALLS.map(({ to, data }) => ({ to, data })))
+      for (const call of calls) expect(call.data.split(SUFFIX.slice(2))).toHaveLength(2)
+    }
   })
 })

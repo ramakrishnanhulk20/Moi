@@ -1,17 +1,19 @@
 // Not covered here: Coinbase's real paymaster, a real passkey wallet, the live store and its Lua scripts (the
-// fake store below runs a copy of each in TypeScript), Coinbase's own allowlist, and whether a sender really is
-// a Coinbase Smart Wallet, which the route does not check. These tests hold the route to its rules with stand-ins
-// for the upstream, the store and the rate limiter: what is forwarded, what is refused before anything leaves
-// the server, how the daily limits count, and that the upstream's URL is never shown.
+// fake store below runs a copy of each in TypeScript), Coinbase's own allowlist, whether a sender really is a
+// Coinbase Smart Wallet, which the route does not check, and how a live wallet writes its Builder Code suffix
+// beyond the one suffix recorded from the chain. These tests hold the route to its rules with stand-ins for the
+// upstream, the store and the rate limiter: what is forwarded, what is refused before anything leaves the
+// server, the one suffix a wallet may add after the batch, how the daily limits count, and that the upstream's
+// URL is never shown.
 import { swapRouterAbi } from '@moi/base/abi/aero'
 import { AERO_SWAP_ROUTER, BASE_USDC } from '@moi/base/aero'
-import { withBuilderCode, withoutBuilderCode } from '@moi/base/builderCode'
+import { DATA_SUFFIX, withBuilderCode, withoutBuilderCode } from '@moi/base/builderCode'
 import { loadMainnetDeployment } from '@moi/base/deployment'
 import type { Limiters } from '@moi/base/ratelimit'
 import { giftCallData } from '@moi/base/send'
 import { LAUNCH_STOCKS } from '@moi/base/stocks'
 import type { StoreRedis } from '@moi/base/store'
-import { encodeFunctionData, erc20Abi, getAddress, parseAbi, zeroAddress, type Address, type Hex } from 'viem'
+import { encodeFunctionData, erc20Abi, getAddress, parseAbi, size, stringToHex, zeroAddress, type Address, type Hex } from 'viem'
 import { entryPoint06Address, entryPoint07Address } from 'viem/account-abstraction'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -303,6 +305,102 @@ describe('anything else', () => {
     const asked = await ask(real())
     expect(errorOf(asked).message).toBe('store_unavailable')
     expect(sent).toHaveLength(0)
+  })
+})
+
+const MARKER = '8021'.repeat(8)
+
+// ERC-8021 schema 0 as a wallet writes it: the codes joined by commas, their length in one byte, schema id 0 and
+// the marker. `length` and `schema` write a frame that lies about what it holds.
+function suffixOf(codes: string, o: Partial<{ length: number; schema: string }> = {}): Hex {
+  const text = stringToHex(codes)
+  return `${text}${(o.length ?? size(text)).toString(16).padStart(2, '0')}${o.schema ?? '00'}${MARKER}` as Hex
+}
+
+// The suffix that closes the user operation's call data in Base mainnet transaction
+// 0x453fd208013726324b110196a014b892e3a03131a4adc93cd4632cc02f90c51c, from a Coinbase Smart Wallet: another app's
+// code and the wallet's own bc_mnip merged into one suffix, written after the executeBatch's zero padding.
+const ON_CHAIN_SUFFIX: Hex = '0x62635f646933706b6e6a312c62635f6d6e6970130080218021802180218021802180218021'
+// The same shape naming Moi, as that wallet writes it when a Moi batch asks for the Builder Code.
+const MERGED_SUFFIX = suffixOf('bc_p21amm1z,bc_mnip')
+const SUFFIX_64 = suffixOf(`bc_p21amm1z,bc_${'x'.repeat(31)}`)
+const SUFFIX_65 = suffixOf(`bc_p21amm1z,bc_${'x'.repeat(32)}`)
+// Moi's code in the other two schemas, as ox 1.8.18 writes them; ox reads Moi's code back from the first.
+const SCHEMA_1_SUFFIX: Hex = `0x000000bc7e6457e610fe52dcc0ca5b3ce59c8e8021050262635f703231616d6d317a0b01${MARKER}`
+const SCHEMA_2_SUFFIX: Hex = `0xa161616b62635f703231616d6d317a000f02${MARKER}`
+
+const endedWith = (suffix: Hex) => `${batch(giftCalls())}${suffix.slice(2)}` as Hex
+
+// A refusal's request with the merged suffix after its call data, as a wallet that honours Moi's ask sends it.
+function suffixedRequest(body: unknown): unknown {
+  if (Array.isArray(body)) return body.map(suffixedRequest)
+  const request = body as { params: [{ callData: Hex }, ...unknown[]] }
+  const [operation, ...rest] = request.params
+  return { ...request, params: [{ ...operation, callData: `${operation.callData}${MERGED_SUFFIX.slice(2)}` }, ...rest] }
+}
+
+const ALLOWED_SUFFIXES: ReadonlyArray<Readonly<{ name: string; suffix: Hex }>> = [
+  { name: "Moi's own suffix", suffix: DATA_SUFFIX },
+  { name: "Moi's code merged with the wallet's bc_mnip, as the Coinbase wallet writes it", suffix: MERGED_SUFFIX },
+  { name: "the wallet's code first", suffix: suffixOf('bc_mnip,bc_p21amm1z') },
+  { name: 'a suffix of exactly 64 bytes naming Moi', suffix: SUFFIX_64 },
+]
+
+const REFUSED_SUFFIXES: ReadonlyArray<Readonly<{ name: string; suffix: Hex }>> = [
+  { name: 'the suffix seen on chain, which names another app and the wallet but not Moi', suffix: ON_CHAIN_SUFFIX },
+  { name: "the wallet's own code alone", suffix: suffixOf('bc_mnip') },
+  { name: "codes that only look like Moi's", suffix: suffixOf('BC_P21AMM1Z,bc_p21amm1zz') },
+  { name: 'a suffix of 65 bytes naming Moi', suffix: SUFFIX_65 },
+  { name: 'a longer suffix naming Moi', suffix: suffixOf(`bc_p21amm1z,${'bc_mnip,'.repeat(10)}bc_mnip`) },
+  { name: "a stray byte after Moi's suffix", suffix: `${DATA_SUFFIX}ab` },
+  { name: "a stray byte between the batch and Moi's suffix", suffix: `0xab${DATA_SUFFIX.slice(2)}` },
+  { name: "Moi's suffix twice", suffix: `${DATA_SUFFIX}${DATA_SUFFIX.slice(2)}` },
+  { name: 'schema 1 naming Moi with a registry', suffix: SCHEMA_1_SUFFIX },
+  { name: 'schema 2 naming Moi as its app', suffix: SCHEMA_2_SUFFIX },
+  { name: 'an unknown schema around Moi', suffix: suffixOf('bc_p21amm1z', { schema: '07' }) },
+  { name: 'a length that runs into the batch', suffix: suffixOf('bc_p21amm1z', { length: 20 }) },
+  { name: 'a length shorter than the codes', suffix: suffixOf('bc_p21amm1z', { length: 5 }) },
+  { name: 'a length past the cap', suffix: suffixOf('bc_p21amm1z', { length: 255 }) },
+  { name: 'no codes at all', suffix: suffixOf('') },
+  { name: 'an empty code beside Moi', suffix: suffixOf('bc_p21amm1z,') },
+  { name: 'two commas in a row', suffix: suffixOf('bc_p21amm1z,,bc_mnip') },
+  { name: 'a code with a space in it', suffix: suffixOf('bc_p21amm1z, bc_mnip') },
+  { name: 'a code outside ASCII', suffix: suffixOf('bc_p21amm1z,bc_é') },
+  { name: 'the marker alone', suffix: `0x${MARKER}` },
+]
+
+describe('a suffix the wallet adds after the batch', () => {
+  it('is built here byte for byte as ox and the chain write it', () => {
+    expect(suffixOf('bc_p21amm1z')).toBe(DATA_SUFFIX)
+    expect(suffixOf('bc_di3pknj1,bc_mnip')).toBe(ON_CHAIN_SUFFIX)
+    expect(MERGED_SUFFIX).toBe(`0x62635f703231616d6d317a2c62635f6d6e69701300${MARKER}`)
+    expect([size(DATA_SUFFIX), size(MERGED_SUFFIX), size(SUFFIX_64), size(SUFFIX_65)]).toEqual([29, 37, 64, 65])
+  })
+
+  it.each(ALLOWED_SUFFIXES)('allows $name, and forwards the request with the suffix still on', async ({ suffix }) => {
+    const stubBody = rpc('pm_getPaymasterStubData', userOperation(endedWith(suffix)))
+    const realBody = rpc('pm_getPaymasterData', userOperation(endedWith(suffix)), { context: null })
+    expect((await ask(stubBody)).json.result).toEqual(UPSTREAM_RESULT)
+    expect((await ask(realBody)).json.result).toEqual(UPSTREAM_RESULT)
+    expect(sent.map(({ body }) => JSON.parse(body) as unknown)).toEqual([stubBody, realBody])
+    expect([...redis.counts.values()]).toEqual([1, 1])
+  })
+
+  it.each(REFUSED_SUFFIXES)('refuses $name', async ({ suffix }) => {
+    const asked = await ask(rpc('pm_getPaymasterData', userOperation(endedWith(suffix)), { context: null }))
+    expect(errorOf(asked)).toEqual({ code: -32602, message: 'not_a_moi_gift' })
+    expect(asked.lines[0]?.decision).toBe('not_execute_batch')
+    expect(sent).toHaveLength(0)
+    expect(redis.counts.size).toBe(0)
+  })
+
+  it.each(REFUSALS)('still refuses $name when the wallet adds the merged suffix', async ({ body, code, rpc: rpcCode, decision }) => {
+    const asked = await ask(suffixedRequest(body()))
+    expect(errorOf(asked)).toEqual({ code: rpcCode, message: code })
+    expect(asked.lines).toHaveLength(1)
+    expect(asked.lines[0]?.decision).toBe(decision)
+    expect(sent).toHaveLength(0)
+    expect(redis.counts.size).toBe(0)
   })
 })
 
