@@ -85,6 +85,7 @@
 
 /* The bar */
 .site-nav {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -151,6 +152,80 @@
 .site-links a:hover::after,
 .site-links a:focus-visible::after {
   transform: scaleX(1);
+}
+
+/* The phone menu. Hidden above 767px, where the links sit in the bar. */
+.site-menu {
+  display: none;
+}
+
+.site-menu-button {
+  display: inline-flex;
+  align-items: center;
+  height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--paper-line);
+  border-radius: 8px;
+  color: var(--ink-dark);
+  font: 600 14px / 1 var(--font-body);
+  list-style: none;
+  cursor: pointer;
+}
+
+.site-menu-button::-webkit-details-marker {
+  display: none;
+}
+
+.site-menu-button:hover {
+  border-color: var(--ink-dark);
+}
+
+.site-menu-button:focus-visible {
+  outline: 2px solid var(--gold-deep);
+  outline-offset: 2px;
+}
+
+.site-menu[open] .site-menu-button {
+  border-color: var(--ink-dark);
+  background: var(--ink-dark);
+  color: var(--paper);
+}
+
+.site-menu-list {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 16px;
+  left: 16px;
+  z-index: 50;
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--paper-line);
+  border-radius: 12px;
+  background: var(--paper-raised);
+  box-shadow: 0 18px 40px -24px rgba(26, 16, 18, 0.45);
+  list-style: none;
+  animation: site-menu-in 160ms var(--ease-out) both;
+}
+
+@keyframes site-menu-in {
+  from {
+    opacity: 0;
+    translate: 0 -6px;
+  }
+}
+
+.site-menu-list a {
+  display: block;
+  padding: 14px 12px;
+  border-radius: 8px;
+  color: var(--ink-dark);
+  font: 500 16px / 1.2 var(--font-body);
+  text-decoration: none;
+}
+
+.site-menu-list a:hover,
+.site-menu-list a:focus-visible {
+  background: rgba(26, 16, 18, 0.06);
 }
 
 .btn-dark {
@@ -263,6 +338,12 @@
   .site-links {
     display: none;
   }
+
+  .site-menu {
+    display: block;
+    margin-right: 10px;
+    margin-left: auto;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -270,5 +351,9 @@
   .btn-arrow,
   .site-brand-mark {
     transition: none;
+  }
+
+  .site-menu-list {
+    animation: none;
   }
 }

@@ -88,8 +88,9 @@ export function Unfinished({
   onForget: (making: MakingGift) => void
   onLook: () => void
 }) {
-  // BNB Chain's answers are all worded for the sender, so none is left out. Base's quiet and gone ones say nothing.
-  const shown = lines.filter((line) => line.kind === 'bnb' || (line.kind !== 'gone' && line.kind !== 'quiet'))
+  // BNB Chain's answers are all worded for the sender, so none is left out. On Base a key that was let go has nothing
+  // left to show, so it is not counted. One whose run stopped moments ago is still being waited on, and says so.
+  const shown = lines.filter((line) => line.kind !== 'gone')
   if (shown.length === 0) return null
   const again = shown.some((line) => (line.kind === 'bnb' ? bnbLooksAgain(line) : line.kind === 'in_flight' || line.kind === 'unreadable'))
   return (
@@ -122,6 +123,13 @@ export function Unfinished({
             return (
               <li key={`flight-${index}`}>
                 <p>It has not shown up on the chain yet. If your wallet did send it, it appears here by itself, with its link.</p>
+              </li>
+            )
+          }
+          if (line.kind === 'quiet') {
+            return (
+              <li key={`quiet-${index}`}>
+                <p>Moi is still checking this gift with the chain. Look again in a minute.</p>
               </li>
             )
           }

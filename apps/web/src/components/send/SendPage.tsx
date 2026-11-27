@@ -9,7 +9,7 @@ import { ClaimGift } from '@/components/gift/GiftStage.tsx'
 import { VMark } from '@/components/gift/VMark.tsx'
 import { GiftChoiceProvider, useGiftChoice } from '@/components/landing/GiftChoice.tsx'
 import { BNB_DECLARATION } from '@/lib/bnbDeclaration.ts'
-import { CHAIN_CARDS, chainStocks, stockCountText } from '@/lib/chainChoice.ts'
+import { CHAIN_CARDS, amountFromQuery, chainStocks, noQuery, readQuery, stockCountText, watchQuery } from '@/lib/chainChoice.ts'
 import { BNB_NO_GROUP_WORDS, BNB_NO_PRICE_WORDS, BNB_PAYS_WORDS, BNB_TERMS_WORDS, BNB_WAIT_WORDS, usdtText } from '@/lib/bnbSendWords.ts'
 import { sharesForUsdc, usdPrice } from '@/lib/giftFigures.ts'
 import { BASE_LIMITS, WAITS, checkBnbTerms, checkTerms, dollarsText, noteFits, usdcFromDollars, waitsWithin } from '@/lib/sendTerms.ts'
@@ -37,7 +37,11 @@ function Form() {
   // Until a chain is picked, the rest of the form has nothing to be about, so it is shown dimmed and cannot be used.
   const picked = chain === 'base' || chain === 'bnb'
   const waiting = !picked
-  const [typed, setTyped] = useState('25')
+  // A link such as /send?amount=100 opens with that amount. It is read once the page is awake, so the server's page and
+  // the browser's first paint agree, and it gives way as soon as the sender types. An amount that cannot be read is skipped.
+  const query = useSyncExternalStore(watchQuery, readQuery, noQuery)
+  const [edited, setTyped] = useState<string | null>(null)
+  const typed = edited ?? amountFromQuery(query) ?? '25'
   const [groupPicked, setGroup] = useState(false)
   const [peopleTyped, setPeopleTyped] = useState('10')
   const [note, setNote] = useState('')

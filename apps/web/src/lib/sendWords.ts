@@ -67,7 +67,7 @@ export const TERMS_WORDS: Readonly<Record<TermsProblem, string>> = {
 }
 
 /** What the note box says while its text is more than the vault takes for this kind of gift. */
-export const NOTE_TOO_LONG = 'This note is too long. Shorten it a little.'
+export const NOTE_TOO_LONG = 'This note is too long. Letters such as Tamil, accented letters and emoji take more room than plain ones, so shorten it a little.'
 
 /**
  * What the wait choices say when none of them ends by the vault's service end, the last second it takes as an

@@ -138,7 +138,7 @@ describe('the note box', () => {
     expect(noteFits('🎁'.repeat(140), 1)).toBe(false)
     expect(noteFits('Happy birthday. Your first stock.', 1)).toBe(true)
     expect(noteFits('', 1)).toBe(true)
-    expect(NOTE_TOO_LONG).toBe('This note is too long. Shorten it a little.')
+    expect(NOTE_TOO_LONG).toBe('This note is too long. Letters such as Tamil, accented letters and emoji take more room than plain ones, so shorten it a little.')
   })
 
   it('draws the line exactly where sealing and the public note do', async () => {

@@ -41,7 +41,7 @@ import { settleMaking } from '@/lib/sendRecovery.ts'
 import { requestGift, type GiftAsk, type GiftBundle } from '@/lib/sendRequest.ts'
 import { applyEvent, newSheet, runSend, type SendEvent, type SendJob, type SendOutcome, type SendStopped, type Sheet } from '@/lib/sendRun.ts'
 import { dollarsText } from '@/lib/sendTerms.ts'
-import { MISMATCH, rowLabel, sendRefusal } from '@/lib/sendWords.ts'
+import { MISMATCH, NOTE_TOO_LONG, rowLabel, sendRefusal } from '@/lib/sendWords.ts'
 import { dropMaking, listMaking, listSent, type MakingGift, type SentGift } from '@/lib/sentGifts.ts'
 import { BASE_MAINNET, PASSKEY_WALLET, paymasterUrlFor } from '@/lib/sponsor.ts'
 import type { BnbStock, StockChoice } from '@/lib/stockFeed.ts'
@@ -340,7 +340,7 @@ function Steps({ stock, total, people, note, waitSeconds, agreed, held, formKey,
       const { publicNote, sealNote } = await import('@moi/base/note')
       const result = people === 1 ? await sealNote(note, claimKey, { chainId: stock.chainId, vault }) : publicNote(note)
       if (!result.ok) {
-        return fail({ text: result.reason === 'too_long' ? 'The note is too long. Shorten it a little.' : 'The note has characters that cannot be stored. Remove any unusual symbols.', again: false })
+        return fail({ text: result.reason === 'too_long' ? NOTE_TOO_LONG : 'The note has characters that cannot be stored. Remove any unusual symbols.', again: false })
       }
       sealed = result.note
     }

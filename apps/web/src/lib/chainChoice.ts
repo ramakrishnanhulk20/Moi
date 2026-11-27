@@ -69,6 +69,43 @@ export function chainFromQuery(search: string): StockChain | null {
   return value === 'base' || value === 'bnb' ? value : null
 }
 
+/** The page's query string, shaped for useSyncExternalStore. A page's query does not change while it is open, so there is nothing to watch. */
+export const readQuery = (): string => window.location.search
+export const watchQuery = (): (() => void) => () => undefined
+/** What the server and the first paint see, so a link's choices show up only once the page has woken up. */
+export const noQuery = (): string => ''
+
+// The same shape stockFeed.ts accepts for a ticker, so a link can only ask for something the lists could hold.
+const TICKER_SHAPE = /^[A-Z0-9.]{1,12}$/
+// What the amount box takes, cut to four digits: no leading zeros, one or two decimals at most.
+const AMOUNT_SHAPE = /^(0|[1-9][0-9]{0,3})(\.[0-9]{1,2})?$/
+
+/** The ticker a link asks for, such as `?stock=AAPL`. A different case, or anything not shaped like a ticker, is null. */
+export function stockFromQuery(search: string): string | null {
+  const value = new URLSearchParams(search).get('stock')
+  return value !== null && TICKER_SHAPE.test(value) ? value : null
+}
+
+/** The amount a link asks for, such as `?amount=100` or `?amount=12.5`, as typed. Anything else is null. */
+export function amountFromQuery(search: string): string | null {
+  const value = new URLSearchParams(search).get('amount')
+  return value !== null && AMOUNT_SHAPE.test(value) ? value : null
+}
+
+/**
+ * The send page link that carries what a visitor has picked. With no chain it is plain `/send`. With a chain it names
+ * the chain, and when a stock on that chain is picked it names the stock and the whole-dollar amount too.
+ */
+export function sendHref(choice: { chain: StockChain | null | undefined; stock: StockChoice | undefined; amountUsd: number }): string {
+  const { chain, stock, amountUsd } = choice
+  if (chain === null || chain === undefined) return '/send'
+  if (stock === undefined || chainOf(stock) !== chain) return `/send?chain=${chain}`
+  const whole = Math.trunc(amountUsd)
+  // The send page ignores an amount it cannot read, so a figure outside one to four digits is left off the link.
+  const amount = whole >= 1 && whole <= 9999 ? `&amount=${whole}` : ''
+  return `/send?chain=${chain}&stock=${encodeURIComponent(stock.ticker)}${amount}`
+}
+
 /** What a chain card says about its list: how many stocks, or that the list is not loading when there are none. */
 export function stockCountText(count: number): string {
   if (count === 0) return 'List not loading'

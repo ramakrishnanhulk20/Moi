@@ -1,7 +1,20 @@
 'use client'
 
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { chainFromQuery, chainStocks, chooseStock, readChain, sampleStock, watchChain, writeChain, type StockChain } from '@/lib/chainChoice.ts'
+import {
+  chainFromQuery,
+  chainStocks,
+  chooseStock,
+  noQuery,
+  readChain,
+  readQuery,
+  sampleStock,
+  stockFromQuery,
+  watchChain,
+  watchQuery,
+  writeChain,
+  type StockChain,
+} from '@/lib/chainChoice.ts'
 import { STOCK_SOURCES, readStockReply, sortStocks, type StockChoice, type StockSource } from '@/lib/stockFeed.ts'
 
 // The price lists are shared for 30 seconds by the server, so asking more often would only read the same answer.
@@ -96,6 +109,10 @@ export function GiftChoiceProvider({ children }: { children: ReactNode }) {
   const [amountUsd, setAmountUsd] = useState<number>(AMOUNTS_USD[1])
   // Undefined on the server and for the first paint, so a saved chain never shows as a flash of the picker.
   const chain = useSyncExternalStore<StockChain | null | undefined>(watchChain, readChain, () => undefined)
+  // A link such as /send?chain=bnb&stock=AAPL names a stock. It counts until the visitor picks a chain themselves.
+  const query = useSyncExternalStore(watchQuery, readQuery, noQuery)
+  const [askedSpent, setAskedSpent] = useState(false)
+  const askedTicker = askedSpent ? null : stockFromQuery(query)
 
   // A campaign link such as /send?chain=base opens on that chain, and the choice is kept like a click.
   useEffect(() => {
@@ -105,16 +122,22 @@ export function GiftChoiceProvider({ children }: { children: ReactNode }) {
 
   const choice = useMemo<GiftChoice>(() => {
     const stocks = feed.state === 'ready' ? feed.stocks : []
-    // Until the visitor picks a stock, the gift holds the first stock of the chosen chain that has a price.
-    const stock = chooseStock(stocks, chain, pickedId)
+    // The asked stock counts only if it is in the chosen chain's list, and a BNB Chain stock with no price cannot be picked.
+    const asked =
+      askedTicker === null || chain === null || chain === undefined
+        ? undefined
+        : chainStocks(stocks, chain).find((entry) => entry.ticker === askedTicker && !(entry.bnb === true && entry.priceUsd8 === null))
+    // Until the visitor picks a stock, the gift holds the asked stock, else the first stock of the chosen chain that has a price.
+    const stock = chooseStock(stocks, chain, pickedId ?? asked?.id ?? null)
     const shown = chain === null || chain === undefined ? [] : chainStocks(stocks, chain)
     const pickChain = (next: StockChain) => {
       // The old pick may be on the other chain, so it is dropped and the new chain's first priced stock is chosen.
       writeChain(next)
       setPickedId(null)
+      setAskedSpent(true)
     }
     return { feed, chain, stock, shown, sample: stock ?? sampleStock(stocks), amountUsd, pickChain, pickStock: setPickedId, pickAmount: setAmountUsd }
-  }, [feed, chain, pickedId, amountUsd])
+  }, [feed, chain, pickedId, amountUsd, askedTicker])
 
   return <Choice.Provider value={choice}>{children}</Choice.Provider>
 }

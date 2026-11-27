@@ -1,7 +1,19 @@
 // Not covered here: the pickers on the pages, or a real browser's storage events. These tests prove the saved choice
 // of chain survives junk and a blocked store, how a link names a chain, and which stock each chain's list gives.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { CHAIN_CARDS, CHAIN_KEY, chainFromQuery, chainOf, chainStocks, chooseStock, sampleStock, stockCountText } from '../src/lib/chainChoice.ts'
+import {
+  CHAIN_CARDS,
+  CHAIN_KEY,
+  amountFromQuery,
+  chainFromQuery,
+  chainOf,
+  chainStocks,
+  chooseStock,
+  sampleStock,
+  sendHref,
+  stockCountText,
+  stockFromQuery,
+} from '../src/lib/chainChoice.ts'
 import type { StockChoice } from '../src/lib/stockFeed.ts'
 
 const EM_DASH = String.fromCodePoint(8212)
@@ -152,6 +164,77 @@ describe('a chain asked for in a link', () => {
     expect(chainFromQuery('?chain')).toBeNull()
     expect(chainFromQuery('?other=base')).toBeNull()
     expect(chainFromQuery('')).toBeNull()
+  })
+})
+
+describe('a stock asked for in a link', () => {
+  it('reads a ticker as listed', () => {
+    expect(stockFromQuery('?stock=AAPL')).toBe('AAPL')
+    expect(stockFromQuery('?chain=bnb&stock=NVDAB&amount=100')).toBe('NVDAB')
+    expect(stockFromQuery('?stock=BRK.B')).toBe('BRK.B')
+    expect(stockFromQuery('?stock=A')).toBe('A')
+    expect(stockFromQuery('?stock=ABCDEFGHIJKL')).toBe('ABCDEFGHIJKL')
+  })
+
+  it('reads anything that is not shaped like a listed ticker as none', () => {
+    for (const search of ['', '?stock=', '?stock', '?stock=aapl', '?stock=Aapl', '?stock=ABCDEFGHIJKLM', '?stock=AA%20PL', '?stock=AA-PL', '?stock=%3Cb%3E', '?other=AAPL']) {
+      expect(stockFromQuery(search)).toBeNull()
+    }
+  })
+})
+
+describe('an amount asked for in a link', () => {
+  it('reads one to four digits with up to two decimals, as typed', () => {
+    for (const value of ['1', '9', '25', '100', '1000', '9999', '0.5', '12.5', '12.50', '100.05']) {
+      expect(amountFromQuery(`?amount=${value}`)).toBe(value)
+    }
+    expect(amountFromQuery('?chain=base&stock=AAPL&amount=100')).toBe('100')
+  })
+
+  it('reads anything else as none', () => {
+    for (const value of ['', 'abc', '10000', '12.345', '12.', '.5', '-5', '+5', '1e3', '0100', '00', '1,000', '1 0', '25usd']) {
+      expect(amountFromQuery(`?amount=${value}`)).toBeNull()
+    }
+    expect(amountFromQuery('?amount')).toBeNull()
+    expect(amountFromQuery('')).toBeNull()
+    expect(amountFromQuery('?other=100')).toBeNull()
+  })
+})
+
+describe('the send link', () => {
+  it('is plain /send until a chain is chosen', () => {
+    expect(sendHref({ chain: null, stock: undefined, amountUsd: 25 })).toBe('/send')
+    expect(sendHref({ chain: undefined, stock: undefined, amountUsd: 25 })).toBe('/send')
+    expect(sendHref({ chain: null, stock: base('AAPL'), amountUsd: 25 })).toBe('/send')
+  })
+
+  it('names only the chain when no stock is picked on it', () => {
+    expect(sendHref({ chain: 'bnb', stock: undefined, amountUsd: 25 })).toBe('/send?chain=bnb')
+    expect(sendHref({ chain: 'base', stock: undefined, amountUsd: 25 })).toBe('/send?chain=base')
+    // A pick left over from the other chain is not carried over.
+    expect(sendHref({ chain: 'bnb', stock: base('AAPL'), amountUsd: 25 })).toBe('/send?chain=bnb')
+    expect(sendHref({ chain: 'base', stock: bnb('AAPLB'), amountUsd: 25 })).toBe('/send?chain=base')
+  })
+
+  it('names the chain, the stock and the whole dollars when a stock is picked on the chain', () => {
+    expect(sendHref({ chain: 'bnb', stock: bnb('AAPLB'), amountUsd: 100 })).toBe('/send?chain=bnb&stock=AAPLB&amount=100')
+    expect(sendHref({ chain: 'base', stock: base('NVDA'), amountUsd: 10 })).toBe('/send?chain=base&stock=NVDA&amount=10')
+    expect(sendHref({ chain: 'base', stock: base('BRK.B'), amountUsd: 25 })).toBe('/send?chain=base&stock=BRK.B&amount=25')
+  })
+
+  it('cuts cents to whole dollars and leaves out an amount the send page could not read', () => {
+    expect(sendHref({ chain: 'base', stock: base('AAPL'), amountUsd: 25.9 })).toBe('/send?chain=base&stock=AAPL&amount=25')
+    expect(sendHref({ chain: 'base', stock: base('AAPL'), amountUsd: 0.4 })).toBe('/send?chain=base&stock=AAPL')
+    expect(sendHref({ chain: 'base', stock: base('AAPL'), amountUsd: 12_000 })).toBe('/send?chain=base&stock=AAPL')
+    expect(sendHref({ chain: 'base', stock: base('AAPL'), amountUsd: Number.NaN })).toBe('/send?chain=base&stock=AAPL')
+  })
+
+  it('makes a link the send page reads back as the same chain, stock and amount', () => {
+    const link = sendHref({ chain: 'bnb', stock: bnb('MSFTB'), amountUsd: 50 })
+    const search = link.slice(link.indexOf('?'))
+    expect(chainFromQuery(search)).toBe('bnb')
+    expect(stockFromQuery(search)).toBe('MSFTB')
+    expect(amountFromQuery(search)).toBe('50')
   })
 })
 

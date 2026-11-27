@@ -3,14 +3,44 @@
 import Link from 'next/link'
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { VMark } from '@/components/gift/VMark.tsx'
+import { BNB_CHAIN_ID } from '@/lib/bnbChain.ts'
+import { CHAIN_CARDS, type StockChain } from '@/lib/chainChoice.ts'
 import { oldBnbGifts } from '@/lib/oldBnbGifts.ts'
-import { listMaking, listSent, sealEnded, sentGiftsVersion, watchSentGifts, type FinalState } from '@/lib/sentGifts.ts'
+import { listMaking, listSent, sealEnded, sentGiftsVersion, watchSentGifts, type FinalState, type MakingGift } from '@/lib/sentGifts.ts'
 import { endedAccordingTo, mergeSentSources, readSentGiftsOn, type ChainReading } from '@/lib/sentRead.ts'
 import { SentRow } from './SentRow.tsx'
 import './sent.css'
 
 // Each gift costs the chain three small reads, so a long history shows its newest gifts.
 const MOST_ROWS = 50
+
+/**
+ * The chains that hold a started gift this notice should point at, Base first. A record with a stoppedAt is a run
+ * that stopped with nothing made: it waits out its pause before the send page says anything, so it is not counted.
+ */
+export function unfinishedChains(unfinished: readonly MakingGift[]): StockChain[] {
+  const open = unfinished.filter((making) => making.stoppedAt === null)
+  return CHAIN_CARDS.map((card) => card.chain).filter((chain) => open.some((making) => (making.chainId === BNB_CHAIN_ID ? 'bnb' : 'base') === chain))
+}
+
+/** The note about a gift that did not finish. Each link opens the send page already on the chain that holds the gift. */
+export function UnfinishedNotice({ chains }: { chains: readonly StockChain[] }) {
+  const [first, second] = CHAIN_CARDS.filter((card) => chains.includes(card.chain))
+  if (first === undefined) return null
+  if (second === undefined) {
+    return (
+      <p className="sent-notice">
+        A gift you started did not finish. The <Link href={`/send?chain=${first.chain}`}>send page</Link> shows where it stands.
+      </p>
+    )
+  }
+  return (
+    <p className="sent-notice">
+      Gifts you started did not finish. The <Link href={`/send?chain=${first.chain}`}>send page for {first.name}</Link> and the{' '}
+      <Link href={`/send?chain=${second.chain}`}>send page for {second.name}</Link> show where they stand.
+    </p>
+  )
+}
 
 /**
  * The gifts sent from this browser, on Base and on BNB Chain, including those the first BNB site kept here. Their
@@ -24,7 +54,7 @@ export function SentPage() {
   const list = useMemo(() => (version < 0 ? null : mergeSentSources(listSent(), listMaking(), oldBnbGifts())), [version])
   const gifts = useMemo(() => (list === null ? null : list.gifts.slice(0, MOST_ROWS)), [list])
   const total = list === null ? 0 : list.gifts.length
-  const unfinished = list === null ? 0 : list.unfinished.filter((making) => making.stoppedAt === null).length
+  const unfinished = useMemo(() => (list === null ? [] : unfinishedChains(list.unfinished)), [list])
   const [readings, setReadings] = useState<ReadonlyMap<number, ChainReading | 'silent'>>(new Map())
   // Bumped to make the page ask the chain again, after a gift is taken back or on the sender's say.
   const [looks, setLooks] = useState(0)
@@ -66,11 +96,7 @@ export function SentPage() {
       </h1>
       <p className="sent-lead">Every gift sent from this browser, as the chain holds it right now.</p>
 
-      {unfinished > 0 ? (
-        <p className="sent-notice">
-          A gift you started did not finish. The <Link href="/send">send page</Link> shows where it stands.
-        </p>
-      ) : null}
+      <UnfinishedNotice chains={unfinished} />
 
       <div role="status">
         {gifts === null ? <p className="sent-said">Looking in this browser.</p> : null}

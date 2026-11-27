@@ -4,6 +4,7 @@ import Link from 'next/link'
 import type { CSSProperties } from 'react'
 import { GiftStage } from '@/components/gift/GiftStage.tsx'
 import { VMark } from '@/components/gift/VMark.tsx'
+import { sendHref } from '@/lib/chainChoice.ts'
 import { giftCertificate } from '@/lib/giftFigures.ts'
 import { Engraving } from './Engraving.tsx'
 import { useGiftChoice } from './GiftChoice.tsx'
@@ -17,7 +18,7 @@ const turn = (place: number) => ({ '--turn': place }) as CSSProperties
  * visitor has picked in the cards below, at the live price.
  */
 export function Hero() {
-  const { feed, sample, amountUsd } = useGiftChoice()
+  const { feed, chain, stock, sample, amountUsd } = useGiftChoice()
   const certificate = giftCertificate(sample, amountUsd, feed.state === 'loading')
 
   return (
@@ -45,7 +46,7 @@ export function Hero() {
           theirs. No wallet to set up, and Moi pays the network fee.
         </p>
         <div className="hero-actions rise" style={turn(4)}>
-          <Link className="btn btn-gold" href="/send">
+          <Link className="btn btn-gold" href={sendHref({ chain, stock, amountUsd })}>
             Send a stock
             <svg className="btn-arrow" viewBox="0 0 16 12" width="16" height="12" fill="none" aria-hidden="true" focusable="false">
               <path d="M1 6h13M9.5 1.5 14 6l-4.5 4.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
