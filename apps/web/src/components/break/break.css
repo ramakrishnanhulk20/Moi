@@ -1,0 +1,287 @@
+/* The break page. It borrows the proof page's stage, kicker, headings and links (proof.css), then adds a card per chain. */
+.proof.break {
+  max-width: 1120px;
+}
+
+/* The proof page keeps its kicker, title and lead on paper; here they sit on the wine stage, so they take its light colours. */
+.break-stage .proof-kicker {
+  color: var(--gold);
+}
+
+.break-stage .proof-title {
+  color: var(--ink);
+}
+
+.break-stage .proof-lead {
+  max-width: 40em;
+  color: var(--ink-muted);
+}
+
+/* The two chains */
+.break-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+  margin-top: 24px;
+}
+
+.break-card {
+  min-width: 0;
+  padding: clamp(20px, 3vw, 32px);
+  border: 1px solid var(--paper-line);
+  border-radius: var(--radius-card);
+  background: var(--paper-raised);
+}
+
+.break-chain {
+  margin: 0;
+}
+
+.break-facts {
+  margin: 10px 0 0;
+  color: var(--ink-dark-muted);
+  font-size: 15px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.break-vault {
+  margin: 10px 0 0;
+  font-size: 15px;
+}
+
+/* The four runs, as a ledger: a rule above, a hairline between. */
+.break-rows {
+  margin: 24px 0 0;
+  padding: 0;
+  border-top: 1px solid var(--ink-dark);
+  list-style: none;
+}
+
+.break-row {
+  padding: 18px 0;
+  border-bottom: 1px solid var(--paper-line);
+}
+
+.break-row-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.break-row-text {
+  min-width: 0;
+}
+
+.break-row-label {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.break-row-line {
+  margin: 4px 0 0;
+  color: var(--ink-dark-muted);
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+.break-run {
+  flex: none;
+  min-width: 92px;
+}
+
+/* A disabled button keeps its colour: the site's hover tint would suggest it can be pressed. */
+.break-run:disabled:hover {
+  background: var(--ink-dark);
+}
+
+.break-field {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.break-field label {
+  color: var(--ink-dark-muted);
+  font: 500 11px / 1 var(--font-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.break-input {
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--paper-line);
+  border-radius: var(--radius-button);
+  background: var(--paper);
+  color: var(--ink-dark);
+  font: 500 14px / 1 var(--font-mono);
+  transition: border-color 180ms ease;
+}
+
+.break-input::placeholder {
+  color: var(--ink-dark-muted);
+}
+
+.break-input:hover {
+  border-color: var(--ink-dark-muted);
+}
+
+.break-input:focus-visible {
+  border-color: var(--gold-deep);
+}
+
+.break-input[aria-invalid='true'] {
+  border-color: var(--error);
+}
+
+.break-error {
+  margin: 0;
+  color: var(--error);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+/* One run's answer, under its row */
+.break-result {
+  margin-top: 16px;
+  padding: 16px;
+  border: 1px solid var(--paper-line);
+  border-radius: 12px;
+  background: var(--paper);
+  animation: break-in 200ms var(--ease-out) both;
+}
+
+@keyframes break-in {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+  }
+
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+.break-chip {
+  display: inline-block;
+  max-width: 100%;
+  padding: 4px 8px;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  font: 600 12px / 1.2 var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.break-chip[data-tone='ok'] {
+  color: var(--ok);
+}
+
+.break-chip[data-tone='gold-deep'] {
+  color: var(--gold-deep);
+}
+
+.break-chip[data-tone='pending'] {
+  color: var(--pending);
+}
+
+.break-said {
+  margin: 12px 0 0;
+  font-size: 16px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.break-small {
+  margin: 10px 0 0;
+  color: var(--ink-dark-muted);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.break-result .proof-address,
+.break-result .proof-mono {
+  overflow-wrap: anywhere;
+}
+
+/* Real take-backs and how it works, on paper */
+.break-takebacks {
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--ink-dark);
+  list-style: none;
+}
+
+.break-takeback {
+  display: grid;
+  grid-template-columns: minmax(0, 0.4fr) minmax(0, 1fr);
+  gap: 4px 24px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--paper-line);
+}
+
+.break-takeback-line {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.break-how p {
+  max-width: 44em;
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.6;
+}
+
+.break-how p + p {
+  margin-top: 14px;
+}
+
+@media (max-width: 1023px) {
+  .break-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 599px) {
+  .break-card {
+    padding: 20px 16px;
+  }
+
+  .break-row-main {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+
+  .break-run {
+    width: 100%;
+  }
+
+  .break-result {
+    padding: 14px;
+  }
+
+  .break-takeback {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .break-result {
+    animation: none;
+  }
+
+  .break-input {
+    transition: none;
+  }
+}

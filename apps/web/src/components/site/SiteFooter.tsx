@@ -42,6 +42,9 @@ export function SiteFooter() {
               <li>
                 <a href="/#safe">Safety</a>
               </li>
+              <li>
+                <a href="/break">Try to break it</a>
+              </li>
             </ul>
           </div>
           <div>

@@ -72,7 +72,7 @@ const BNB_STATES = ['None', 'Open', 'Claimed', 'Refunded'] as const
 /** A gift's state by the vault's own names. BNB Chain's vault has only None, Open, Claimed and Refunded. */
 export type BreakGiftState = (typeof BASE_STATES)[number]
 
-/** The demo gift as the page shows it. `amount` is what one claim pays, in raw token units. */
+/** The demo gift as the page shows it. `amount` is what one claim pays, in raw token units. `time` is the chain's block time, in Unix seconds, at the block the read used. */
 export type BreakGiftRead = Readonly<{
   state: BreakGiftState
   token: Address
@@ -81,6 +81,7 @@ export type BreakGiftRead = Readonly<{
   sender: Address
   decimals: number
   symbol: string
+  time: bigint
 }>
 
 /**
@@ -791,6 +792,7 @@ export async function readBreakGift(chain: BreakChain): Promise<BreakGiftRead | 
       sender: snap.gift.sender,
       decimals,
       symbol,
+      time: snap.time,
     })
   } catch (err) {
     throw asUnavailable(err)

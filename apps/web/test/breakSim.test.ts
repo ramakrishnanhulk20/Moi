@@ -345,10 +345,28 @@ describe('the one way out to the network (B1, B5)', () => {
 })
 
 describe('readBreakGift', () => {
+  // The block time the recorded first read reported: the second answer of its aggregate3 call.
+  const recordedBlockTime = (f: Fixture): bigint => {
+    const reply = JSON.parse(at(f.exchanges, 0).body) as { result: Hex }
+    const answers = decodeFunctionResult({ abi: aggregate3, functionName: 'aggregate3', data: reply.result })
+    const time = answers[1]
+    if (time === undefined) throw new Error('the recorded read has no block time')
+    return decodeFunctionResult({ abi: parseAbi(['function getCurrentBlockTimestamp() view returns (uint256 timestamp)']), functionName: 'getCurrentBlockTimestamp', data: time.returnData })
+  }
+
   it('reads the BNB demo gift and its token at one block', async () => {
     const f = fixture('bnb-readBreakGift')
     vi.stubGlobal('fetch', replay(f.exchanges).fetchFn)
-    expect(plain(await readBreakGift('bnb'))).toEqual(f.value)
+    expect(plain(await readBreakGift('bnb'))).toEqual({ ...(f.value as object), time: recordedBlockTime(f).toString() })
+  })
+
+  it('returns the block time of the block it read, as the recorded block reported it', async () => {
+    const f = fixture('bnb-readBreakGift')
+    vi.stubGlobal('fetch', replay(f.exchanges).fetchFn)
+    const read = await readBreakGift('bnb')
+    // 06:35:30 UTC on 27 November 2026, the second the fixture was recorded.
+    expect(recordedBlockTime(f)).toBe(1_795_761_330n)
+    expect(read?.time).toBe(1_795_761_330n)
   })
 
   it('is null on a chain with no demo gift', async () => {
