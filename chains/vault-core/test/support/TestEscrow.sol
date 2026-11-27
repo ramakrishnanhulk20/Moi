@@ -50,6 +50,14 @@ contract TestEscrow is GiftEscrow {
         _checkServerOk(sender, terms, amountIn, minStockOut, route, deadline, signature);
     }
 
+    function owedTokens() external view returns (address[] memory) {
+        return _owedTokens();
+    }
+
+    function giftSenderAt(uint256 giftId) external view returns (address) {
+        return _giftAt(giftId).sender;
+    }
+
     function setSenderBlocked(address token, address sender, bool blocked) external {
         senderBlocked[token][sender] = blocked;
     }

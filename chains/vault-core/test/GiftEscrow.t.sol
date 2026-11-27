@@ -339,6 +339,27 @@ contract GiftEscrowTest is EscrowSetup {
         _createExpectRevert(_terms(1, vm.addr(keyPk)), "", keyPk, AMOUNT, GiftEscrow.VaultCannotHoldAndSend.selector);
     }
 
+    function test_createGift_revertsForASenderTheTokenAlreadyRefuses() public {
+        escrow.setSenderBlocked(address(stock), sender, true);
+        uint256 keyPk = _nextKey();
+        _createExpectRevert(_terms(1, vm.addr(keyPk)), "", keyPk, AMOUNT, GiftEscrow.SenderNotAllowed.selector);
+    }
+
+    function test_owedTokensAndGiftAt_seeOnlyWhatIsOwed() public {
+        assertEq(escrow.owedTokens().length, 0);
+        uint256 keyPk = _nextKey();
+        bytes memory proof = _sign(keyPk, escrow.keyProofDigest(sender));
+        vm.prank(sender);
+        uint256 giftId = escrow.createGift(_terms(1, vm.addr(keyPk)), "", proof, AMOUNT);
+        address[] memory owed = escrow.owedTokens();
+        assertEq(owed.length, 1);
+        assertEq(owed[0], address(stock));
+        assertEq(escrow.giftSenderAt(giftId), sender);
+        vm.prank(sender);
+        escrow.takeBack(giftId);
+        assertEq(escrow.owedTokens().length, 0);
+    }
+
     function test_createGift_aFailedPullLeavesNothingRecorded() public {
         uint256 keyPk = _nextKey();
         address key = vm.addr(keyPk);

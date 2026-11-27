@@ -659,6 +659,29 @@ abstract contract GiftEscrow is Ownable2Step, Pausable, ReentrancyGuardTransient
         if (!_signedBy(keyProofDigest(sender), keyProof, t.claimKey)) revert BadKeyProof();
         // V3-C36: a gift created while the token refuses the vault in any role it will play could never pay out.
         if (!_vaultCanHoldAndSend(t.token)) revert VaultCannotHoldAndSend();
+        // V3-C36 and C35: a buyer never holds the stock, so the token never judges them on the way in; a sender
+        // the token already refuses would make a gift no claim could pay and no refund could reach.
+        if (!_senderAllowed(t.token, sender)) revert SenderNotAllowed();
+    }
+
+    /// @dev The stored gift, for chain vaults that read one field without copying the note out.
+    function _giftAt(uint256 giftId) internal view returns (Gift storage) {
+        return _gifts[giftId];
+    }
+
+    /// @dev Every token open gifts are owed, listed or not: what a chain vault must see unchanged around any call
+    ///      into outside code (V3-C21). Bounded as _otherOwedBalances is.
+    function _owedTokens() internal view returns (address[] memory owed) {
+        uint256 count = _giftedTokens.length;
+        owed = new address[](count);
+        uint256 n;
+        for (uint256 i = 0; i < count; ++i) {
+            address token = _giftedTokens[i];
+            if (liabilities[token] != 0) owed[n++] = token;
+        }
+        assembly ("memory-safe") {
+            mstore(owed, n)
+        }
     }
 
     /// @dev Writes the gift, marks the key used and adds the gift to liabilities, then emits GiftCreated. Call it
