@@ -591,6 +591,31 @@ arriving before createGift, vault liabilities rising by exactly G, the expected 
 allowance raised beyond the batch's own exact approvals. A node that refuses the method, or any failed
 check, means the plain path.
 
+### Added for the /break page (27 November 2026)
+C62. The /break page runs the vault's real claim and refund on a real gift as a simulation on BSC's public
+node, never for real, and labels it so. It is the engine Base's C34 names (apps/web/src/lib/breakSim.ts).
+- B1. The page path never sends a transaction and calls no Moi route that signs or spends. Its one way out
+  to the network (boundedFetch) lets through only eth_call and eth_simulateV1 to bsc-dataseed.bnbchain.org
+  and refuses anything else before a byte leaves. Claims are simulated from the address the vault's
+  relayer() names, read live; the relayer itself is never called.
+- B2. No real claim key, approver key or relayer key exists in that code, the repo or any request. Each
+  claim run makes a throwaway claim key in memory, swaps its address into the simulation's copy of the
+  gift (keeping the gift's live expiry and Open state in the same packed word), signs with it, and drops
+  it when the run ends.
+- B3. Every outcome names the real block whose state it ran on and the clock the vault saw, or says it is
+  unavailable, so the page can say "simulated at block N, nothing was sent".
+- B4. A sanctioned-address refusal is shown only when the token's own list says the address is blocked at
+  that same block: the compliance contract the token names, asked checkIsCompliant (what the token runs on
+  every transfer) and sanctionedAddresses (which must answer, so an address with no code cannot pass as
+  clear). An address the list calls clear gets whatever the chain does; a list refusal the list does not
+  back is shown as unavailable.
+- B5. At most 6 node calls per run, one after another, each with 8 seconds for the whole answer.
+
+A node error, a rate limit, a timeout, a missing method, a gift that is not open, or a refusal only a
+stand-in that did not take could cause (BadSigner, NotRelayer) is shown as unavailable with a plain note,
+never as the vault's refusal. This does not cover public nodes dropping eth_simulateV1 or state
+overrides, or the issuer changing its lists after the page has read them.
+
 ### The five general standards, applied to Moi
 1. Primitives over lists. Where Moi keeps a list, it is the only one, and its gaps are named here.
    - Token list: the vault's on-chain list is the single authority (C22). It covers "only these tokens".
