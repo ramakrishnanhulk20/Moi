@@ -10,6 +10,7 @@ optimizer_runs = 200
 remappings = [
     "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
     "forge-std/=lib/forge-std/src/",
+    "@moi/vault-core/=../../vault-core/src/",
 ]
 fs_permissions = [{ access = "read-write", path = "./test/vectors" }]
 gas_reports = ["GiftVault"]
