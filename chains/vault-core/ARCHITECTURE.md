@@ -1,0 +1,416 @@
+# Moi vaults, version 3: architecture
+
+This describes the contracts in `chains/vault-core` (shared), `chains/base/contracts` (Base) and `chains/bnb/contracts` (BNB Chain), and where the rest of the system sits around them. It was written on 28 November 2026 from the code. Where this text and the code disagree, the code is right.
+
+Status, stated plainly:
+- The three contracts and their deploy scripts are built and tested. Nothing is deployed on a public network yet.
+- The Moi server (quote, `serverOk` and approval signing, relayer, keeper) and the website for version 3 are not in this repository yet. They appear in the diagrams, marked "planned", because the contracts are designed around them.
+- The contracts are self-audited. No outside audit firm has reviewed them. The threat model is in `docs/security/threat-model.md`, next to this file.
+
+## 1. What runs where
+
+| Piece | Where it lives | Status |
+|---|---|---|
+| `GiftEscrow`: the gift record, the state machine, claims, every exit, the approver, the stop, pause, rescue and ownership | `chains/vault-core/src/GiftEscrow.sol` | Built, tested |
+| `B20GiftVault`: the Base vault. It adds `buyAndGift` through Aero and the Base token rules | `chains/base/contracts/src/B20GiftVault.sol` | Built, tested, not deployed |
+| `BStockGiftVault`: the BNB Chain vault. It adds `buyAndGift` through Binance's trading contract and Permit2, and the bStock token rules | `chains/bnb/contracts/src/BStockGiftVault.sol` | Built, tested, not deployed |
+| Deploy scripts and their rehearsals on a fork | `chains/base/contracts/script/DeployB20GiftVault.s.sol`, `chains/bnb/contracts/script/DeployBStockGiftVault.s.sol`, and the `Deploy*.t.sol` files under each project's `test/fork/v3/` | Built, dry run only |
+| Moi server: quotes, `serverOk` and `Approval` signing with the approver key, relayer, keeper | Not in this repository | Planned |
+| Moi website: send page, claim page, proof page | Not in this repository for version 3 | Planned |
+| The earlier `GiftVault` contracts, and the server and site that serve them | `chains/base`, `chains/bnb`, `apps/web` | Live. They keep serving the gifts already made in them. See `chains/base/ARCHITECTURE.md` and `chains/bnb/ARCHITECTURE.md` |
+
+The idea in one paragraph. A sender picks a stock and a friend. The browser makes a one-time claim key and puts its private half in the link. The sender's wallet signs one free payment authorization (Base) or one Permit2 signature (BNB), or sends the purchase itself. Moi's server checks the request and signs a purchase OK (`serverOk`). The vault takes the stablecoin, buys the stock inside the same call, measures what arrived, and records the gift. The friend opens the link, signs in, and Moi's server signs a short approval for that friend's wallet. The vault checks the claim key's signature and the approval, and pays. If nothing happens, the sender can take the gift back, and after expiry anyone can send it back.
+
+### Diagram 1: system overview
+
+Solid arrows move value or signatures. The Moi server, relayer, keeper and site are planned (see above).
+
+```mermaid
+flowchart LR
+    subgraph people["People"]
+        sender["Sender wallet<br/>signs the payment"]
+        friend["Friend's browser<br/>claim key in the link fragment"]
+    end
+
+    subgraph moi["Moi (planned for version 3)"]
+        site["Moi site"]
+        server["Moi server<br/>approver key signs serverOk and Approval"]
+        relayer["Relayer<br/>sends purchases and claims, pays gas"]
+        keeper["Keeper<br/>refunds expired gifts"]
+    end
+
+    subgraph chain["Base or BNB Chain"]
+        vault["Vault<br/>B20GiftVault or BStockGiftVault<br/>built on GiftEscrow"]
+        coin["USDC on Base<br/>BSC-USD on BNB"]
+        venue["Aero router and pools on Base<br/>Binance trading contract on BNB"]
+        permit["Permit2<br/>BNB relayed path"]
+        stock["Stock token and its rules<br/>B20 token and Policy Registry on Base<br/>bStock, compliance and pause contracts on BNB"]
+    end
+
+    sender -->|"quote request, claim key address"| site
+    site -->|"checked request"| server
+    server -->|"serverOk, Approval"| site
+    sender -->|"signed payment or own call"| site
+    site -->|"purchase or claim arguments"| relayer
+    relayer -->|"buyAndGift, claim"| vault
+    friend -->|"link, sign-in, key signature"| site
+    keeper -->|"refund"| vault
+    server -.->|"reads gift and token rules"| vault
+    vault -->|"pulls payment"| coin
+    vault -->|"pulls payment (BNB relayed)"| permit
+    vault -->|"swaps in one call"| venue
+    venue -->|"stock arrives in the vault"| vault
+    vault -->|"pays out with a gift-id memo on Base"| stock
+```
+
+## 2. One relayed purchase, then one claim, on Base
+
+This is the Base path where the sender's wallet cannot batch or does not want to pay gas. The sender signs once, for free, and Moi's relayer submits the transaction. The vault never trusts the relayer: every field it acts on is bound by a signature.
+
+### Diagram 2: sequence
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant S as Sender wallet
+    participant W as Moi site
+    participant M as Moi server (planned)
+    participant R as Relayer (planned)
+    participant V as B20GiftVault
+    participant U as USDC
+    participant A as Aero router and pool
+    participant T as Stock token (B20)
+    participant F as Friend
+
+    Note over W: The browser makes a claim key. Its private half stays in the link fragment.
+    W->>M: Quote request with stock, amount, slots, note, claim key address
+    M-->>W: minStockOut, deadline and serverOk signed by the approver key
+    W->>W: Claim key signs KeyProof over the sender address
+    W->>S: Ask the sender to sign the USDC payment
+    S-->>W: ReceiveWithAuthorization, nonce built by the vault's buyNonce
+    W->>R: buyAndGift arguments, payment, serverOk, Builder Code suffix
+    R->>V: buyAndGift(terms, note, keyProof, buy, payment, serverOk)
+    Note over V: _checkTerms reads the stock's rules. _checkServerOk checks the approver's signature.
+    V->>U: receiveWithAuthorization(from sender, to vault, amountIn, nonce, signature)
+    U-->>V: USDC moves from the sender to the vault
+    V->>A: approve router for amountIn, then exactInputSingle with recipient = vault
+    T-->>V: The pool's stock transfer arrives in the vault
+    V->>A: approve router back to zero
+    Note over V: Measure the stock gained, check it is at least minStockOut, return any unspent USDC to the sender, split into slots, pay the remainder to the sender, record the gift, emit GiftCreated and GiftBought.
+    V-->>R: giftId
+    W->>V: Read the gift back from the chain, then show the link
+
+    F->>W: Open the link and sign in
+    W->>M: Claim request with identity token, giftId, recipient wallet, key signature
+    M->>V: Read the gift and the token rules at the latest block
+    M-->>W: Approval signed by the approver key, deadline within 10 minutes
+    W->>R: claim arguments
+    R->>V: claim(giftId, recipient, keySignature, approverSignature, deadline)
+    Note over V: _checkClaim: gift open, past opensAt, before expiry, approver not stopped, recipient allowed, key signature, approval, gate, original sender still allowed.
+    V->>T: transferWithMemo(recipient, amount, giftId)
+    T-->>F: The stock arrives, with the gift id as the memo
+    V-->>W: GiftClaimed event, which the page waits to read before it says done
+```
+
+Notes on the sequence:
+- On the allowance path the payer calls `buyAndGift` itself with an empty `payment` after approving the vault for USDC. Only the payer can use their own allowance (`PayerNotCaller`). This is the path for wallets that batch an approval and the call into one confirmation.
+- On BNB the order is the same, with Permit2 in place of USDC's own authorization and Binance's trading contract in place of Aero. The vault approves the trading contract for exactly the amount in, calls it once with the router bytes Moi's server checked, sets the allowance back to zero, then verifies its USDT balance, the stock gained and every other owed token's balance.
+- The vault pays every exit and every claim itself. The relayer only submits.
+
+## 3. Contract layout
+
+### Diagram 3: the contracts and what each one calls
+
+Solid arrows are calls that change state. Dotted arrows are read-only calls.
+
+```mermaid
+flowchart TB
+    subgraph shared["chains/vault-core"]
+        escrow["GiftEscrow (abstract)<br/>gift record, state machine, claim, decline, takeBack, close, refund,<br/>approver, stop, pause, rescue, ownership, EIP-712 digests"]
+    end
+
+    oz["OpenZeppelin 5.7.0<br/>Ownable2Step, Pausable, ReentrancyGuardTransient,<br/>EIP712, ECDSA, SafeERC20, SafeCast, Address"]
+
+    subgraph basep["Base: chains/base/contracts"]
+        b20["B20GiftVault<br/>buyAndGift, listToken, delistToken, buyNonce"]
+        usdc["USDC<br/>receiveWithAuthorization, transferFrom, approve"]
+        router["Aero SwapRouter<br/>exactInputSingle"]
+        clf["Aero CLFactory<br/>getPool, read at listing"]
+        b20f["B20 factory precompile<br/>isB20, isB20Initialized"]
+        preg["Policy Registry precompile<br/>isAuthorized"]
+        b20t["B20 stock tokens<br/>transferWithMemo, policyId, isPaused, toUIAmount"]
+        gate1["Gate token chosen by the sender<br/>balanceOf, 50,000 gas cap"]
+    end
+
+    subgraph bnbp["BNB Chain: chains/bnb/contracts"]
+        bstock["BStockGiftVault<br/>buyAndGift, listToken, delistToken"]
+        usdt["BSC-USD<br/>transferFrom, approve, transfer"]
+        permit2["Permit2<br/>permitWitnessTransferFrom"]
+        trader["Binance trading contract<br/>one call, selector 0xad43f73d"]
+        bstk["bStock tokens<br/>transfer, balanceOf, compliance, pauseManager"]
+        comp["bStock compliance<br/>checkIsCompliant"]
+        pausem["bStock pause manager<br/>isTokenPaused"]
+        gate2["Gate token chosen by the sender<br/>balanceOf, 50,000 gas cap"]
+    end
+
+    b20 -->|"inherits"| escrow
+    bstock -->|"inherits"| escrow
+    escrow --> oz
+
+    b20 --> usdc
+    b20 --> router
+    b20 --> b20t
+    b20 -.-> clf
+    b20 -.-> b20f
+    b20 -.-> preg
+    b20 -.-> gate1
+    router --> b20t
+
+    bstock --> usdt
+    bstock --> permit2
+    bstock --> trader
+    bstock --> bstk
+    bstock -.-> comp
+    bstock -.-> pausem
+    bstock -.-> gate2
+    trader --> bstk
+```
+
+What the layout means:
+- `GiftEscrow` owns every rule that does not depend on a chain. A chain vault fills in five hooks (`_pay`, `_senderAllowed`, `_vaultCanHoldAndSend`, `_refusedRecipient`, `_isStockToken`), may override one more (`_senderCanReceive`, which Base overrides), and adds `buyAndGift` on top of the shared `_checkTerms`, `_checkServerOk` and `_record`.
+- Every state-changing function in all three contracts holds one shared re-entrancy guard (`ReentrancyGuardTransient`). The only unguarded entry is the plain `receive()` on each chain vault, which writes nothing and calls nothing.
+- There is no proxy, no upgrade path and no fee. Fixed outside addresses are constants or immutables (section 5).
+- Solidity: the core is `^0.8.28`. Base builds with solc 0.8.30 for the Prague EVM. BNB builds with solc 0.8.28 for the Cancun EVM. The live BNB simulation ran the guard on a real BNB node, so the chain's EVM accepts transient storage.
+- Libraries are pinned by `chains/vault-core/install-deps.sh`: OpenZeppelin v5.7.0 and forge-std v1.17.0. Base also uses `base-std` for the B20 interfaces.
+
+## 4. Owner powers
+
+There is one owner per vault, on its own chain. Ownership moves in two steps (`transferOwnership`, then `acceptOwnership` by the new owner) and `renounceOwnership` always reverts.
+
+| Power | Function | Limit |
+|---|---|---|
+| List a stock | `listToken` on each chain vault | At most 32 listed at once. Never the pay-in coin. On Base the Aero factory must report a USDC pool at the tick spacing given. Only the chain's own stock test passes. |
+| Delist a stock | `delistToken` | Stops new gifts in that token. Gifts already made keep their claims and every exit. |
+| Schedule a new approver | `scheduleApprover` | Never the zero address. Takes effect 48 hours later. Scheduling again restarts the clock. |
+| Withdraw a waiting approver change | `cancelApproverChange` | Only before it takes effect. |
+| Stop the approver | `stopApprover` | Makes every `claim` revert. Moves no token. Leaves the exits and purchases open. Cancels any waiting approver change. Lasts until an approver scheduled after the stop takes effect, so at least 48 hours. |
+| Pause new gifts | `pause`, `unpause` | Stops `createGift` and `buyAndGift` only. Claims and every exit keep working. |
+| Rescue surplus | `rescueSurplus` | Pays at most the vault's balance of a token minus what open gifts are owed, may not lower any other owed token's balance, and can send native coin. |
+| Hand over ownership | `transferOwnership`, `acceptOwnership` | Two steps. |
+
+What the owner cannot do:
+- Move, redirect or freeze stock that gifts are owed, or change any stored field of a gift.
+- Stop `decline`, `takeBack`, `close` or `refund`.
+- Upgrade the contracts, charge a fee, change a fixed outside address, or renounce ownership.
+
+What the owner can still reach, and the reason it is accepted, is in the threat model (non-goal N8 and the incident runbook). In short: the owner can freeze claims with `stopApprover`, and a hostile owner could schedule an approver it controls, which after 48 hours could approve claims on public drop links. Senders can `close` their drops in that window.
+
+## 5. Fixed outside addresses
+
+Fixed in the code of each vault. A different address needs a different contract.
+
+### Base (chain id 8453)
+
+| Name | Address | Used for |
+|---|---|---|
+| USDC (`USDC`) | `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913` | The only pay-in coin. `receiveWithAuthorization` pulls a signed payment. |
+| Aero Slipstream SwapRouter (`ROUTER`) | `0x9Ee35Bf1bd69a03c6F0393582030fCe8Bb93D418` | The only swap contract. `exactInputSingle`. |
+| Aero Slipstream CLFactory (`CL_FACTORY`) | `0x9CB220581b91b0C83223012FE69688b92aD07a76` | `getPool`, read when a token is listed. |
+| B20 factory precompile | `0xB20f000000000000000000000000000000000000` | Tells the vault whether an address is a created B20 token (`isB20`, `isB20Initialized`). |
+| Policy Registry precompile | `0x8453000000000000000000000000000000000002` | Answers whether the token's sender, receiver and executor rules allow an account (`isAuthorized`). |
+
+Launch stocks (chosen at deploy, not fixed in the code). Each is a B20 ASSET token with an Aero USDC pool at tick spacing 10:
+
+| Stock | Token | Aero USDC pool |
+|---|---|---|
+| AAPL | `0xb200000000000000000000C2e324d24d7eEcd1fb` | `0xF5FCB9CDAFcE67d50AfEf298F88E709d2B946BA6` |
+| AMZN | `0xb200000000000000000000d9192b6B456483C2E8` | `0x532e0F46d1e528507FC9454d5847C231f23bDDf6` |
+| GOOGL | `0xb2000000000000000000002D0BA3164cc74f58B7` | `0x16c70F04C3080a127486Cdf5a4C33c066bBF47C3` |
+| META | `0xb2000000000000000000008bC8786B856E61707C` | `0xd072410fa13D242e1d53721Bcf7AF02e3455DC96` |
+| MSFT | `0xB200000000000000000000Ab99cFa739E253872B` | `0x2740C0faAb738F6e346e545fDE02aEF9B1A01ee7` |
+| MSTR | `0xb2000000000000000000004884b426556b92883d` | `0x66DCd42E6314B287110922AE36cB2a8bdEECc153` |
+| NVDA | `0xb20000000000000000000078ee7ce2fE4908108C` | `0xF668e21993f0ACd7ab00BB1cFbAeD0df28A3C8EC` |
+| SNDK | `0xb200000000000000000000397293Cb8cda9a10c5` | `0x2836e062a3fe75943a7F4A552E2365b98E414E75` |
+| SPCX | `0xb2000000000000000000007b9fcbd005511aCBd5` | `0x880dB7Dda4407D99508574E680d067D1164B3cFE` |
+| TSLA | `0xb2000000000000000000001e800a7f5189430cD0` | `0x7A33000372f3F028f074182CCb9d16cBEEfBF920` |
+
+### BNB Chain (chain id 56)
+
+| Name | Address | Used for |
+|---|---|---|
+| BSC-USD (`USDT`) | `0x55d398326f99059fF775485246999027B3197955` | The only pay-in coin. It has no permit and no signed transfer, so a relayed purchase goes through Permit2. |
+| Binance trading contract (`TRADER`) | `0xB44446b0c8E56988c34f7Ff73Ae904982b5FdDA5` | The only contract that receives caller-supplied bytes, and only function `0xad43f73d` (`TRADE_SELECTOR`). Its source is not published and one key can replace its code. |
+| Permit2 (`PERMIT2`) | `0x000000000022D473030F116dDEE9F6B43aC78BA3` | `permitWitnessTransferFrom` pulls a signed payment for a relayed purchase. |
+
+Not fixed in the vault: each bStock names its own compliance and pause contracts, and the vault reads them at call time. At the time of writing every bStock names the compliance contract `0x53dBa7AaBDe774787A1F57236B235567dA8e14F4` and the pause contract `0x9fc74Be63f3589485B2423984a7a0557e0CF700a`. The deploy script pins these two only to check the launch list.
+
+Launch stocks (chosen at deploy):
+
+| Stock | Token |
+|---|---|
+| AAPLB | `0x431a3BEE82E2ca41e49895CbECE5bB0F76A89b7A` |
+| NVDAB | `0x02Fca66C1D1aFB4E2A7884261eB00F63598a7436` |
+| TSLAB | `0x5b1910eAaD6450E50f816082Aa078C41F10C292f` |
+| MSFTB | `0x80106cb3EAD06659A5ad19DF39D9b4733863B9b0` |
+| AMZNB | `0x1a4b499833A79A09ad7Cf1D42D7DacF71e92eb00` |
+| GOOGLB | `0x3F53De71c126BdaBAe20f9cD64848d317f6C3238` |
+| METAB | `0x7425889FE94F9d693E8daefE88BCCed6AcFEf4c0` |
+| SPYB | `0x7138b48df7D98D7e3cc221BfE7192D0a178182D8` |
+| QQQB | `0x205812CdBed920aFf76C6580abD681a46D11efc7` |
+
+### Limits fixed in `GiftEscrow`
+
+| Constant | Value | Meaning |
+|---|---|---|
+| `MAX_SLOTS` | 500 | Most slots in a drop. A personal gift has 1. |
+| `MIN_CLAIM_WINDOW` | 1 hour | Shortest time from creation or `opensAt` to expiry. |
+| `MAX_LIFETIME` | 90 days | Furthest expiry from creation. |
+| `MAX_APPROVAL_WINDOW` | 10 minutes | Furthest an approval deadline may be past the current block. |
+| `APPROVER_DELAY` | 48 hours | Time between scheduling a new approver and it taking effect. |
+| `MAX_NOTE_BYTES` | 512 | Longest note. |
+| `GATE_GAS` | 50,000 | Gas given to the holder gate's `balanceOf`. |
+| `MAX_TOKENS` | 32 | Most tokens listed at once. |
+| `MAX_BUY_WINDOW` | 10 minutes | Furthest a `serverOk` deadline may be past the current block. |
+| `serviceEnd` | set at deploy | No gift may expire after it. Moi's launch value is 30 June 2027 23:59:59 UTC (1814399999). |
+
+Each chain vault also has `RULE_READ_GAS`, 100,000, the gas cap on every token and registry rule read.
+
+## 6. The public functions
+
+Parameter lists are copied from the source. Owner functions also carry `onlyOwner` and `nonReentrant`. All state-changing functions are `nonReentrant`.
+
+### GiftEscrow (shared by both vaults)
+
+| Function | Who can call | What it does |
+|---|---|---|
+| `constructor(address initialOwner, address initialApprover, uint64 serviceEnd_)` | Deployer, once | Sets the owner, the first approver (never zero) and the service end date, which must be in the future. |
+| `createGift(GiftTerms calldata t, bytes calldata note, bytes calldata keyProof, uint256 amountPerSlot)` | Any holder of listed stock, while not paused | Funds a personal gift or drop from stock the caller holds. Pulls slots times `amountPerSlot` and reverts unless exactly that arrived. |
+| `claim(uint256 giftId, address recipient, bytes calldata keySignature, bytes calldata approverSignature, uint64 deadline)` | Anyone | Pays one slot to `recipient` when the claim key and the current approver both signed for that recipient. Works while paused. Refuses while the approver is stopped. |
+| `decline(uint256 giftId, bytes calldata keySignature)` | Anyone holding the claim key's signature | Sends an open personal gift back to its sender. |
+| `takeBack(uint256 giftId)` | The stored sender | Takes back an open personal gift before it expires. |
+| `close(uint256 giftId)` | The stored sender | Ends a drop and returns every unclaimed slot. Works after expiry too. |
+| `refund(uint256 giftId)` | Anyone, from expiry on | Returns everything unclaimed in an expired gift to its sender. |
+| `scheduleApprover(address newApprover)` | Owner | Starts the 48 hour wait for a new approver. |
+| `cancelApproverChange()` | Owner | Withdraws a waiting approver change. |
+| `stopApprover()` | Owner | Makes every claim revert until an approver scheduled after the stop takes effect. |
+| `pause()` | Owner | Stops `createGift` and `buyAndGift`. |
+| `unpause()` | Owner | Lets them start again. |
+| `rescueSurplus(address token, address to)` | Owner | Sends out only what the vault holds above what gifts are owed. Token zero means native coin. |
+| `transferOwnership(address newOwner)` | Owner | Starts a two-step ownership transfer. |
+| `acceptOwnership()` | The proposed owner | Completes it. |
+| `renounceOwnership()` | Nobody | Always reverts. |
+| `keyProofDigest(address sender)` | Anyone, read | The digest a claim key signs so `sender` may create a gift with it. |
+| `claimDigest(uint256 giftId, address recipient)` | Anyone, read | The digest the claim key signs to name a recipient. |
+| `declineDigest(uint256 giftId)` | Anyone, read | The digest the claim key signs to decline. |
+| `approvalDigest(uint256 giftId, address recipient, uint64 deadline)` | Anyone, read | The digest the approver signs to approve a recipient. |
+| `termsHash(GiftTerms calldata t, bytes calldata note)` | Anyone, read | The EIP-712 struct hash of a gift's terms, with the note's hash inside. |
+| `serverOkDigest(address sender, bytes32 terms, uint256 amountIn, uint256 minStockOut, bytes32 route, uint64 deadline)` | Anyone, read | The digest the approver signs to let one purchase go ahead. |
+| `getGift(uint256 giftId)` | Anyone, read | The stored gift, note included. An id that was never created reads as state None. |
+| `slotsLeft(uint256 giftId)` | Anyone, read | How many slots can still be claimed. |
+| `hasClaimed(uint256 giftId, address recipient)` | Anyone, read | Whether that recipient was already paid for that gift. |
+| `listedTokens()` | Anyone, read | Every token new gifts may use. |
+| `approver()` | Anyone, read | The approver in effect now. Never zero. |
+| `pendingApprover()` | Anyone, read | The scheduled approver and when it takes effect. |
+| `approverStopped()` | Anyone, read | Whether claims are stopped now. |
+
+Public values read through getters: `serviceEnd`, `nextGiftId`, `liabilities(token)`, `keyUsed(address)`, `isListed(token)`, and the constants in section 5. Inherited reads: `owner`, `pendingOwner`, `paused`, `eip712Domain`.
+
+The gift record and its states:
+
+```solidity
+enum State { None, Open, Claimed, Declined, TakenBack, Closed, Refunded }
+
+struct GiftTerms {
+    address token; uint32 slots; uint64 opensAt; uint64 expiry;
+    address gateToken; uint256 gateMin; address claimKey;
+}
+```
+
+A personal gift has `slots` of 1. `opensAt` of 0 means open now. A gate is a token address and a minimum, or both zero. The note travels beside the terms as raw bytes, at most 512.
+
+### B20GiftVault (Base), on top of GiftEscrow
+
+| Function | Who can call | What it does |
+|---|---|---|
+| `constructor(address initialOwner, address initialApprover, uint64 serviceEnd_, address[] memory tokens, int24[] memory tickSpacings)` | Deployer, once | As the core constructor, then lists each token with its Aero pool's tick spacing. One bad token fails the deploy. |
+| `receive() external payable` | Anyone | Accepts native coin and does nothing else, so a router refund or a forced wei cannot make a purchase revert. The coin is owed to no gift. |
+| `buyAndGift(GiftTerms calldata t, bytes calldata note, bytes calldata keyProof, Buy calldata b, bytes calldata payment, bytes calldata serverOk)` | The payer (empty `payment`), or anyone (signed `payment`) | Buys the gift's stock with the payer's USDC on Aero and records the gift in one call. Needs the approver's `serverOk`. While not paused. |
+| `listToken(address token, int24 tickSpacing)` | Owner | Lists a stock whose Aero USDC pool exists at that tick spacing. |
+| `delistToken(address token)` | Owner | Stops new gifts and purchases in that token. |
+| `tickSpacingOf(address token)` | Anyone, read | The tick spacing of a listed token's pool. |
+| `buyNonce(bytes32 terms, uint256 amountIn, uint256 minStockOut, uint64 deadline)` | Anyone, read | The USDC authorization nonce a payer signs for one purchase. |
+| `giftSharesPerSlot(uint256 giftId)` | Anyone, read | The share count one slot stands for today, from the token's own multiplier. A display read only. |
+
+```solidity
+struct Buy { address payer; uint256 amountIn; uint256 minStockOut; uint64 deadline; }
+```
+
+The `payment` argument is empty when the payer is the caller and pays by allowance. Otherwise it is the payer's signature over USDC's `ReceiveWithAuthorization`, which anyone may submit.
+
+### BStockGiftVault (BNB Chain), on top of GiftEscrow
+
+| Function | Who can call | What it does |
+|---|---|---|
+| `constructor(address initialOwner, address initialApprover, uint64 serviceEnd_, address[] memory tokens)` | Deployer, once | As the core constructor, then lists each bStock. |
+| `receive() external payable` | Anyone | Accepts native coin and does nothing else, in case the trading contract pushes coin back to its caller. |
+| `buyAndGift(GiftTerms calldata t, bytes calldata note, bytes calldata keyProof, Buy calldata b, bytes calldata routerCallData, bytes calldata payment, bytes calldata serverOk)` | The payer (empty `payment`), or anyone (Permit2 `payment`) | Buys the stock with the payer's BSC-USD through the trading contract and records the gift in one call. Needs the approver's `serverOk`, which binds the hash of `routerCallData`. While not paused. |
+| `listToken(address token)` | Owner | Lists a bStock that names a compliance contract with code. |
+| `delistToken(address token)` | Owner | Stops new gifts in that token. |
+
+`Buy` has the same four fields as on Base. The `payment` argument is empty for a purchase by allowance, or `abi.encode(uint256 nonce, bytes signature)` for a Permit2 transfer the payer signed.
+
+Events (one for every state change): `GiftCreated`, `GiftBought`, `GiftClaimed`, `GiftDeclined`, `GiftTakenBack`, `DropClosed`, `GiftRefunded`, `TokenListed`, `TokenDelisted`, `ApproverScheduled`, `ApproverChangeCancelled`, `ApproverHalted`, `ApproverChanged`, `SurplusRescued`, and on Base `PoolListed`. Two details worth knowing: the event for a stop is `ApproverHalted` and the matching error is `ApproverStopped`; and `ApproverChanged(previous, current, stopLifted)` is emitted by the first call that settles a due approver change, which can be later than the moment the change took effect, so read `approver()` and `approverStopped()` for the state now.
+
+## 7. Signed messages
+
+One EIP-712 domain for every message the vault checks: name `"Moi"`, version `"3"`, the chain id read at call time, and the vault's own address. A signature made for one type, vault or chain fails on every other.
+
+| Message | Signed by | Type string |
+|---|---|---|
+| KeyProof | The claim key | `KeyProof(address sender)` |
+| Claim | The claim key | `Claim(uint256 giftId,address recipient)` |
+| Decline | The claim key | `Decline(uint256 giftId)` |
+| Approval | The approver | `Approval(uint256 giftId,address recipient,uint64 deadline)` |
+| ServerOk | The approver | `ServerOk(address sender,bytes32 terms,uint256 amountIn,uint256 minStockOut,bytes32 route,uint64 deadline)` |
+
+`terms` in ServerOk is the struct hash of the gift's terms, which `termsHash` builds from this type, with the note's keccak256 hash in the `noteHash` slot:
+
+`GiftTerms(address token,uint32 slots,uint64 opensAt,uint64 expiry,address gateToken,uint256 gateMin,bytes32 noteHash,address claimKey)`
+
+`route` is the keccak256 of the router call data on BNB and zero on Base.
+
+The payment signature is separate:
+- Base: USDC's own `ReceiveWithAuthorization(address from,address to,uint256 value,uint256 validAfter,uint256 validBefore,bytes32 nonce)`, with `from` the payer, `to` the vault, `value` the amount in, `validAfter` 0 and `validBefore` the deadline. The vault builds the nonce itself: `keccak256(abi.encode(BUY_TAG, block.chainid, address(this), terms, amountIn, minStockOut, deadline))`, where `BUY_TAG` is `keccak256("Moi.buy.v3")`. The nonce is never read from call data.
+- BNB: Permit2's `permitWitnessTransferFrom` with the vault as spender, exactly the amount in, and a witness of type `MoiBuy(bytes32 terms,uint256 minStockOut,bytes32 route,uint64 deadline)`. The witness type string Permit2 needs is `MoiBuy witness)MoiBuy(bytes32 terms,uint256 minStockOut,bytes32 route,uint64 deadline)TokenPermissions(address token,uint256 amount)`.
+
+Only plain ECDSA signatures count for the claim key, the approver and the key proof. High-s and wrong-length signatures are refused, and the compact 64-byte form is refused. A multisig or smart-contract wallet cannot be the approver.
+
+Shared test vectors for every digest are in `chains/vault-core/test/vectors/v3-typed-data.json`, `chains/base/contracts/test/vectors/v3-base.json` and `chains/bnb/contracts/test/vectors/v3-bnb.json`. The contract tests write them, and an independent implementation (viem) matched every one in the live simulation runs. The browser and server code that must match them is not written yet.
+
+## 8. Gas, measured on real chain state
+
+Execution gas from the vault call on, taken from the fork suites on 28 November 2026. A real transaction adds 21,000 and its call data, and on Base a layer 1 data fee.
+
+| Action | Base | BNB Chain |
+|---|---|---|
+| `buyAndGift` by allowance | 638,507 | 707,582 |
+| `buyAndGift` relayed | 670,990 (first swap in a block), 572,183 (later swap) | 744,815 |
+| `claim` | 110,304 | 173,123 |
+| `close`, three-slot drop | 52,190 | 99,577 |
+| `decline` | 51,965 | 107,038 |
+| `takeBack` | 51,752 | 99,063 |
+| `refund` | 52,225 | 99,562 |
+| `buyAndGift` with all nine stocks owed | not measured | 789,777 |
+
+The Base vault's runtime size is 22,901 bytes, 1,675 under the 24,576-byte limit.
+
+## 9. Deploying
+
+Each deploy script reads its settings by name from the environment and never sees a key. The owner, the approver and the service end go straight into the constructor, so the deploying key holds no power once it has sent the transaction. Every check runs, and the deployed vault is read back, while forge simulates. One failed check aborts the run with nothing sent.
+
+| Chain | Script | Settings |
+|---|---|---|
+| Base | `chains/base/contracts/script/DeployB20GiftVault.s.sol` | `BASE_VAULT_OWNER`, `BASE_VAULT_APPROVER`, `BASE_VAULT_SERVICE_END`, `BASE_VAULT_TOKENS`, `BASE_VAULT_TICK_SPACINGS` |
+| BNB Chain | `chains/bnb/contracts/script/DeployBStockGiftVault.s.sol` | `BNB_VAULT_OWNER`, `BNB_VAULT_APPROVER`, `BNB_VAULT_SERVICE_END`, `BNB_VAULT_TOKENS` |
+
+Both scripts refuse the wrong chain (the BNB script also accepts a local test chain), a zero owner or approver, an owner equal to the approver (the approver key lives on Moi's server and must never hold the owner's powers), a service end that is not in the future or is more than ten years away (which catches a time typed in milliseconds), and an empty token list. The Base script also refuses any token that is not a launch stock and any tick spacing or pool that is not the one pinned for it. The BNB script also refuses a token with no code, a symbol that does not end in "B", or one that does not name the two bStock rule contracts above. Each has a fork test that runs the script's own code against mainnet state (`DeployB20GiftVault.t.sol`, `DeployBStockGiftVault.t.sol`). The Base fork tests need the base-forge build version 1.5.1, because the standard Foundry build does not apply Base's token rules. The deploy command with the real flags is printed by the rehearsal test and was dry run only. No transaction has been sent.
