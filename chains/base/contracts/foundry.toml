@@ -15,6 +15,7 @@ remappings = [
     "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
     "forge-std/=lib/forge-std/src/",
     "base-std/=lib/base-std/src/",
+    "@moi/vault-core/=../../vault-core/src/",
 ]
 # The Sepolia rehearsal script records what it deployed here, and its seize rehearsal reads it back.
 fs_permissions = [{ access = "read-write", path = "./deployments" }]
@@ -32,6 +33,7 @@ remappings = [
     "forge-std/=lib/forge-std/src/",
     "base-std/=lib/base-std/src/",
     "base-std-test/=lib/base-std/test/",
+    "@moi/vault-core/=../../vault-core/src/",
 ]
 
 # Denim token rules (the token's own address refused as a receiver, the executor policy on every transfer
