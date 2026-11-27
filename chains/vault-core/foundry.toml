@@ -1,0 +1,32 @@
+[profile.default]
+src = "src"
+test = "test"
+out = "out"
+# Pinned by install-deps.sh. The libraries sit inside the project: linked from ../base, forge listed each file
+# under two paths, and slither and coverage then saw two different copies of every OpenZeppelin contract.
+libs = ["lib"]
+solc_version = "0.8.30"
+evm_version = "prague"
+optimizer = true
+optimizer_runs = 200
+remappings = [
+    "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
+    "forge-std/=lib/forge-std/src/",
+]
+# The typed-data test writes the shared signing vectors here for the server and browser tests to read.
+fs_permissions = [{ access = "read-write", path = "./test/vectors" }]
+
+[fuzz]
+runs = 10000
+
+[invariant]
+runs = 256
+depth = 256
+fail_on_revert = false
+
+[lint]
+# Tests are hostile on purpose (raw signatures, impersonation), so only src/ is linted.
+ignore = ["test/**/*.sol"]
+# Expiry, open times and signature deadlines are time windows by design (V3-C9, C13). A few seconds of
+# sequencer drift cannot open a window that would otherwise be shut by more than that.
+exclude_lints = ["block-timestamp"]

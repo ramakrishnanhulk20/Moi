@@ -1,0 +1,61 @@
+{
+  "Approval": {
+    "deadline": "1794700300",
+    "digest": "0x1143a344c4fbade9bc999c32e3cdb07e12208cb5c03f7bbccb152c49091a5aac",
+    "giftId": "42",
+    "recipient": "0x2222222222222222222222222222222222222222",
+    "structHash": "0x445ef22e01ae6de2c610fb7353884226e56f468dc2fb47e717d5144778df7210",
+    "type": "Approval(uint256 giftId,address recipient,uint64 deadline)"
+  },
+  "Claim": {
+    "digest": "0xb1126f1f79bfc0525e38fdeea4e0b3111d832d08975dd23c145c5de8d152d6e6",
+    "giftId": "42",
+    "recipient": "0x2222222222222222222222222222222222222222",
+    "structHash": "0xbad30c0934edf1382cba4edc4c1c7c0189d98f0bb4888cf7bb8fcfaa1b13a4d6",
+    "type": "Claim(uint256 giftId,address recipient)"
+  },
+  "Decline": {
+    "digest": "0x4cd00bb8f5bc8f46c2fd691c64e63a73e94e947ac2bc6c6d0692f2494e5825a9",
+    "giftId": "42",
+    "structHash": "0xa0d91734a0c63128dac5600f96b0c9f314ec3e288b0626b941780b9d8b6e6279",
+    "type": "Decline(uint256 giftId)"
+  },
+  "GiftTerms": {
+    "claimKey": "0x5555555555555555555555555555555555555555",
+    "digest": "0xbb81dbb499f1293fa03d65b99dfdadda7ce9193aa89908acbeb5d5c854640806",
+    "expiry": "1795304800",
+    "gateMin": "1000000000000000000",
+    "gateToken": "0x4444444444444444444444444444444444444444",
+    "note": "0x61206e6f74652066726f6d206d6f69",
+    "noteHash": "0x124b3b135e4c64afcaea3c36bb74ed2b0dfb7b9b625bf706d41bd5e0dd6f5fd4",
+    "opensAt": "1794703600",
+    "slots": "25",
+    "structHash": "0x6f0c4510d2ec1b0b98023967754dd7eb16e156da03ebe320049999f70343ff84",
+    "token": "0x3333333333333333333333333333333333333333",
+    "type": "GiftTerms(address token,uint32 slots,uint64 opensAt,uint64 expiry,address gateToken,uint256 gateMin,bytes32 noteHash,address claimKey)"
+  },
+  "KeyProof": {
+    "digest": "0x1fc5c049633e6a607caead28f7473d44c1920fbfd0a56b2240b8a068e42f73a6",
+    "sender": "0x1111111111111111111111111111111111111111",
+    "structHash": "0x46e3eafcb7acec0f697e7e95422de70b166bcb485e95d97cff38b1a91eb7818e",
+    "type": "KeyProof(address sender)"
+  },
+  "ServerOk": {
+    "amountIn": "25000000",
+    "deadline": "1794700300",
+    "digest": "0x46cf7f54e2cbc8da96c622dcaba0e71deba2f0789cdc81b009e4b24677d5e43b",
+    "minStockOut": "123456789",
+    "route": "0x5be54051dbc4f7e3f60cf1c2405e2e3cc17e732d856f4eed575b8cc31fe67962",
+    "sender": "0x1111111111111111111111111111111111111111",
+    "structHash": "0xee3b7325defd6e8932fd3ba80bef2990626fd7cd63606c12ea1a4b70bb97241f",
+    "terms": "0x6f0c4510d2ec1b0b98023967754dd7eb16e156da03ebe320049999f70343ff84",
+    "type": "ServerOk(address sender,bytes32 terms,uint256 amountIn,uint256 minStockOut,bytes32 route,uint64 deadline)"
+  },
+  "domain": {
+    "chainId": "8453",
+    "name": "Moi",
+    "separator": "0x18543217deaa5a47e6b3bbfef3a49e31d97f1c775756fee57025ed3ded455008",
+    "verifyingContract": "0x4d6F690000000000000000000000000000000003",
+    "version": "3"
+  }
+}
