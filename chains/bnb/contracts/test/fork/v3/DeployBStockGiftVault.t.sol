@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.28;
+
+// The rehearsal of the BNB Chain deploy of BStockGiftVault. It runs script/DeployBStockGiftVault.s.sol's own run()
+// on a fresh fork of the latest BNB Chain block, with the nine gift bStocks and stand-in owner and approver
+// addresses passed through the same environment names the real deploy reads, then checks what it made.
+// Run from chains/bnb/contracts (it forks the foundry.toml "bsc" node itself unless already on chain 56):
+//   ~/.foundry/bin/forge test --match-path test/fork/v3/DeployBStockGiftVault.t.sol -vv
+// Does NOT cover: the real deploying key, which no test holds; forge's own sending of the transaction and its fee;
+// explorer verification; gifts, purchases and claims on the deployed vault (BStockGiftVaultFork.t.sol and
+// scratchpad/bnb-vault-v3-live/simulate.mjs cover those); anything on the chain after the fork block.
+
+import {Test, console} from "forge-std/Test.sol";
+import {GiftEscrow} from "@moi/vault-core/GiftEscrow.sol";
+import {BStockGiftVault, IBStock} from "../../../src/BStockGiftVault.sol";
+import {DeployBStockGiftVault} from "../../../script/DeployBStockGiftVault.s.sol";
+
+contract DeployBStockGiftVaultForkTest is Test {
+    address internal constant USDT = 0x55d398326f99059fF775485246999027B3197955;
+    address internal constant TRADER = 0xB44446b0c8E56988c34f7Ff73Ae904982b5FdDA5;
+    address internal constant PERMIT2 = 0x000000000022D473030F116dDEE9F6B43aC78BA3;
+    address internal constant WBNB = 0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c;
+    bytes4 internal constant TRADE_SELECTOR = 0xad43f73d;
+    /// @dev 30 June 2027 23:59:59 UTC. Fixed, so every test writes the same environment values and tests running
+    ///      side by side cannot disturb each other.
+    uint64 internal constant SERVICE_END = 1_814_399_999;
+
+    DeployBStockGiftVault internal script;
+    BStockGiftVault internal vault;
+    address internal owner = makeAddr("moi v3 deploy owner");
+    address internal approver = makeAddr("moi v3 deploy approver");
+
+    function setUp() public {
+        if (block.chainid != 56) vm.createSelectFork("bsc");
+        assertEq(block.chainid, 56);
+        vm.setEnv("OWNER", vm.toString(owner));
+        vm.setEnv("APPROVER", vm.toString(approver));
+        vm.setEnv("SERVICE_END", vm.toString(uint256(SERVICE_END)));
+        vm.setEnv("TOKENS", _joined(_nine()));
+        script = new DeployBStockGiftVault();
+        vault = script.run();
+    }
+
+    /// @dev The nine gift bStocks, in the order the old vault and the v3 fork suite list them.
+    function _nine() internal pure returns (address[] memory list) {
+        list = new address[](9);
+        list[0] = 0x431a3BEE82E2ca41e49895CbECE5bB0F76A89b7A; // AAPLB
+        list[1] = 0x02Fca66C1D1aFB4E2A7884261eB00F63598a7436; // NVDAB
+        list[2] = 0x5b1910eAaD6450E50f816082Aa078C41F10C292f; // TSLAB
+        list[3] = 0x80106cb3EAD06659A5ad19DF39D9b4733863B9b0; // MSFTB
+        list[4] = 0x1a4b499833A79A09ad7Cf1D42D7DacF71e92eb00; // AMZNB
+        list[5] = 0x3F53De71c126BdaBAe20f9cD64848d317f6C3238; // GOOGLB
+        list[6] = 0x7425889FE94F9d693E8daefE88BCCed6AcFEf4c0; // METAB
+        list[7] = 0x7138b48df7D98D7e3cc221BfE7192D0a178182D8; // SPYB
+        list[8] = 0x205812CdBed920aFf76C6580abD681a46D11efc7; // QQQB
+    }
+
+    function _joined(address[] memory list) internal pure returns (string memory joined) {
+        for (uint256 i = 0; i < list.length; ++i) {
+            joined = string.concat(joined, i == 0 ? "" : ",", vm.toString(list[i]));
+        }
+    }
+
+    function _config() internal view returns (DeployBStockGiftVault.Config memory) {
+        return script.readConfig();
+    }
+
+    function test_constantsAreTheMainnetAddresses() public view {
+        assertEq(vault.USDT(), USDT, "BSC-USD");
+        assertEq(vault.TRADER(), TRADER, "Binance's trading contract");
+        assertEq(vault.PERMIT2(), PERMIT2, "Permit2");
+        assertEq(vault.TRADE_SELECTOR(), TRADE_SELECTOR, "the one trading function");
+        assertGt(USDT.code.length, 0, "BSC-USD is live");
+        assertGt(TRADER.code.length, 0, "the trading contract is live");
+        assertGt(PERMIT2.code.length, 0, "Permit2 is live");
+    }
+
+    function test_allNineBStocksList() public view {
+        address[] memory nine = _nine();
+        address[] memory listed = vault.listedTokens();
+        assertEq(listed.length, 9);
+        for (uint256 i = 0; i < 9; ++i) {
+            assertEq(listed[i], nine[i], "listed in the order given");
+            assertTrue(vault.isListed(nine[i]));
+            assertEq(IBStock(nine[i]).compliance(), script.BSTOCK_COMPLIANCE(), "the script's compliance is live");
+            assertEq(IBStock(nine[i]).pauseManager(), script.BSTOCK_PAUSE_MANAGER(), "the script's pause is live");
+        }
+        assertFalse(vault.isListed(USDT));
+    }
+
+    function test_ownerAndApproverAsGiven() public view {
+        assertEq(vault.owner(), owner);
+        assertEq(vault.pendingOwner(), address(0), "no ownership transfer waiting");
+        assertEq(vault.approver(), approver);
+        (address next, uint64 effectiveAt) = vault.pendingApprover();
+        assertEq(next, address(0), "no approver change waiting");
+        assertEq(effectiveAt, 0);
+        assertFalse(vault.approverStopped());
+        assertFalse(vault.paused());
+        assertEq(vault.nextGiftId(), 1);
+    }
+
+    function test_serviceEndAsGiven_andOwnershipNotRenounceable() public {
+        assertEq(vault.serviceEnd(), SERVICE_END);
+        vm.prank(owner);
+        vm.expectRevert(GiftEscrow.RenounceDisabled.selector);
+        vault.renounceOwnership();
+        assertEq(vault.owner(), owner, "still owned");
+    }
+
+    /// @dev Each refusal comes from checkConfig or checkDeployed, which run inside forge's simulation, before
+    ///      anything is broadcast. The configurations are built in memory, so no test changes the environment.
+    function test_scriptRefusesABadConfigBeforeBroadcast() public {
+        DeployBStockGiftVault.Config memory c = _config();
+        c.approver = owner;
+        vm.expectRevert(DeployBStockGiftVault.ApproverIsOwner.selector);
+        script.checkConfig(c);
+
+        c = _config();
+        c.owner = address(0);
+        vm.expectRevert(DeployBStockGiftVault.OwnerIsZero.selector);
+        script.checkConfig(c);
+
+        c = _config();
+        c.approver = address(0);
+        vm.expectRevert(DeployBStockGiftVault.ApproverIsZero.selector);
+        script.checkConfig(c);
+
+        c = _config();
+        c.serviceEnd = SERVICE_END * 1000;
+        vm.expectRevert(abi.encodeWithSelector(DeployBStockGiftVault.ServiceEndTooFar.selector, c.serviceEnd));
+        script.checkConfig(c);
+
+        c = _config();
+        c.serviceEnd = uint64(block.timestamp);
+        vm.expectRevert(abi.encodeWithSelector(DeployBStockGiftVault.ServiceEndNotInFuture.selector, c.serviceEnd));
+        script.checkConfig(c);
+
+        c = _config();
+        c.tokens = new address[](0);
+        vm.expectRevert(DeployBStockGiftVault.NoTokens.selector);
+        script.checkConfig(c);
+
+        c = _config();
+        c.tokens[4] = USDT;
+        vm.expectRevert(abi.encodeWithSelector(DeployBStockGiftVault.TokenSymbolNotB.selector, USDT, "USDT"));
+        script.checkConfig(c);
+
+        // WBNB's symbol ends in "B" too; its getters answer with nothing, so the rules check is what refuses it.
+        c.tokens[4] = WBNB;
+        vm.expectRevert(abi.encodeWithSelector(DeployBStockGiftVault.TokenRulesMismatch.selector, WBNB));
+        script.checkConfig(c);
+
+        c.tokens[4] = owner;
+        vm.expectRevert(abi.encodeWithSelector(DeployBStockGiftVault.TokenHasNoCode.selector, owner));
+        script.checkConfig(c);
+
+        c = _config();
+        c.approver = makeAddr("moi v3 deploy someone else");
+        vm.expectRevert(abi.encodeWithSelector(DeployBStockGiftVault.DeployedVaultMismatch.selector, "approver"));
+        script.checkDeployed(vault, c);
+    }
+
+    /// @dev The line for the deploy packet: the nine bStocks this file proves, with placeholders for the rest.
+    function test_printsTheBroadcastCommand() public view {
+        string memory line = string.concat(
+            "OWNER=<OWNER_ADDRESS> APPROVER=<APPROVER_ADDRESS> SERVICE_END=<UNIX_SECONDS> TOKENS=",
+            _joined(_nine()),
+            " ~/.foundry/bin/forge script script/DeployBStockGiftVault.s.sol:DeployBStockGiftVault",
+            " --rpc-url bsc --broadcast --slow --legacy --private-key <DEPLOYER_KEY>"
+        );
+        console.log("broadcast, run from chains/bnb/contracts:");
+        console.log(line);
+        assertEq(vault.listedTokens().length, 9);
+    }
+}
