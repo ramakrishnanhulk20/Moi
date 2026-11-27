@@ -29,20 +29,19 @@ function mainnetVault(chainId: number): `0x${string}` {
 }
 
 export const BREAK_GIFTS: Readonly<Record<BreakChain, BreakGift>> = Object.freeze({
-  // No open gift exists on Base mainnet yet. The id goes here once Ram's demo gift is made.
+  // Moi's demo gift: $1 of Apple sent by the team wallet on 27 November 2026, open until 25 February 2027.
   base: Object.freeze({
     chainId: 8453,
     vault: mainnetVault(8453),
-    giftId: null,
+    giftId: 2n,
     rpc: 'https://mainnet.base.org',
     explorer: 'https://basescan.org',
   }),
-  // Gift 14 runs out at 12:58:12 UTC on 27 November 2026. After that only its take-back can still be run, and
-  // once someone sends the take-back for real the gift is no longer open and every run says so.
+  // Moi's demo gift: $1 of Apple sent by the team wallet on 27 November 2026, open until 25 February 2027.
   bnb: Object.freeze({
     chainId: 56,
     vault: mainnetVault(56),
-    giftId: 14n,
+    giftId: 16n,
     rpc: BSC_RPC,
     explorer: 'https://bscscan.com',
   }),

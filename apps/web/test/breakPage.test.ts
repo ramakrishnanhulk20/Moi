@@ -8,12 +8,21 @@ import { BreakCard, BreakFacts, chainClock } from '../src/components/break/Break
 import { BreakHow } from '../src/components/break/BreakHow.tsx'
 import { BreakLive, BreakResult, formatAmount, unavailableWords, utcClock, utcDate, utcDateTime, type CheckedAddress } from '../src/components/break/BreakResult.tsx'
 import { BreakTakeBacks } from '../src/components/break/BreakTakeBacks.tsx'
+import { BREAK_GIFTS as CARD_GIFTS } from '@/lib/breakGifts.ts'
 import { BREAK_GIFTS, type BreakRecord } from '../src/lib/breakGifts.ts'
 import { ORDINARY_RECIPIENT, type BreakGiftRead, type BreakOutcome } from '../src/lib/breakSim.ts'
 
 // Vitest here has no "@/" alias, so each module the page imports that way is handed the real file by its own path.
 vi.mock('@/components/proof/Rise.tsx', () => import('../src/components/proof/Rise.tsx'))
-vi.mock('@/lib/breakGifts.ts', () => import('../src/lib/breakGifts.ts'))
+// The cards render this test config in place of the live one, BNB gift 14 and no Base gift, so no test here depends
+// on which demo gift is live.
+vi.mock('@/lib/breakGifts.ts', async () => {
+  const live = await import('../src/lib/breakGifts.ts')
+  return {
+    ...live,
+    BREAK_GIFTS: Object.freeze({ base: Object.freeze({ ...live.BREAK_GIFTS.base, giftId: null }), bnb: Object.freeze({ ...live.BREAK_GIFTS.bnb, giftId: 14n }) }),
+  }
+})
 vi.mock('@/lib/breakSim.ts', () => import('../src/lib/breakSim.ts'))
 vi.mock('@/lib/vaults.ts', () => import('../src/lib/vaults.ts'))
 
@@ -271,7 +280,7 @@ describe('a chain card before it has read a gift', () => {
   const buttons = (html: string) => [...html.matchAll(/<button\b[^>]*>/g)].map((match) => match[0])
 
   it('says the demo gift is being set up when the chain has no gift id, with all four buttons off', () => {
-    expect(BREAK_GIFTS.base.giftId).toBeNull()
+    expect(CARD_GIFTS.base.giftId).toBeNull()
     const html = renderToStaticMarkup(createElement(BreakCard, { chain: 'base' }))
     const text = textOf(html)
     expect(text).toContain('Base Moi’s demo gift on Base is being set up.')

@@ -1,7 +1,8 @@
 // Not covered here: the /break page itself; whether the public nodes still accept these calls today (the live
-// proof in the build notes reruns them); and the Base mainnet success path, which waits on a funded demo gift (Base
-// runs here on Base Sepolia gift 264, the same vault code). Node replies are real ones recorded on 27 November 2026
-// from bsc-dataseed.bnbchain.org, sepolia.base.org and mainnet.base.org; the few failure replies are built from them.
+// proof in the build notes reruns them); and the live demo gifts' own replies. Every run here supplies its own
+// gift: BNB gift 14 and Base Sepolia gift 264 (the same Base vault code), so no test depends on which demo gift is
+// live. Node replies are real ones recorded on 27 November 2026 from bsc-dataseed.bnbchain.org, sepolia.base.org
+// and mainnet.base.org; the few failure replies are built from them.
 import { readFileSync } from 'node:fs'
 import { giftVaultAbi as baseVaultAbi } from '@moi/base/abi/giftVault'
 import { moiDomain, moiTypes } from '@moi/base/eip712'
@@ -33,8 +34,19 @@ vi.mock('viem/accounts', async (importOriginal) => {
   }
 })
 
+// The engine reads this test config in place of the live one: BNB gift 14, whose replies are recorded, and no Base
+// gift. The live config is checked on its own, under "the demo gifts".
+vi.mock('../src/lib/breakGifts.ts', async (importOriginal) => {
+  const live = await importOriginal<typeof import('../src/lib/breakGifts.ts')>()
+  return {
+    ...live,
+    BREAK_GIFTS: Object.freeze({ base: Object.freeze({ ...live.BREAK_GIFTS.base, giftId: null }), bnb: Object.freeze({ ...live.BREAK_GIFTS.bnb, giftId: 14n }) }),
+  }
+})
+
 const { privateKeyToAccount } = await import('viem/accounts')
-const { BREAK_GIFTS, BREAK_RECORDED } = await import('../src/lib/breakGifts.ts')
+const { BREAK_GIFTS, BREAK_RECORDED } = await vi.importActual<typeof import('../src/lib/breakGifts.ts')>('../src/lib/breakGifts.ts')
+const { VAULTS } = await import('../src/lib/vaults.ts')
 const { boundedFetch, readBreakGift, runBreak, runBreakOn, sanctionedAddress } = await import('../src/lib/breakSim.ts')
 type BreakTarget = import('../src/lib/breakSim.ts').BreakTarget
 type BreakOutcome = import('../src/lib/breakSim.ts').BreakOutcome
@@ -119,9 +131,13 @@ afterEach(() => {
 })
 
 describe('the demo gifts', () => {
-  it('names gift 14 on the BNB vault, no Base gift yet, and no recorded take-back', () => {
-    expect(BREAK_GIFTS.bnb).toMatchObject({ chainId: 56, vault: '0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C', giftId: 14n, rpc: 'https://bsc-dataseed.bnbchain.org' })
-    expect(BREAK_GIFTS.base).toMatchObject({ chainId: 8453, vault: '0xf97e6c5e16233092a566a619c5e74F2303139C74', giftId: null, rpc: 'https://mainnet.base.org' })
+  it('names Base gift 2 and BNB gift 16 on their mainnet vaults, and no recorded take-back yet', () => {
+    expect(BREAK_GIFTS.base).toMatchObject({ chainId: 8453, vault: '0xf97e6c5e16233092a566a619c5e74F2303139C74', giftId: 2n, rpc: 'https://mainnet.base.org' })
+    expect(BREAK_GIFTS.bnb).toMatchObject({ chainId: 56, vault: '0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C', giftId: 16n, rpc: 'https://bsc-dataseed.bnbchain.org' })
+    for (const chain of ['base', 'bnb'] as const) {
+      const listed = VAULTS.find((vault) => vault.chainId === BREAK_GIFTS[chain].chainId && vault.live)
+      expect(listed?.address).toBe(BREAK_GIFTS[chain].vault)
+    }
     expect(BREAK_RECORDED).toEqual({ base: null, bnb: null })
   })
 })
@@ -157,7 +173,7 @@ describe('runBreak on recorded replies', () => {
     },
   )
 
-  it('runs the BNB demo gift through runBreak the same way', async () => {
+  it('runs the configured BNB gift (14 in this test config) through runBreak the same way', async () => {
     const f = fixture('bnb-claim_ok')
     const outcome = await runBreak('bnb', 'claim_ok', { fetchFn: replay(f.exchanges).fetchFn })
     expect(plain(outcome)).toEqual(f.outcome)
@@ -253,7 +269,8 @@ describe('unavailable, with a plain note, never a guess', () => {
 
   it('runs nothing on a chain with no demo gift', async () => {
     const fetchFn = vi.fn<typeof fetch>()
-    const outcome = await runBreak('base', 'claim_ok', { fetchFn })
+    const noGift: BreakTarget = { ...BREAK_GIFTS.base, chain: 'base', giftId: null }
+    const outcome = await runBreakOn(noGift, 'claim_ok', { fetchFn })
     expect(outcome).toMatchObject({ result: 'unavailable', reason: 'no_gift', block: null })
     expect(fetchFn).not.toHaveBeenCalled()
   })
@@ -369,7 +386,10 @@ describe('readBreakGift', () => {
     expect(read?.time).toBe(1_795_761_330n)
   })
 
-  it('is null on a chain with no demo gift', async () => {
+  it('is null, without a node call, on a chain with no demo gift (Base in this test config)', async () => {
+    const fetchFn = vi.fn<typeof fetch>()
+    vi.stubGlobal('fetch', fetchFn)
     expect(await readBreakGift('base')).toBeNull()
+    expect(fetchFn).not.toHaveBeenCalled()
   })
 })
