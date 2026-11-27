@@ -153,9 +153,10 @@ function BaseSentRow({ sent, reading, chainNow, vault, onChanged }: { sent: Sent
               {copied === 'yes' ? 'Copied' : 'Copy the link'}
             </button>
           ) : null}
-          {route === null ? null : (
-            // A plain anchor: arriving at a gift page is a full page load, which is what gives it its script policy (C35).
-            <a className="sent-link" href={giftPath(route)}>
+          {link === null ? null : (
+            // The whole link, key included: a gift page without its key can only say the key is missing. A plain anchor,
+            // because arriving at a gift page is a full page load, which is what gives it its script policy (C35).
+            <a className="sent-link" href={link}>
               See its page
             </a>
           )}
@@ -305,9 +306,10 @@ function BnbSentRow({ sent, readings, fromOldSite, onChanged }: { sent: SentGift
               {copied === 'yes' ? 'Copied' : 'Copy the link'}
             </button>
           ) : null}
-          {giftId === null ? null : (
-            // A plain anchor: arriving at a gift page is a full page load, which is what gives it its script policy (C35).
-            <a className="sent-link" href={bnbGiftPath(giftId)}>
+          {link === null ? null : (
+            // The whole link, key included: a gift page without its key can only say the key is missing. A plain anchor,
+            // because arriving at a gift page is a full page load, which is what gives it its script policy (C35).
+            <a className="sent-link" href={link}>
               See its page
             </a>
           )}

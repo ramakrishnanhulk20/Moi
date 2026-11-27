@@ -105,6 +105,12 @@ describe('a BNB Chain row that carries the old wrap field', () => {
     expect(html).not.toMatch(WRAP_TEXT)
   })
 
+  it('never links to the gift page without its key, which could only say the key is missing', () => {
+    for (const html of [draw(stored(), false), draw(stored({ claimKey: null }), false)]) {
+      expect(html).not.toMatch(/href="\/g\/bnb\/14"/)
+    }
+  })
+
   it('says nothing about a wrap when the chain did not answer', () => {
     const html = draw(stored(), false, null)
     expect(html).toContain('The chain did not answer for this one.')
