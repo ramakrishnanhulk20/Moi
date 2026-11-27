@@ -131,14 +131,17 @@ afterEach(() => {
 })
 
 describe('the demo gifts', () => {
-  it('names Base gift 2 and BNB gift 16 on their mainnet vaults, and no recorded take-back yet', () => {
+  it('names Base gift 2 and BNB gift 16 on their mainnet vaults, and the recorded BNB take-back of gift 14', () => {
     expect(BREAK_GIFTS.base).toMatchObject({ chainId: 8453, vault: '0xf97e6c5e16233092a566a619c5e74F2303139C74', giftId: 2n, rpc: 'https://mainnet.base.org' })
     expect(BREAK_GIFTS.bnb).toMatchObject({ chainId: 56, vault: '0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C', giftId: 16n, rpc: 'https://bsc-dataseed.bnbchain.org' })
     for (const chain of ['base', 'bnb'] as const) {
       const listed = VAULTS.find((vault) => vault.chainId === BREAK_GIFTS[chain].chainId && vault.live)
       expect(listed?.address).toBe(BREAK_GIFTS[chain].vault)
     }
-    expect(BREAK_RECORDED).toEqual({ base: null, bnb: null })
+    expect(BREAK_RECORDED).toEqual({
+      base: null,
+      bnb: { txHash: '0x406fdc2478042537d1a7bcb016ba2c1e3897d5535464f45f0252a11b3909bca3', giftId: 14n, block: 136072320n, at: 1795797681n },
+    })
   })
 })
 

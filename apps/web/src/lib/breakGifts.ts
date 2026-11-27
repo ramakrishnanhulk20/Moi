@@ -50,5 +50,11 @@ export const BREAK_GIFTS: Readonly<Record<BreakChain, BreakGift>> = Object.freez
 /** The real take-backs per chain, copied from their receipts once they land. Null until then. */
 export const BREAK_RECORDED: Readonly<Record<BreakChain, BreakRecord | null>> = Object.freeze({
   base: null,
-  bnb: null,
+  // Gift 14, $1 of NVIDIA, taken back by the team wallet after its expiry on 27 November 2026.
+  bnb: Object.freeze({
+    txHash: '0x406fdc2478042537d1a7bcb016ba2c1e3897d5535464f45f0252a11b3909bca3',
+    giftId: 14n,
+    block: 136072320n,
+    at: 1795797681n,
+  }),
 })
