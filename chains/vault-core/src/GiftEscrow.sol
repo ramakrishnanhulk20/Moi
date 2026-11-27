@@ -20,8 +20,9 @@ import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 ///         it is claimed, a drop can be closed by its sender, and from expiry on anyone can send what is left
 ///         back to the sender. Nobody else, the owner included, can move tokens that gifts are owed.
 /// @dev Rule numbers V3-C1 to V3-C80 point to the version 3 threat model, sections C and E. Amounts are raw token
-///      units. The chain vault that inherits this lists its tokens, implements the five hooks at the bottom and
-///      adds buyAndGift on top of _checkTerms, _checkServerOk and _record. Nothing here can be upgraded.
+///      units. The chain vault that inherits this lists its tokens, implements the five open hooks at the bottom
+///      (and may override _senderCanReceive) and adds buyAndGift on top of _checkTerms, _checkServerOk and
+///      _record. Nothing here can be upgraded.
 abstract contract GiftEscrow is Ownable2Step, Pausable, ReentrancyGuardTransient, EIP712 {
     using SafeERC20 for IERC20;
 
@@ -165,10 +166,16 @@ abstract contract GiftEscrow is Ownable2Step, Pausable, ReentrancyGuardTransient
     /// @notice `next` becomes the approver at `effectiveAt`. At deployment `current` is zero and `next` is the
     ///         first approver, in effect at once.
     event ApproverScheduled(address indexed current, address indexed next, uint64 effectiveAt);
-    /// @notice A scheduled approver change was withdrawn before it took effect.
+    /// @notice A scheduled approver change was withdrawn before it took effect, by cancelApproverChange or by
+    ///         stopApprover.
     event ApproverChangeCancelled(address indexed cancelled);
     /// @notice Claims stopped accepting `approver`'s signatures until a new approver takes effect (V3-C80).
     event ApproverHalted(address indexed approver);
+    /// @notice A scheduled approver took over from `previous`, and `stopLifted` says whether that ended a stop.
+    ///         Storage catches up in the first call that settles the approver, which may come after effectiveAt;
+    ///         approver() already answers `current` from effectiveAt on. Any claim or purchase the new approver
+    ///         signs settles first, so this always comes before its first use.
+    event ApproverChanged(address previous, address current, bool stopLifted);
     /// @notice Tokens or native coin above what open gifts are owed were sent out. `token` is zero for native coin.
     event SurplusRescued(address indexed token, address indexed to, uint256 amount);
 
@@ -204,6 +211,7 @@ abstract contract GiftEscrow is Ownable2Step, Pausable, ReentrancyGuardTransient
     error GateGasTooLow();
     error GateNotMet();
     error SenderNotAllowed();
+    error SenderCannotReceive();
     error NotSender();
     error NotADrop();
     error NotPersonalGift();
@@ -402,8 +410,9 @@ abstract contract GiftEscrow is Ownable2Step, Pausable, ReentrancyGuardTransient
     ///        after the delay.
     /// @dev Only the owner. Reverts ZeroAddress (V3-C13). A change already in effect is settled first;
     ///      scheduling again replaces a waiting change and restarts the clock. Once the new approver takes effect,
-    ///      every approval the old one signed stops working and any stop is lifted (V3-C80). Emits
-    ///      ApproverScheduled.
+    ///      every approval the old one signed stops working. A stop withdraws any change scheduled before it, so
+    ///      only a change scheduled after the stop can lift it, a full APPROVER_DELAY after scheduling (V3-C80).
+    ///      Emits ApproverScheduled.
     function scheduleApprover(address newApprover) external nonReentrant onlyOwner {
         if (newApprover == address(0)) revert ZeroAddress();
         _settleApprover();
@@ -426,15 +435,25 @@ abstract contract GiftEscrow is Ownable2Step, Pausable, ReentrancyGuardTransient
         emit ApproverChangeCancelled(cancelled);
     }
 
-    /// @notice Stops every claim at once, for a stolen approver key (V3-C80). Moves no token and changes nothing
-    ///         else: decline, takeBack, close and refund keep working, and purchase approvals still count.
-    /// @dev Only the owner. Reverts ApproverAlreadyStopped if already stopped. The stop lasts until a scheduled
-    ///      approver takes effect, at least APPROVER_DELAY later. Emits ApproverHalted.
+    /// @notice Stops every claim at once, for a stolen approver key (V3-C80), and withdraws any approver change
+    ///         still waiting. Moves no token: decline, takeBack, close and refund keep working, and purchase
+    ///         approvals still count.
+    /// @dev Only the owner. Reverts ApproverAlreadyStopped if already stopped. A change due by now is settled
+    ///      first, so the stop holds the approver actually in effect. A change still waiting is withdrawn, because
+    ///      it would otherwise lift the stop when its time came, possibly a second later; the stop therefore lasts
+    ///      until an approver scheduled after it takes effect, at least APPROVER_DELAY later. Emits ApproverHalted,
+    ///      then ApproverChangeCancelled when a change was waiting.
     function stopApprover() external nonReentrant onlyOwner {
         _settleApprover();
         if (_approverStopped) revert ApproverAlreadyStopped();
         _approverStopped = true;
         emit ApproverHalted(_approver);
+        address cancelled = _pendingApprover;
+        if (cancelled != address(0)) {
+            delete _pendingApprover;
+            delete _approverEffectiveAt;
+            emit ApproverChangeCancelled(cancelled);
+        }
     }
 
     /// @notice Stops new gifts and, in the chain vault, new purchases. Every claim and exit keeps working (V3-C7).
@@ -635,8 +654,8 @@ abstract contract GiftEscrow is Ownable2Step, Pausable, ReentrancyGuardTransient
     ///      run it before any external call that moves value, and then _record in the same call with the same
     ///      terms and sender. Reverts TokenNotListed, NotStockToken, BadSlotCount, ZeroClaimKey,
     ///      ClaimKeyAlreadyUsed, OpensAtNotBeforeExpiry, ClaimWindowTooShort, LifetimeTooLong (which also catches
-    ///      a time in milliseconds), ExpiryAfterServiceEnd, NoteTooLong, BadGate, BadKeyProof or
-    ///      VaultCannotHoldAndSend. Pause is the caller's whenNotPaused.
+    ///      a time in milliseconds), ExpiryAfterServiceEnd, NoteTooLong, BadGate, BadKeyProof,
+    ///      VaultCannotHoldAndSend, SenderNotAllowed or SenderCannotReceive. Pause is the caller's whenNotPaused.
     function _checkTerms(GiftTerms calldata t, bytes calldata note, bytes calldata keyProof, address sender)
         internal
         view
@@ -659,9 +678,13 @@ abstract contract GiftEscrow is Ownable2Step, Pausable, ReentrancyGuardTransient
         if (!_signedBy(keyProofDigest(sender), keyProof, t.claimKey)) revert BadKeyProof();
         // V3-C36: a gift created while the token refuses the vault in any role it will play could never pay out.
         if (!_vaultCanHoldAndSend(t.token)) revert VaultCannotHoldAndSend();
-        // V3-C36 and C35: a buyer never holds the stock, so the token never judges them on the way in; a sender
-        // the token already refuses would make a gift no claim could pay and no refund could reach.
+        // V3-C35 and C36: a buyer never holds the stock, so the token never judges them on the way in. Every claim
+        // re-checks the sender's right to send, so a sender the token already refuses would make a gift no claim
+        // could pay.
         if (!_senderAllowed(t.token, sender)) revert SenderNotAllowed();
+        // V3-C36: decline, takeBack, close and refund all pay the sender, so a sender the token will not pay would
+        // make a gift whose unclaimed stock could never go back.
+        if (!_senderCanReceive(t.token, sender)) revert SenderCannotReceive();
     }
 
     /// @dev The stored gift, for chain vaults that read one field without copying the note out.
@@ -674,7 +697,7 @@ abstract contract GiftEscrow is Ownable2Step, Pausable, ReentrancyGuardTransient
     function _owedTokens() internal view returns (address[] memory owed) {
         uint256 count = _giftedTokens.length;
         owed = new address[](count);
-        uint256 n;
+        uint256 n = 0;
         for (uint256 i = 0; i < count; ++i) {
             address token = _giftedTokens[i];
             if (liabilities[token] != 0) owed[n++] = token;
@@ -790,6 +813,13 @@ abstract contract GiftEscrow is Ownable2Step, Pausable, ReentrancyGuardTransient
     /// @dev Whether the token's live rules still allow `sender` to send. A read that fails is false (V3-C35).
     function _senderAllowed(address token, address sender) internal view virtual returns (bool);
 
+    /// @dev Whether the token's live rules let `sender` receive it, so every way back to them can pay. Read at
+    ///      creation only (V3-C36). The default suits a chain whose token judges an account by one rule in both
+    ///      directions; a chain with a separate receiver rule overrides it. A read that fails must be false.
+    function _senderCanReceive(address token, address sender) internal view virtual returns (bool) {
+        return _senderAllowed(token, sender);
+    }
+
     /// @dev Whether the token's live rules let this vault receive it now and send it at payout, with transfers
     ///      not paused. A read that fails is false (V3-C36).
     function _vaultCanHoldAndSend(address token) internal view virtual returns (bool);
@@ -900,13 +930,19 @@ abstract contract GiftEscrow is Ownable2Step, Pausable, ReentrancyGuardTransient
     }
 
     /// @dev Makes a scheduled approver the current one once its time has come, so every later check starts from
-    ///      the approver actually in effect. A new approver lifts any stop (V3-C80).
+    ///      the approver actually in effect, and lifts any stop. stopApprover withdraws every change waiting when
+    ///      it lands, so a change found waiting during a stop was scheduled after it, and the stop has lasted at
+    ///      least APPROVER_DELAY (V3-C80). Emits ApproverChanged once per change, here and nowhere else.
     function _settleApprover() private {
         if (_changeDue()) {
-            _approver = _pendingApprover;
+            address previous = _approver;
+            address current = _pendingApprover;
+            bool stopLifted = _approverStopped;
+            _approver = current;
             delete _pendingApprover;
             delete _approverEffectiveAt;
             _approverStopped = false;
+            emit ApproverChanged(previous, current, stopLifted);
         }
     }
 }

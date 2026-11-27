@@ -2,9 +2,10 @@
 pragma solidity ^0.8.28;
 
 // GiftEscrow invariants. EscrowHandler runs random sequences of createGift, claim, decline, takeBack, close,
-// refund, rescueSurplus (with stray tokens and native coin arriving first), pause, unpause, stopApprover (followed
-// by the rotation that lifts it) and time warps, from three senders on two tokens. After every call each invariant
-// below is checked against the escrow's storage, the real balances and the handler's own ledger.
+// refund, rescueSurplus (with stray tokens and native coin arriving first), pause, unpause, stopApprover (often
+// while a routine approver change is waiting), scheduleApprover and time warps, from three senders on two tokens.
+// After every call each invariant below is checked against the escrow's storage, the real balances and the
+// handler's own ledger.
 // Does NOT cover: hostile tokens and gate tokens, re-entry, malformed or replayed signatures, the token list and
 // ownership (unit and edge suites); a token issuer taking tokens from the vault, so the vault's balance must equal
 // what it owes plus strays exactly; either chain's real token rules; buyAndGift; gas.
@@ -45,6 +46,10 @@ contract EscrowHandler is CommonBase, StdCheats, StdUtils {
     uint256 internal _approverCount = 1;
     uint256 internal _nextKeyPk = 0xC1A10000;
     uint256 internal _stopCalls;
+    /// @notice When the latest stop landed, zero before the first.
+    uint256 public stoppedAt;
+    /// @notice Stops that landed while an approver change was still waiting.
+    uint256 public stopsWhilePending;
 
     mapping(address token => uint256) public arrived;
     mapping(address token => uint256) public paidOut;
@@ -54,6 +59,7 @@ contract EscrowHandler is CommonBase, StdCheats, StdUtils {
     uint256 public nativeRescued;
 
     bool public claimPaidWhileStopped;
+    bool public claimPaidWithinTheDelayOfAStop;
     bool public createdWhilePaused;
     bool public paidTwiceToOneRecipient;
     bool public paidTheWrongParty;
@@ -145,6 +151,9 @@ contract EscrowHandler is CommonBase, StdCheats, StdUtils {
         uint256 paid = vaultBefore - token.balanceOf(address(escrow));
         if (token.balanceOf(recipient) - recipientBefore != paid) paidTheWrongParty = true;
         if (stoppedBefore) claimPaidWhileStopped = true;
+        if (stoppedAt != 0 && block.timestamp < stoppedAt + escrow.APPROVER_DELAY()) {
+            claimPaidWithinTheDelayOfAStop = true;
+        }
         if (_ghostClaimed[giftId][recipient]) paidTwiceToOneRecipient = true;
         _ghostClaimed[giftId][recipient] = true;
         g.claims += 1;
@@ -214,17 +223,26 @@ contract EscrowHandler is CommonBase, StdCheats, StdUtils {
         escrow.unpause();
     }
 
-    /// @dev The owner's response to a stolen approver key: stop now, and schedule a fresh key that lifts the stop
-    ///      once APPROVER_DELAY has passed. Only every fourth call stops, counted here rather than from a fuzzed
-    ///      seed, so claims are not shut most of the time.
-    function stopApprover() external {
-        if (++_stopCalls % 4 != 0) return;
+    /// @dev The owner's response to a stolen approver key: stop now and, when `scheduleNow`, schedule a fresh key
+    ///      at once; otherwise a later scheduleApprover call brings one. A routine change is often still waiting
+    ///      when the stop lands, and the stop must withdraw it. Only every fourth call while running stops, counted
+    ///      here rather than from a fuzzed seed, so claims are not shut most of the time.
+    function stopApprover(bool scheduleNow) external {
+        if (escrow.approverStopped() || ++_stopCalls % 4 != 0) return;
+        (address waiting,) = escrow.pendingApprover();
         vm.prank(owner);
         escrow.stopApprover();
-        uint256 pk = FIRST_APPROVER_PK + _approverCount++;
-        _pkOf[vm.addr(pk)] = pk;
-        vm.prank(owner);
-        escrow.scheduleApprover(vm.addr(pk));
+        stoppedAt = block.timestamp;
+        if (waiting != address(0)) ++stopsWhilePending;
+        if (scheduleNow) _scheduleFreshApprover();
+    }
+
+    /// @dev A routine rotation with no stop. It leaves a waiting change alone instead of restarting its clock, so
+    ///      rotations land, and so a stop sometimes finds one still waiting.
+    function scheduleApprover() external {
+        (address waiting,) = escrow.pendingApprover();
+        if (waiting != address(0)) return;
+        _scheduleFreshApprover();
     }
 
     /// @dev Half short steps, half jumps of one to three days. A plain bound would turn the fuzzer's favourite
@@ -296,6 +314,13 @@ contract EscrowHandler is CommonBase, StdCheats, StdUtils {
         }
     }
 
+    function _scheduleFreshApprover() internal {
+        uint256 pk = FIRST_APPROVER_PK + _approverCount++;
+        _pkOf[vm.addr(pk)] = pk;
+        vm.prank(owner);
+        escrow.scheduleApprover(vm.addr(pk));
+    }
+
     function _sign(uint256 pk, bytes32 digest) internal pure returns (bytes memory) {
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(pk, digest);
         return abi.encodePacked(r, s, v);
@@ -321,7 +346,7 @@ contract GiftEscrowInvariantTest is Test {
         escrow = new TestEscrow(owner, vm.addr(0xA770), SERVICE_END, listed);
         handler = new EscrowHandler(escrow, tokens, owner);
 
-        bytes4[] memory selectors = new bytes4[](11);
+        bytes4[] memory selectors = new bytes4[](12);
         selectors[0] = EscrowHandler.createGift.selector;
         selectors[1] = EscrowHandler.claim.selector;
         selectors[2] = EscrowHandler.decline.selector;
@@ -332,7 +357,8 @@ contract GiftEscrowInvariantTest is Test {
         selectors[7] = EscrowHandler.pause.selector;
         selectors[8] = EscrowHandler.unpause.selector;
         selectors[9] = EscrowHandler.stopApprover.selector;
-        selectors[10] = EscrowHandler.warp.selector;
+        selectors[10] = EscrowHandler.scheduleApprover.selector;
+        selectors[11] = EscrowHandler.warp.selector;
         targetContract(address(handler));
         targetSelector(FuzzSelector({addr: address(handler), selectors: selectors}));
     }
@@ -420,5 +446,15 @@ contract GiftEscrowInvariantTest is Test {
     function invariant_theStopAndThePauseHold() public view {
         assertFalse(handler.claimPaidWhileStopped(), "a claim paid while the approver was stopped");
         assertFalse(handler.createdWhilePaused(), "a gift was created while paused");
+    }
+
+    /// @notice V3-C80. A stop holds for at least APPROVER_DELAY from the moment it landed, whatever change was
+    ///         waiting then, and no claim paid inside that window.
+    function invariant_aStopHoldsForTheFullDelay() public view {
+        uint256 stoppedAt = handler.stoppedAt();
+        if (stoppedAt != 0 && block.timestamp < stoppedAt + escrow.APPROVER_DELAY()) {
+            assertTrue(escrow.approverStopped(), "a stop lifted sooner than APPROVER_DELAY after it landed");
+        }
+        assertFalse(handler.claimPaidWithinTheDelayOfAStop(), "a claim paid within APPROVER_DELAY of a stop");
     }
 }

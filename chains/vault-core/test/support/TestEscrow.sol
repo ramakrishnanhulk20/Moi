@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-// A concrete GiftEscrow for tests. Its five hooks answer from switches any test can flip, standing in for a
-// chain's token rules, and it exposes the internal listing and purchase-approval checks the chain vaults will
-// wrap. It is not a model of either chain: Base's policy registry and BNB's compliance contracts are tested in
-// their own projects.
+// A concrete GiftEscrow for tests. Its hooks answer from switches any test can flip, standing in for a chain's
+// token rules, and it exposes the internal listing and purchase-approval checks the chain vaults will wrap. The
+// receive hook adds its own switch on top of GiftEscrow's default, so receiving can be refused apart from sending
+// and the default still runs. It is not a model of either chain: Base's policy registry and BNB's compliance
+// contracts are tested in their own projects.
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
@@ -14,6 +15,7 @@ contract TestEscrow is GiftEscrow {
     using SafeERC20 for IERC20;
 
     mapping(address token => mapping(address sender => bool)) public senderBlocked;
+    mapping(address token => mapping(address sender => bool)) public senderCannotReceive;
     mapping(address token => bool) public vaultRefused;
     mapping(address account => bool) public recipientRefused;
     mapping(address token => bool) public notStock;
@@ -62,6 +64,10 @@ contract TestEscrow is GiftEscrow {
         senderBlocked[token][sender] = blocked;
     }
 
+    function setSenderCannotReceive(address token, address sender, bool refused) external {
+        senderCannotReceive[token][sender] = refused;
+    }
+
     function setVaultRefused(address token, bool refused) external {
         vaultRefused[token] = refused;
     }
@@ -85,6 +91,10 @@ contract TestEscrow is GiftEscrow {
 
     function _senderAllowed(address token, address sender) internal view override returns (bool) {
         return !senderBlocked[token][sender];
+    }
+
+    function _senderCanReceive(address token, address sender) internal view override returns (bool) {
+        return !senderCannotReceive[token][sender] && super._senderCanReceive(token, sender);
     }
 
     function _vaultCanHoldAndSend(address token) internal view override returns (bool) {

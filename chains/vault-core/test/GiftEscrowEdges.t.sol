@@ -2,7 +2,8 @@
 pragma solidity ^0.8.28;
 
 // GiftEscrow edge cases: exact time boundaries, races between a claim and every exit, the approver stop and its
-// lifting, a blocked sender, tokens that take a fee or over-deliver, hostile gate tokens, Moi's 29-byte Builder
+// lifting (with a change waiting or scheduled after it), a blocked sender, a sender who can no longer receive,
+// tokens that take a fee or over-deliver, hostile gate tokens, Moi's 29-byte Builder
 // Code suffix, re-entry from a token, signature replay across vaults and chains, and fuzzed money math.
 // Does NOT cover: either chain's real token rules or real tokens (the chain projects' fork suites); buyAndGift;
 // a gate token that answers with a large but false balance, which passes by design (V3-C23: the server shows a
@@ -228,6 +229,75 @@ contract GiftEscrowEdgesTest is EscrowSetup {
         escrow.checkServerOk(sender, terms, 1, 1, bytes32(0), deadline, newOk);
     }
 
+    /// @dev The reviewer's repro: a change scheduled before the stop used to take effect a second after it and lift
+    ///      it. The stop now withdraws that change, so it holds, and the withdrawn key never becomes the approver.
+    function test_aChangeScheduledBeforeTheStopCannotLiftIt() public {
+        (uint256 drop, uint256 keyPk) = _drop(3);
+        vm.prank(owner);
+        escrow.scheduleApprover(nextApprover);
+        vm.warp(block.timestamp + escrow.APPROVER_DELAY() - 1);
+
+        vm.expectEmit(true, false, false, false, address(escrow));
+        emit GiftEscrow.ApproverHalted(approverAddr);
+        vm.expectEmit(true, false, false, false, address(escrow));
+        emit GiftEscrow.ApproverChangeCancelled(nextApprover);
+        vm.prank(owner);
+        escrow.stopApprover();
+        (address next, uint64 effectiveAt) = escrow.pendingApprover();
+        assertEq(next, address(0));
+        assertEq(effectiveAt, 0);
+
+        vm.warp(block.timestamp + 1);
+        assertTrue(escrow.approverStopped());
+        assertEq(escrow.approver(), approverAddr);
+        uint64 deadline = _deadline();
+        bytes memory keySig = _keySig(keyPk, drop, friend);
+        bytes memory byNew = _approval(NEXT_APPROVER_PK, drop, friend, deadline);
+        vm.expectRevert(GiftEscrow.ApproverStopped.selector);
+        escrow.claim(drop, friend, keySig, byNew, deadline);
+
+        vm.warp(block.timestamp + escrow.APPROVER_DELAY());
+        deadline = _deadline();
+        byNew = _approval(NEXT_APPROVER_PK, drop, friend, deadline);
+        vm.expectRevert(GiftEscrow.ApproverStopped.selector);
+        escrow.claim(drop, friend, keySig, byNew, deadline);
+        assertEq(escrow.approver(), approverAddr);
+        assertEq(escrow.getGift(drop).claimed, 0);
+    }
+
+    /// @dev Whatever change was waiting when the stop landed, and however long the owner waits before scheduling a
+    ///      fresh key, the stop holds until exactly APPROVER_DELAY after that scheduling.
+    function testFuzz_onlyAChangeScheduledAfterTheStopLiftsIt_andOnlyAfterTheDelay(uint256 leadSeed, uint256 lagSeed)
+        public
+    {
+        (uint256 drop, uint256 keyPk) = _drop(3);
+        uint256 delay = escrow.APPROVER_DELAY();
+        vm.prank(owner);
+        escrow.scheduleApprover(makeAddr("scheduled before the stop"));
+        vm.warp(block.timestamp + bound(leadSeed, 0, delay - 1));
+        vm.prank(owner);
+        escrow.stopApprover();
+        vm.warp(block.timestamp + bound(lagSeed, 0, 2 days));
+        vm.prank(owner);
+        escrow.scheduleApprover(nextApprover);
+        uint256 liftAt = block.timestamp + delay;
+
+        vm.warp(liftAt - 1);
+        assertTrue(escrow.approverStopped());
+        assertEq(escrow.approver(), approverAddr);
+        uint64 deadline = _deadline();
+        bytes memory keySig = _keySig(keyPk, drop, friend);
+        bytes memory byNew = _approval(NEXT_APPROVER_PK, drop, friend, deadline);
+        vm.expectRevert(GiftEscrow.ApproverStopped.selector);
+        escrow.claim(drop, friend, keySig, byNew, deadline);
+
+        vm.warp(liftAt);
+        assertFalse(escrow.approverStopped());
+        deadline = _deadline();
+        escrow.claim(drop, friend, keySig, _approval(NEXT_APPROVER_PK, drop, friend, deadline), deadline);
+        assertEq(stock.balanceOf(friend), AMOUNT);
+    }
+
     function test_anApprovalSignedBeforeARotationDiesWithIt() public {
         (uint256 drop, uint256 keyPk) = _drop(3);
         vm.prank(owner);
@@ -264,6 +334,36 @@ contract GiftEscrowEdgesTest is EscrowSetup {
         escrow.refund(expiring);
         assertEq(stock.balanceOf(sender), FUNDING);
         assertEq(stock.balanceOf(friend), 0);
+    }
+
+    /// @dev The receive rule is a creation check only. A sender who stops being able to receive after gifting
+    ///      keeps every claim and every way back that GiftEscrow controls; whether the token itself then pays them
+    ///      is the chain vault's _pay, tested in the chain projects.
+    function test_senderWhoCanNoLongerReceive_oldGiftsKeepEveryExit_newGiftsAreRefused() public {
+        (uint256 declined, uint256 declineKey) = _personal();
+        (uint256 takenBack,) = _personal();
+        (uint256 drop, uint256 dropKey) = _drop(3);
+        (uint256 expiring,) = _personal();
+        escrow.setSenderCannotReceive(address(stock), sender, true);
+
+        _claim(drop, dropKey, friend);
+        escrow.decline(declined, _declineSig(declineKey, declined));
+        vm.startPrank(sender);
+        escrow.takeBack(takenBack);
+        escrow.close(drop);
+        vm.stopPrank();
+        vm.warp(escrow.getGift(expiring).expiry);
+        escrow.refund(expiring);
+        assertEq(stock.balanceOf(sender), FUNDING - AMOUNT);
+        assertEq(stock.balanceOf(friend), AMOUNT);
+        assertEq(escrow.liabilities(address(stock)), 0);
+
+        uint256 keyPk = _nextKey();
+        GiftEscrow.GiftTerms memory t = _terms(1, vm.addr(keyPk));
+        bytes memory proof = _sign(keyPk, escrow.keyProofDigest(sender));
+        vm.expectRevert(GiftEscrow.SenderCannotReceive.selector);
+        vm.prank(sender);
+        escrow.createGift(t, "", proof, AMOUNT);
     }
 
     function test_pauseAndDelistingNeverBlockAnExit() public {

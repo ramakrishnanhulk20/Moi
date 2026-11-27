@@ -9,6 +9,7 @@ pragma solidity ^0.8.28;
 // live network state (fork suites in the chain projects); gas on a real chain; anything off chain. Boundaries,
 // races and hostile tokens are in GiftEscrowEdges.t.sol; random sequences are in GiftEscrowInvariant.t.sol.
 
+import {Vm} from "forge-std/Vm.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {Ownable2Step} from "@openzeppelin/contracts/access/Ownable2Step.sol";
 import {IERC20Errors} from "@openzeppelin/contracts/interfaces/draft-IERC6093.sol";
@@ -343,6 +344,25 @@ contract GiftEscrowTest is EscrowSetup {
         escrow.setSenderBlocked(address(stock), sender, true);
         uint256 keyPk = _nextKey();
         _createExpectRevert(_terms(1, vm.addr(keyPk)), "", keyPk, AMOUNT, GiftEscrow.SenderNotAllowed.selector);
+    }
+
+    function test_createGift_revertsForASenderWhoCanSendButNotReceive() public {
+        escrow.setSenderCannotReceive(address(stock), sender, true);
+        uint256 keyPk = _nextKey();
+        _createExpectRevert(_terms(1, vm.addr(keyPk)), "", keyPk, AMOUNT, GiftEscrow.SenderCannotReceive.selector);
+
+        // The send rule is read first, so a sender refused both ways hears that one.
+        escrow.setSenderBlocked(address(stock), sender, true);
+        _createExpectRevert(_terms(1, vm.addr(keyPk)), "", keyPk, AMOUNT, GiftEscrow.SenderNotAllowed.selector);
+        assertEq(escrow.nextGiftId(), 1);
+
+        // The rule is read for the gift's own token, so a token that still pays this sender back is fine.
+        otherStock.mint(sender, AMOUNT);
+        vm.prank(sender);
+        otherStock.approve(address(escrow), AMOUNT);
+        GiftEscrow.GiftTerms memory t = _terms(1, vm.addr(keyPk));
+        t.token = address(otherStock);
+        assertEq(_create(sender, t, "", keyPk, AMOUNT), 1);
     }
 
     function test_owedTokensAndGiftAt_seeOnlyWhatIsOwed() public {
@@ -888,6 +908,43 @@ contract GiftEscrowTest is EscrowSetup {
         assertTrue(escrow.approverStopped());
     }
 
+    function test_approverChanged_firesOnceAtSettlement_withTheStopFlag() public {
+        (uint256 drop, uint256 keyPk) = _drop(3);
+        vm.prank(owner);
+        escrow.scheduleApprover(nextApprover);
+        vm.warp(block.timestamp + escrow.APPROVER_DELAY());
+
+        // Creation never settles the approver, so nothing is announced until a call that does.
+        vm.recordLogs();
+        _personal();
+        assertEq(_approverChangedLogs().length, 0);
+
+        vm.recordLogs();
+        vm.prank(owner);
+        escrow.pause();
+        Vm.Log[] memory changed = _approverChangedLogs();
+        assertEq(changed.length, 1);
+        assertEq(changed[0].data, abi.encode(approverAddr, nextApprover, false));
+        vm.prank(owner);
+        escrow.unpause();
+        assertEq(_approverChangedLogs().length, 0);
+
+        vm.startPrank(owner);
+        escrow.stopApprover();
+        escrow.scheduleApprover(approverAddr);
+        vm.stopPrank();
+        vm.warp(block.timestamp + escrow.APPROVER_DELAY());
+
+        // A claim signed by the incoming approver settles it first, and the announcement says the stop ended.
+        vm.recordLogs();
+        _claim(drop, keyPk, friend);
+        changed = _approverChangedLogs();
+        assertEq(changed.length, 1);
+        assertEq(changed[0].data, abi.encode(nextApprover, approverAddr, true));
+        _claim(drop, keyPk, stranger);
+        assertEq(_approverChangedLogs().length, 0);
+    }
+
     function test_checkServerOk_needsTheCurrentApproverWithinTheBuyWindow() public {
         bytes32 terms = keccak256("terms");
         bytes32 route = keccak256("route");
@@ -1405,6 +1462,21 @@ contract GiftEscrowTest is EscrowSetup {
     /// @dev An external hop so vm.expectRevert can sit before a claim whose signatures need view calls.
     function claimFor(uint256 giftId, uint256 keyPk, address recipient) external {
         _claim(giftId, keyPk, recipient);
+    }
+
+    /// @dev The ApproverChanged logs this escrow emitted since the last recordLogs, which this call also clears.
+    function _approverChangedLogs() internal view returns (Vm.Log[] memory found) {
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        found = new Vm.Log[](logs.length);
+        uint256 n;
+        for (uint256 i = 0; i < logs.length; ++i) {
+            if (logs[i].emitter == address(escrow) && logs[i].topics[0] == GiftEscrow.ApproverChanged.selector) {
+                found[n++] = logs[i];
+            }
+        }
+        assembly ("memory-safe") {
+            mstore(found, n)
+        }
     }
 
     function _createExpectRevert(
