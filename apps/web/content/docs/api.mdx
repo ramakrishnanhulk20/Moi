@@ -1,0 +1,129 @@
+---
+title: API
+description: The routes Moi's site answers on Base and BNB Chain, with what each takes, what it returns and the codes it refuses with.
+---
+
+Moi's pages talk to these routes, and you can too. Base's routes all start with `/api/base`. BNB Chain's routes have no chain word in the path, because links and tools that were out in the world before Moi added Base already call them. Paths are relative to the site's address.
+
+Both servers answer in JSON. An answer is not cached unless its section below says so. A refusal is always a short fixed code, never text from a server, a wallet or a chain.
+
+## Base
+
+Every Base POST route has the same frame. The body must be declared `application/json` (otherwise 415), at most 16,384 bytes (413), and valid UTF-8 JSON (400). Every schema is strict: an extra field is `bad_request`. Every bigint crosses JSON as a decimal string.
+
+A refusal always looks like this:
+
+```json
+{ "kind": "refused", "code": "rate_limited" }
+```
+
+The HTTP status only mirrors the code, and the app reads the code. The statuses are 400 `bad_request`, 401 `sign_in_required`, 403 `blocked_place`, `declaration_required` and `linked_account_unsupported`, 429 `rate_limited` and `cooling_down`, 500 `server_error`, 502 for `relay_failed:*`, 503 for `store_unavailable`, `chain_unavailable`, `upstream_error`, `relayer_busy` and `vault_not_deployed`, and 409 for every other code. If the server's start-up check fails or anything throws, a POST route answers `server_error`.
+
+The country comes only from the hosting platform's own headers, and the caller's address only from the platform. A request that carries neither is refused.
+
+| Route | What it does |
+|---|---|
+| `POST /api/base/send` | Prices a gift and returns the four calls to sign. |
+| `POST /api/base/claim` | Checks a claim, signs an approval, then relays the claim or hands the approval back. |
+| `POST /api/base/decline` | Hands a gift to one friend back to its sender, relayed by Moi. |
+| `POST /api/base/wallet-challenge` | Starts the outside-wallet path with a one-time message to sign. |
+| `GET /api/base/stocks` | The stocks a gift can hold on Base, with prices. |
+| `GET /api/base/keeper` | The daily refund run. Only the platform's schedule may call it. |
+| `POST` and `GET /api/base/paymaster` | Sponsorship for a Base passkey wallet's gift. |
+| `GET /api/proof` and `GET /api/proof/details` | The proof count, for every chain Moi is live on. |
+
+### POST /api/base/send
+
+Body, strict, no extra field:
+
+| Field | Form |
+|---|---|
+| `chainId` | the number 8453 |
+| `stock` | address of a launch stock token |
+| `usdcIn` | USDC base units (6 decimals) as decimal digits, 1 to 10 digits, no leading zero |
+| `buyer` | the sender's address, which signs all four calls |
+| `slots` | a whole number from 1 to 500 |
+| `claimKey` | the gift key's address, never zero |
+| `keyProof` | `0x` and 130 hex characters, the key's signature over `KeyProof(buyer)` |
+| `opensAt`, `expiry` | Unix seconds as decimal digits, `opensAt` "0" opens at once |
+| `gateToken`, `gateMin` | a token on Moi's list and a raw minimum, or the zero address and "0" for no gate |
+| `sealedNote` | hex, at most 512 bytes, "0x" for none |
+| `declarationHash` | the hash of the declaration's wording |
+
+Answer: `{ kind: "bundle", blockNumber, deadline, amountOut, minOut, amountPerSlot, slots, total, valueUsd8: { total, perSlot }, calls: [usdcApprove, swap, stockApprove, createGift] }`, each call `{ to, data, gas }`. Or a refusal with one of `bad_request`, `blocked_place`, `declaration_required`, `gate_token_not_listed`, `bad_key_proof`, `rate_limited`, `token_under_review`, `pricing_hold`, `store_unavailable`, `quote_refused:<reason>`, `price_unavailable`, `pool_unfair`, `bad_amount`, `too_little_each`, `too_close_to_cap`, `simulation_failed`, `upstream_error` or `vault_not_deployed`. The reasons after `quote_refused:` are `stock_unverified`, `bad_amount`, `impact_too_high`, `partial_fill`, `zero_recipient`, `recipient_not_buyer`, `token_refuses`, `multiplier_change`, `simulation_failed` and `upstream_error`. Twelve requests a minute per address are allowed. A request may run for up to 60 seconds.
+
+### POST /api/base/claim
+
+Body: `chainId` (84532 or 8453), `giftId` (decimal digits), `recipient` (address), `keySignature` (`0x` and 130 hex), `identityToken` (a Privy identity token, at most 4,096 characters, no older than an hour), `declarationHash`, `path` (`"relayer"` or `"wallet"`) and an optional `walletProof` of `{ nonce, expiresAt, signature }`.
+
+Answer: `{ kind: "relayed", hash, blockNumber, amount }` on the relayer path, `{ kind: "approved", approval, deadline }` on the wallet path, or a refusal. The codes are `bad_request`, `blocked_place`, `declaration_required`, `rate_limited`, `store_unavailable`, `sign_in_required`, `linked_account_unsupported`, `recipient_not_own`, `bad_key_signature`, `over_cap`, `price_unavailable`, `gas_not_sponsored`, `slot_taken`, `gift_full`, `approval_pending`, `cooling_down`, `lapsed_too_often`, `relayer_busy`, `chain_refused:<code>` and `relay_failed:<code>`.
+
+`chain_refused` sub-codes: `wrong_chain`, `vault_paused`, `bad_recipient`, `gift_not_open`, `not_open_yet`, `too_close_to_expiry`, `already_claimed`, `bad_key_signature`, `gate_token_not_listed`, `not_a_holder`, `token_refuses`, `reserve_short`, `token_under_review`, `approver_mismatch`, `store_unavailable`, `upstream_error`. `relay_failed` sub-codes: `lock_lost`, `relayer_unsettled`, `store_unavailable`, `rpc_unavailable`, `simulation_failed`, `gas_price_ceiling`, `daily_cap`, `reverted`, `no_event`, `timeout`.
+
+A relayed claim waits for its receipt, up to two minutes, and may run for up to 180 seconds. Moi's own open page uses only the relayer path.
+
+### POST /api/base/decline
+
+Body: `chainId`, `giftId` and `keySignature`, the gift key's signature over `Decline(giftId)`. No country, declaration or sign-in is needed, because a decline only returns shares to the sender. Answer: `{ kind: "relayed", hash }` or a refusal with `bad_request`, `rate_limited`, `store_unavailable`, `gift_not_open`, `not_a_personal_gift`, `bad_key_signature`, `gas_not_sponsored`, `chain_unavailable`, `relayer_busy` or `relay_failed:<code>`. When the answer is `gas_not_sponsored`, the sender's own wallet can send `decline(giftId, keySignature)` itself.
+
+### POST /api/base/wallet-challenge
+
+Body: `chainId`, `giftId`, `wallet` and `identityToken`. Answer: `{ kind: "challenge", typedData }`, a one-time message with the domain `Moi wallet proof`, good once for 300 seconds, for an outside wallet to sign, or a refusal with `bad_request`, `blocked_place`, `rate_limited`, `store_unavailable`, `sign_in_required`, `linked_account_unsupported`, `proof_not_needed` or `chain_unavailable`. Moi's own pages do not call this route.
+
+### GET /api/base/stocks
+
+Answer: `{ kind: "stocks", chainId: 8453, blockNumber, blockTimestamp, stocks: [{ ticker, name, symbol, token, priceUsd8, updatedAt }] }`. The price is for one share with 8 decimals, and is `null` with no usable feed answer. Cached for 30 seconds by the browser, and one chain read is shared by all visitors for 30 seconds.
+
+### GET /api/base/keeper
+
+Needs the header `Authorization: Bearer` followed by the schedule's secret. Without it the answer is 401 before anything is built. It runs once a day at 03:00 UTC, refunds up to 50 expired gifts a run and values at most 200 new gifts a run.
+
+### POST and GET /api/base/paymaster
+
+`POST` is a JSON-RPC 2.0 request with method `pm_getPaymasterStubData` or `pm_getPaymasterData`. Moi passes it on to Coinbase's paymaster only when the user operation is exactly one of Moi's gifts: the smart wallet's batch of four calls, no ETH, each ending with Moi's Builder Code, on Base main network and EntryPoint v0.6. A refusal is a JSON-RPC error. `GET`, with an optional `?sender=<address>`, answers `{ kind: "sponsor", available, perSenderLeft }` and moves no count. By default the limits are 5 gifts per sender and 200 in all each UTC day, and Moi can change both.
+
+### GET /api/proof and GET /api/proof/details
+
+`/api/proof` answers `{ chains: [{ chainId, chain, vault, people, peopleFromTeamGifts, claims, scannedTo, latest, complete, reason? }], people, teamWallets, asOf }` and is cached for 30 seconds. `/api/proof/details` adds the newest 200 openings for each chain, each vault's reserves and the team list, and is cached for 60 seconds. [How the count is made](/docs/proof) is on the Proof page.
+
+## BNB Chain
+
+Every BNB Chain route answers `{ "ok": true, ... }` or `{ "ok": false, "error": "<code>" }`, with `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`. Only a good answer from `GET /api/stocks` is cached, for 30 seconds. A body can be at most 8 KB (413 `body_too_large`). An unknown path is 404 `not_found` and a known path with the wrong method is 405 `method_not_allowed`. Each client may make 30 POST and 120 GET requests a minute, and everyone together 600 (429 `rate_limited`). One catch-all route file serves every path under `/api` that no other route file claims, so a misspelled path under `/api/base/` reaches the BNB Chain handler and gets its 404.
+
+| Route | What it does |
+|---|---|
+| `GET /api/stocks` | The vault's listed stocks with prices and market status. |
+| `POST /api/quote` | A checked swap for a wallet, or the approval it needs first. |
+| `GET /api/gift/{id}` | A gift's public facts. |
+| `POST /api/claim` | Submits a claim and has Moi's relayer pay for it. |
+| `POST /api/wrap/{id}` | Retired. Answers 410 `wrap_retired` and takes no payment. |
+
+### GET /api/stocks
+
+Answer: `{ stocks: [{ address, symbol, name, decimals, uiMultiplier, priceUsd, market: { open, reasonCode, reasonMsg, nextOpenTime }, logoUrl }], asOf }`. The list is exactly the vault's `listedTokens()`. `uiMultiplier` is a decimal string where 1e18 means one token per share, and `priceUsd` is the price of one token. A refusal is 502 `upstream_unavailable`.
+
+### POST /api/quote
+
+Body, strict: `{ stock, usdAmount, wallet }`, all strings, and an optional boolean `batch`. Moi's server asks Binance's Web3 API for a quote and checks it. The answer is one of:
+
+- `{ ok: true, step: "approve", approveTx }` when the wallet's USDT allowance to the router is short. Send that approval first and ask again.
+- `{ ok: true, step: "swap", stock, usdAmount, swapTx, vaultApproveTx, expectedOut, minOut, priceUsd }`.
+- With `batch: true`, `{ ok: true, step: "batch", stock, usdAmount, approveTx, swapTx, expectedOut, minOut, priceUsd }`, handed out only after the USDT approval and the swap passed one trial run together.
+
+Every transaction is `{ to, data, value: "0" }` with no gas field, because the wallet works out its own. Every bigint is a decimal string. The errors are `bad_json` (400), `bad_request`, `bad_stock`, `bad_wallet`, `not_listed`, `bad_amount`, `amount_too_small` and `amount_too_large` (all 400, a gift is from 1 to 100 US dollars), `restricted_place` and `unknown_place` (403), `quote_refused` and `simulation_refused` (422), and `upstream_unavailable` and `chain_unavailable` (502). The place check runs first.
+
+### GET /api/gift/\{id\}
+
+The id is a plain decimal from 1 with no leading zero. Answer: `{ ok: true, giftId, state, token, symbol, name, decimals, amountRaw, shares, expiry, claimKey, sealedNote, senderCompliant }`, where `state` is `"Open"`, `"Claimed"` or `"Refunded"`, `expiry` is Unix seconds as a string and `shares` is the amount times the token's multiplier. The sender's address is not in the answer. Errors: `not_found` (404) and `chain_unavailable` (502).
+
+### POST /api/claim
+
+Body, strict: `{ giftId, recipient, signature, declaration: true }`, where `signature` is `0x` and 130 hex characters made by the gift's key over `Claim(giftId, recipient)`. Answer: `{ ok: true, txHash, reused }`. A 200 means the claim was submitted, not mined, so a page must confirm the receipt. The errors, with statuses, are `bad_request`, `bad_gift_id`, `bad_recipient` and `bad_signature` (400), `no_declaration`, `restricted_place` and `unknown_place` (403), `gift_not_open`, `gift_expired`, `gift_expiring`, `sender_blocked`, `claims_paused`, `claim_refused` and `too_many_attempts` (409), `busy`, `daily_cap` and `sender_daily_cap` (429), and `gas_price_high`, `relayer_unavailable`, `store_unavailable` and `chain_unavailable` (502).
+
+### POST /api/wrap/\{id\}
+
+Retired on 26 November 2026. It reads nothing from the request and always answers `410 { "ok": false, "error": "wrap_retired" }`. No gift needs a fee to open.
+
+## What the browser does itself
+
+Neither server ever makes, sees or stores a gift's key. The browser makes the key, signs the key proof and the claim, seals the note and writes the link. The functions for that live in `chains/base/core/src/link.ts` and `note.ts` for Base, and in `chains/bnb/core/src/gift.ts` and `create.ts` for BNB Chain.

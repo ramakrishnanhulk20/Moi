@@ -1,0 +1,76 @@
+---
+title: Proof
+description: How Moi counts the people who own a stock because of it, how to check any figure yourself on the chain, and two recorded runs.
+---
+
+Moi's numbers come from its vaults on the chain, not from a database. No page of these docs prints a count, because a typed number goes stale. The live figures are on the [proof page](/proof), read from the chain each time it opens and at most a minute old.
+
+## What the proof page shows
+
+- The number of people who hold a stock because someone sent it through Moi, for each chain and in all. A line says how many of them came from gifts the team itself sent, and the rest are from other senders.
+- Every opening: the newest 200 for each chain, with the gift, who opened it, who sent it, the block, and a link to the transaction. A team wallet is marked "Team wallet, not counted".
+- What the vaults hold: for each stock, the amount held, the amount owed to gifts that are still open, and whether the vault is "Covered" or "Short". The sentence "Every gift that has not been opened yet is backed one for one" appears only when every vault was read and none is short.
+- The team's wallets: every wallet Moi itself uses, with its role. None of them is ever counted as a person.
+- Links to each vault's verified source on Sourcify.
+
+## How the count is made
+
+A person is a wallet that received a gift, read from each vault's own record of every opening. A vault writes that record, called an event, each time it pays a gift out.
+
+- Each wallet counts once, however many gifts it opened.
+- Wallets the team uses are left out completely and listed on the page.
+- Gifts the team sent still count the people who opened them, on a line of their own, so the number is never padded.
+- The recipient comes from the event, never from who sent the transaction. Moi's relayer, the wallet that sends openings for people, is never counted.
+- BNB Chain's first 13 openings, from before the count existed, were rebuilt once from the chain's history and are listed with their transactions like every other.
+- A scan starts at the block each vault was deployed in. On Base it stays 10 blocks behind the newest block so that a short reorganisation never touches a counted event, and on BNB Chain it waits for 15 confirmations.
+- A scan that is not finished says so, for example "Still counting on BNB Chain: read up to block N of M." The number on the home page is left out altogether when it cannot be read, never filled in with a guess.
+
+What the count does not cover: a reorganisation deeper than the chain's confirmations, an endpoint that hides a log it was asked for, and wallets the team holds but has not listed.
+
+## Check it yourself
+
+You need no account and no key. Foundry's `cast` is a free command-line tool that reads a chain. These calls only read.
+
+Base, vault `0xf97e6c5e16233092a566a619c5e74F2303139C74`:
+
+```bash
+cast call 0xf97e6c5e16233092a566a619c5e74F2303139C74 "nextGiftId()(uint256)" --rpc-url https://mainnet.base.org
+cast call 0xf97e6c5e16233092a566a619c5e74F2303139C74 "owner()(address)" --rpc-url https://mainnet.base.org
+cast call 0xf97e6c5e16233092a566a619c5e74F2303139C74 "paused()(bool)" --rpc-url https://mainnet.base.org
+cast call 0xf97e6c5e16233092a566a619c5e74F2303139C74 "serviceEnd()(uint64)" --rpc-url https://mainnet.base.org
+```
+
+BNB Chain, vault `0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C`:
+
+```bash
+cast call 0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C "nextGiftId()(uint256)" --rpc-url https://bsc-dataseed.bnbchain.org
+cast call 0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C "listedTokens()(address[])" --rpc-url https://bsc-dataseed.bnbchain.org
+cast call 0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C "relayer()(address)" --rpc-url https://bsc-dataseed.bnbchain.org
+```
+
+Gift numbers start at 1, so `nextGiftId()` minus one is how many gifts have ever been made. To see one gift on BNB Chain:
+
+```bash
+cast call 0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C "getGift(uint256)((address,address,address,uint64,uint8,uint256,bytes))" 15 --rpc-url https://bsc-dataseed.bnbchain.org
+```
+
+The fifth value is the state: 0 none, 1 open, 2 claimed, 3 refunded. The amounts a vault owes can be read the same way, with `liabilities(address)` on either vault, and set against the token's own `balanceOf` for the vault. The proof page does exactly that.
+
+If you have the project's code, `npm run prove:count`, run in the `apps/web` folder, runs the same count and the same details the page uses, once, against the real chains. It signs and sends nothing.
+
+## Two runs on record
+
+### BNB Chain, 27 November 2026
+
+A team wallet made gift 15 in one wallet confirmation: transaction [`0x87392d17...cc98a447`](https://bscscan.com/tx/0x87392d1748ab6843a1608a1fd9630a0928633117f2601a2b160b37bfcc98a447), mined at 04:11:17 UTC. Moi's relayer opened it, paying the fee, 51 seconds later: transaction [`0x7427e98e...f65c96`](https://bscscan.com/tx/0x7427e98e372f70a34c72b33ca50bdd6d7626cb0ffca91fb23c3f9d7850f65c96), mined at 04:12:08 UTC. The sender and the wallet that opened it are both on the published team list, so the proof page counts this as a test of the system and not as a person.
+
+### Base, 25 November 2026
+
+Gift 1 on Base was opened with an email sign-in, the first full trip of send, value check, approval, relay and claim on the main network: transaction [`0x540c4f8c...e2de8`](https://basescan.org/tx/0x540c4f8ccaf9c1fa33c9f768e4ace09ccd411c8ecf0a490921b26374992e2de8), mined at 06:51:26 UTC and sent by Moi's Base relayer. The wallet that opened it is the founder's own test sign-in, which is on the team list too.
+
+## Recorded attacks and tests
+
+Each chain keeps a record of attacks run against it. These are dated runs, not a claim that the code is audited or that nothing can go wrong. The threats Moi does not defend against are on the [Security](/docs/security) page.
+
+- Base, on the Base Sepolia test network, built 19 November 2026: 319 transactions from Moi's own test wallets. 153 attacks were mined and refused for the expected reason, 10 were refused in simulation, 47 were allowed by design and checked, and none broke a rule. The table with a link to every transaction is `chains/base/security/results/sepolia-attacks.md` in the repository. No attack scripts have been run against the Base main network.
+- BNB Chain: 19 attacks on a fork of the real vault, all refused, recorded 8 October 2026, and 32 server attacks, all refused, re-run on 26 November 2026 after the fee was retired. The record is `chains/bnb/docs/security/attacks/README.md`.

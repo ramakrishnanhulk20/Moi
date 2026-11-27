@@ -1,0 +1,83 @@
+---
+title: How a gift works
+description: One gift followed from the sender's click to the friend's wallet, with what each part does and what never leaves your browser.
+---
+
+A gift has three parts: a vault that holds the shares, a link that carries the key, and a friend who proves they hold the link. This page follows one gift through all three. It is the same on Base and BNB Chain, and it names the places where the chains differ.
+
+## The life of a gift
+
+<Mermaid chart={`sequenceDiagram
+  autonumber
+  participant S as Sender
+  participant P as Moi page
+  participant W as Sender wallet
+  participant C as Chain and vault
+  participant M as Moi server
+  participant F as Friend
+  S->>P: Pick chain, stock, amount, note and wait
+  P->>P: Make a one-time gift key in the browser
+  Note over P: The private half of the key never leaves this browser
+  P->>M: Ask for a price and the purchase
+  M-->>P: A purchase that was priced and tried out
+  P->>S: Show the checked gift
+  S->>P: Press Send this gift
+  P->>W: Ask the wallet to sign the steps
+  W->>C: Buy the stock, allow the vault, lock the gift
+  C-->>P: The gift is in the vault
+  P->>S: Show the link with the key after the hash mark
+  S->>F: Send the link
+  F->>P: Open the link
+  P->>C: Read the gift and check that the key fits
+  F->>P: Sign in with email or Google
+  F->>P: Tick the declaration and press Open my gift
+  P->>M: Claim request, signed with the gift key
+  M->>C: Moi relayer sends the claim and pays the fee
+  C-->>F: The shares arrive in the friend wallet
+  P->>C: Look for the opened event
+  P->>F: The page says it is yours`} />
+
+## Step by step
+
+1. The sender fills in the send page: chain, stock, amount, one friend or a group, an optional note and how long the gift waits.
+2. The page makes a fresh key in the sender's browser. Only the key's address goes on the chain. The key itself goes into the link after the `#` sign, the one part of a web address that a browser never sends to a server. The key also signs a short proof that ties it to the sender's wallet, so nobody else can register that key first.
+3. Moi's server prices the purchase and tries it out without spending anything. The page then checks what the server handed back against what the sender chose, and shows the wallet nothing that does not match.
+4. The sender's own wallet signs the steps: buy the stock, allow the vault to take it, and lock the gift. The wallet pays the network fee, the small charge a chain makes for each transaction, unless Moi pays it for a Base passkey wallet.
+5. The vault takes exactly the gift's amount of stock tokens and records the gift. A vault is a program on the chain that holds the shares and releases them by fixed rules.
+6. The page reads the gift back from the vault and only then shows the link. A sender who closes the tab before that still has the key, because the page saved it first.
+7. The friend opens the link. The page reads the gift from the chain and checks that the key fits it. It moves the key out of the address bar into the tab's own storage, and only then loads the sign-in window.
+8. The friend signs in with an email code or Google. Privy, the sign-in service Moi uses, makes the friend's wallet behind that sign-in. Moi does not hold its keys.
+9. The friend ticks the declaration and presses **Open my gift**. The browser signs a message with the gift key that names the friend's wallet. Nobody can steer the shares to another wallet, because the vault pays only the wallet that this signed message names.
+10. Moi's server checks the place the request comes from and that the declaration was ticked. On Base it also checks the sign-in and the limits and signs an approval. A relayer, a wallet Moi runs to send claims and pay their fee, then sends the claim. The friend pays nothing.
+11. The vault pays the shares to the friend's wallet. The page says "It's yours." only after it has read the vault's own record of that payment.
+12. If nobody opens the gift, the sender takes it back. The routes are on [Your gifts](/docs/your-gifts).
+
+## Who sees what
+
+- The key is made in the sender's browser and travels only inside the link. Moi's server never sees it. Only signatures made with it reach the server.
+- Moi's server sees the gift's terms, the sender's and friend's wallet addresses, and on Base the friend's sign-in proof. It stores a keyed hash of the sign-in account, never a plain email address.
+- The vault holds the shares until they are opened or taken back, and anyone can read what it holds.
+- Moi never holds the money in a gift. The sender's wallet pays for the purchase and the shares go from it into the vault.
+
+## Where the chains differ
+
+| | Base | BNB Chain |
+|---|---|---|
+| The sender pays in | USDC | USDT |
+| What the server hands the wallet | Four checked calls: allow USDC, buy, allow the vault, create the gift | A checked purchase. The page builds the two vault steps itself |
+| Who may send a claim | Anyone with both signatures. Moi's relayer does it | Only the relayer address the vault's owner set |
+| What a claim needs | The gift key's signature and an approval signed by Moi's server | The gift key's signature |
+| Taking a gift back | Before it runs out for one friend or a drop, and after it runs out for any gift | After it runs out |
+| Groups | A drop for 2 to 500 people | One friend only |
+
+The detail for each chain is on its own page: [Base](/docs/base) and [BNB Chain](/docs/bnb-chain).
+
+## The link in one picture
+
+A link has three parts: the address of Moi's site, the chain and the gift's number, and the key.
+
+```text
+https://your-moi-site/g/base/42#<43 characters>
+```
+
+The first two parts are public. The third, after the `#`, is the key. Moi's server never sees it, because a browser keeps that part to itself. Whoever holds the whole link can open the gift, so a link is like cash in an envelope.

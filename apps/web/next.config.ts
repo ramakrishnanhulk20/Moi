@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { parseEnv } from 'node:util'
+import { createMDX } from 'fumadocs-mdx/next'
 import type { NextConfig } from 'next'
 
 // The project keeps one .env at the repository root, two folders up, shared with the contract and server
@@ -49,4 +50,4 @@ const config: NextConfig = {
   },
 }
 
-export default config
+export default createMDX()(config)

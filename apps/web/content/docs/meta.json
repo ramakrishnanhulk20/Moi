@@ -1,0 +1,26 @@
+{
+  "title": "Moi",
+  "pages": [
+    "---Start---",
+    "index",
+    "getting-started",
+    "new-to-crypto",
+    "---Guides---",
+    "send-a-gift",
+    "open-a-gift",
+    "your-gifts",
+    "---How it works---",
+    "how-a-gift-works",
+    "base",
+    "bnb-chain",
+    "proof",
+    "---Security---",
+    "security",
+    "---Developers---",
+    "contracts",
+    "api",
+    "sender-agent",
+    "---Help---",
+    "faq"
+  ]
+}

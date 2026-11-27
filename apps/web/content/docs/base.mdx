@@ -1,0 +1,86 @@
+---
+title: Base
+description: "How Moi works on Base: the chain, the ten stocks, how a purchase is protected, who may open a gift, and how a gift comes back."
+---
+
+Base is one of the two chains Moi runs on, next to [BNB Chain](/docs/bnb-chain). This page covers what is true on Base only. What is true on both is in [How a gift works](/docs/how-a-gift-works).
+
+## The chain and the vault
+
+- Base main network, chain id 8453. Network fees are paid in ETH. Transactions are listed on [basescan.org](https://basescan.org).
+- The vault is at `0xf97e6c5e16233092a566a619c5e74F2303139C74`. It was deployed on 25 November 2026 at block 61980240. Its source is verified on Sourcify, an open registry of contract source, as an exact match: [see it](https://repo.sourcify.dev/8453/0xf97e6c5e16233092a566a619c5e74F2303139C74).
+- The vault cannot be upgraded. Its owner can list or delist stocks, pause it, schedule a new approver and send out tokens held above what open gifts owe. The owner cannot move shares that a gift owes. Ownership moves in two steps and cannot be given up, and a new approver takes effect only 48 hours after it is scheduled.
+- Base's test network is Base Sepolia, chain id 84532. Gifts there are practice gifts, and their links start `/g/base-sepolia/`.
+
+Every address is in [Contracts and addresses](/docs/contracts).
+
+## The stocks
+
+The ten stocks at launch are AAPL, AMZN, GOOGL, META, MSFT, MSTR, NVDA, SNDK, SPCX and TSLA. They are Coinbase's tokenized stocks, which are B20 tokens, Base's own token standard, of the kind called ASSET. Company names are read from each token, not typed into Moi.
+
+The vault accepts only tokens that its owner has listed and that Base's own token factory confirms. Taking a token off the list never blocks a gift that already holds it.
+
+A token can stand for more than one share after a split or reinvested dividends. The vault stores the raw token amount, which never changes, and the share count shown comes from the token itself, so it is always the current one. The share price shown on the send page is the price of one share: the price feed's answer for one token divided by the token's own multiplier.
+
+The issuer can change a token's rules. Coinbase can pause a token, block any address including the vault, and change the multiplier. Moi's server watches each listed token. When its rules or reserve change, quotes, sends and openings in that token stop until a person records a review. A multiplier change alone holds only pricing, and lifts itself once the price feed updates after it.
+
+## The purchase
+
+Moi never buys the stock for you. Your wallet does, on Aero, the trading venue that Aerodrome was renamed to. Moi's server prices the purchase and tries all four calls out in one simulated block before it hands them over.
+
+- The swap goes through one router whose address is pinned in Moi's code, and one pool per stock that is checked against Aero's pool factory on every quote.
+- The stock goes to your own wallet. The server refuses any other recipient.
+- The swap's minimum out is 99 percent of the quote, and it has 300 seconds from the quote to land.
+- A purchase that would move the price more than 2 percent against you, fee included, is refused. So is one the pool cannot fill.
+- The pool's price must be within 5 percent of a fresh Chainlink price. Chainlink is a network of price feeds that publishes prices on the chain.
+- A feed answer counts when it is less than 24 hours old, or less than 96 hours old when the pool agrees with it, so gifts work over a weekend. A price shown while markets are shut can be from the last market day.
+- Each call ends with Moi's Builder Code, a public tag Base uses to credit the app a transaction came from.
+
+Your browser decodes all four calls and holds them against what you chose before your wallet sees them. That covers who may spend, who receives, every amount, the time limit, the key, its proof and the note.
+
+## Gifts and drops
+
+A gift to one friend has one slot. A drop is one link for 2 to 500 people, each getting an equal share, once each. The vault allows 1 to 500 slots, a claim window of at least one hour, a lifetime of at most 90 days and a note of at most 512 bytes. The send page offers waits of 1, 7, 30 and 90 days.
+
+The vault takes no gift that would expire after 30 June 2027, 23:59:59 UTC, which is Base's service end date. The send page offers only waits that end before it.
+
+A sender pays at most $100 for one friend and $1,000 for a whole drop, and at least $1 a person. Moi's server approves an opening only for a gift worth at most $105, or $1,050 for a drop, at the moment it was made. The 5 percent between is room for the price to move while the gift is being made. Moi pays the fee to open only a share worth at least 50 cents when it was made, and the send page's $1 a person keeps every gift above that.
+
+A note to one friend is sealed on the sender's device and a drop's note is public. The sealing key comes from the gift's key through HKDF-SHA256, and the cipher is AES-256-GCM. The sealed note is padded so the chain shows only roughly how long it is.
+
+## Opening
+
+The friend signs in through Privy with an email code or Google. Privy makes the wallet behind that sign-in. Moi's server checks the sign-in itself against Privy's public keys, and a sign-in older than an hour is refused.
+
+Before Moi's server signs an approval for a claim, all of these must hold:
+
+- The place the request comes from is not blocked, and the declaration was ticked.
+- The sign-in is valid, and the friend's wallet is the account's own wallet.
+- The signature made with the link's key is right.
+- The gift's value at the moment it was made is inside the limits.
+- The friend has not already taken a share of this gift. One person is one sign-in account, and one mailbox counts once.
+- The vault is not paused, the gift is open with a share left and has more than 60 seconds before it runs out, and the token's own rules allow the transfer.
+- The vault holds at least what it owes in that token, and the token is not under review.
+
+An approval lasts 300 seconds. Moi's relayer then sends the claim and pays the fee. The page says "It's yours." only after it reads the vault's own record of the payment, and opening can take up to two minutes.
+
+## Who may use Moi on Base
+
+Moi's server refuses requests from these places, and refuses a request with no country: the United States and its territories (Puerto Rico, Guam, the US Virgin Islands, American Samoa, the Northern Mariana Islands and the US Minor Outlying Islands), the United Kingdom, Canada, Australia, Singapore, Cuba, Iran, North Korea and Syria, and inside Ukraine the regions of Crimea, Sevastopol, Donetsk and Luhansk. The send route, the claim route and the wallet-challenge route all apply this. Handing a gift back, closing a drop and bringing an expired gift back stay open to everyone, because they only return shares to the sender.
+
+Coinbase also issues an on-chain country stamp to some wallets. Moi's server uses it only to say no. A new wallet has none.
+
+A VPN can get past the location rule, which covers network location only. The declaration is not an identity check.
+
+## Taking a gift back
+
+- A gift to one friend can be handed back with its key at any time while it waits.
+- A drop's sender can close it at any time while it waits.
+- After a gift runs out, any wallet can return it to the sender, and a daily job at 03:00 UTC does it on its own for gifts worth at least 50 cents to each person, up to 50 a run.
+- These calls work while the vault is paused, and the shares always go to the sender.
+
+## Paying the network fee
+
+Moi charges no fee on Base. You pay the market price and the fee of your own transactions in ETH. Your friend pays nothing: Moi's relayer pays the fee to open a gift, within a daily limit and a ceiling on the price of gas.
+
+A passkey wallet's gift can have its fee paid too. Moi's server passes a request to Coinbase's paymaster, the service that pays fees for an app, only when it is exactly one of Moi's gifts: the smart wallet's batch of four calls, no ETH, each ending with Moi's Builder Code, on Base main network. By default it allows 5 sponsored gifts per sender and 200 in all each day, and Moi can change both.

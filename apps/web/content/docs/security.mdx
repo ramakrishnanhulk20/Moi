@@ -1,0 +1,70 @@
+---
+title: Security
+description: What Moi's vaults and server protect, how a gift's key is kept, and the threats Moi does not defend against, in plain words.
+---
+
+Moi's vaults hold other people's shares for up to 90 days. This page says what protects them, how a gift's key is kept, and what is not protected. It is written from the code as it is today. The full rules, with a code reference for each, are in each chain's threat model in the project's repository: `chains/base/docs/security/threat-model.md` and `chains/bnb/docs/security/threat-model.md`.
+
+## What the vault promises
+
+The vault is the contract that holds the shares. Each of these is enforced by the contract itself, so none depends on Moi behaving.
+
+- A gift pays out once, to the person who opens it or back to its sender, and nowhere else. Not even the owner can move shares that a gift owes, and the owner cannot give up ownership. The contract cannot be upgraded.
+- Opening needs the gift's key. A claim names a wallet and carries a signature made by the gift's key, and the vault pays only that wallet. On Base it also needs an approval signed by Moi's server, which is good for a few minutes and no more than ten. On BNB Chain only one relayer address, set by the owner, may send a claim.
+- The vault records what it actually received, and keeps a running total of what its open gifts owe in each token.
+- A gift can be opened only before it runs out, and taken back only at or after that moment.
+- Nobody can copy a sender's gift creation to use up the gift's key. The key signs a short proof that names the sender.
+- The vault asks the stock's own rules whether the original sender is still allowed, and refuses to pay out if the token says no.
+- Taking a gift back never needs Moi. It works from the chain alone, even while the vault is paused, and the shares only ever go to the sender.
+
+## What Moi's server adds
+
+The server is the part that can fail, so it is built to refuse when anything is unclear.
+
+- It refuses when an answer is late, missing or malformed. That covers a chain read, a price, the store, a sign-in check or a swap that does not match.
+- It counts how often an address calls it, using the address the hosting platform reports and never a header the caller can set. The country comes the same way.
+- It refuses the places each chain lists, and it asks you to declare that you are not in one. The lists are on the [Base](/docs/base) and [BNB Chain](/docs/bnb-chain) pages. A VPN can beat a location rule, and the declaration is not an identity check.
+- On Base it stores a keyed hash of a sign-in account and never a plain email address.
+- Its keys have separate jobs. On Base the owner, the approver and the relayer are three different keys, the owner key never sits on the server, and the server refuses to start if a key does two jobs or if the vault's approver is not its own. On BNB Chain the server refuses to start unless the vault's relayer address is its own key, and the hosted server never reads the deployer key.
+- Every route has a cap on the size of a request and a time limit. Every answer from another service is checked against a fixed shape, with a timeout and a size cap.
+
+## How a gift's key is kept
+
+The key is what opens a gift, so it gets the most care.
+
+1. It is made in the sender's browser from the platform's secure random source.
+2. It travels only in the link, after the `#` sign. A browser never sends that part to a server. Moi's server only ever sees signatures made with the key.
+3. When the friend opens the link, the page checks that the key fits the gift before it shows anything.
+4. The page takes the key out of the address bar at once and keeps it in the tab's own storage. Sign-in code loads only after that, because Privy, the sign-in service, sends the page address to its own server when a Google sign-in starts.
+5. The tab's storage lets the key survive a Google sign-in redirect. It lives only as long as the tab, and it is erased after the gift is opened.
+6. Gift pages and the open page send no referrer, so no other site is told where the visitor came from. They cannot be placed in a frame on another site.
+7. Gift pages and the open page run under a script policy with a fresh one-time nonce for every request. Only Moi's own scripts run, plus Privy's sign-in and the chain nodes the page reads. A script Moi did not serve cannot read the key.
+
+Text from senders and from tokens shows as plain text. It is length-capped and labelled as theirs, links in it are not clickable, and it never appears in a page title or link preview. The sealed note on a gift to one friend is encrypted in the sender's browser, so only someone holding the link can read it. A drop's note is public.
+
+The page also says "It's yours." only after it reads the vault's own record of the payment, never on the server's word alone.
+
+## What your wallet is shown
+
+On Base, your browser decodes all four calls the server hands over and holds them against what you chose, down to the spender, the recipient of the purchase, every amount, the time limit, the key and its proof. A set that fails is never shown to your wallet. On BNB Chain, the page builds the vault calls itself, the swap must go to one pinned router, and a batch must pass a trial run on a node before your wallet opens. After the swap the page reads what arrived, and if it is short, the run stops with the stock in your wallet.
+
+## What Moi does not defend against
+
+These are named on purpose, so nobody has to guess.
+
+- The stock issuer. An issuer can pause a token, block any address including the vault, change a token's rules, rename it and change its multiplier. On Base it can also seize from a listed address. One block on the vault freezes every gift in that token. A sender blocked after gifting freezes that gift for both sides: the vault refuses to open it and the token refuses to return it. On Base, Moi's server watches each token and stops quoting and approving when its rules change. Nothing in Moi can override a token's own rules.
+- A VPN together with a false declaration.
+- One person with many email or Google accounts. On a Base drop each account takes one share. One mailbox counts once however it is spelled, and separate inboxes are separate people.
+- A link in the wrong hands. A link works like cash in an envelope: the first eligible person to open it wins. On Base, a sender who still holds the link can hand a gift back until it is opened.
+- Using the vault directly. Anyone can make a gift on a chain without Moi's page. On Base, such a gift still needs Moi's approval to be opened, and only its sender is affected if nobody can open it.
+- The owner's key. On Base the owner can pause the vault at once and schedule a new approver, which takes effect after 48 hours. On BNB Chain the owner can pause the vault and change the relayer address. On both, shares that a gift owes can never be moved, and a gift to one friend still needs its link.
+- A break-in at Moi's hosting, store, node provider, a code library or a deploy. Also a user's own device, wallet or email account, and Privy. On Base, a stolen approver key could empty open drops, because drop links are public, until the owner pauses the vault.
+- Look-alike sites that copy a gift link.
+- Privacy on the chain. Everything about a gift except its key is public: sender, recipient, amount and time. A gift links two wallets, and the proof page lists recipients.
+- The value of a gift. The vault holds tokens, not dollars. The stock can fall before it is opened, and a price shown while markets are shut can be stale.
+- Moi's server being down. Nobody can open a gift while it is down, because both chains need it to send the claim. Taking a gift back works from the chain alone.
+- The chain itself halting or reorganising.
+
+## Recorded runs
+
+Each chain keeps a record of attacks run against it, with the dates. They are listed on the [Proof](/docs/proof) page. They are a record of what was tried, not a promise that nothing can go wrong.

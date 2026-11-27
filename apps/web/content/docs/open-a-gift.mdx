@@ -1,0 +1,100 @@
+---
+title: Open a gift
+description: What to do with a Moi link, what the page says at each step, and what the messages mean if something stops.
+---
+
+Someone sent you a link. Opening it takes an email address or a Google account and a minute or two. You do not need an app, a wallet or any money, because Moi makes the wallet and pays the network fee.
+
+## Before you open it
+
+- Keep the whole link. The long part after the `#` sign is the key that opens the gift. If a chat app adds a full stop on the end, or cuts the link short, the page says the key is missing or not complete.
+- Whoever holds the whole link can open the gift. Do not post it.
+- Moi cannot serve a few places. If you are in one, the page says so before anything moves, and the gift stays safe for the sender. The lists are on the [Base](/docs/base) and [BNB Chain](/docs/bnb-chain) pages.
+
+## The steps
+
+### 1. Open the link
+
+Click it, or go to [Open a gift](/open) and paste it. The box says "Paste your link." A pasted link that reads cleanly opens at once. You can leave off the `https://` at the start, or paste only the path.
+
+A link names its chain in the path, for example `/g/base/42#...` or `/g/bnb/42#...`. Older BNB Chain links without a chain word, `/g/42#...`, keep opening for ever.
+
+### 2. Read the gift
+
+The page reads the gift from the blockchain, the public ledger the gift is recorded on, and shows "A gift for you", or "A drop for N people" for a group link. The heading says how many tokenized shares of which company the gift holds. It also shows when the gift waits until and which chain holds it, and on Base who sent it.
+
+Before it shows anything, the page checks that the key in your link fits this gift. It then moves the key out of the address bar into your tab's own storage, and only then loads the sign-in window. The key is erased from the tab once the gift is opened.
+
+### 3. Sign in
+
+Sign in with an email code or with Google. Those are the only two ways. The sign-in window says "Moi makes a wallet for you. No seed phrase, no fees." A wallet is the account your shares will live in. A seed phrase is the list of secret words some wallets make you write down. You do not get one.
+
+If your browser blocks site data, the page says "Sign-in could not start in this browser. It needs to keep a little site data. Allow that for this site, or open the link in another browser."
+
+### 4. Tick the declaration
+
+Each chain asks for the statement that matches its own list of places it cannot serve.
+
+Base:
+
+> I am not a resident of, or located in, the United States or its territories, the United Kingdom, Canada, Australia, Singapore, or any place under comprehensive US sanctions, and I am not claiming or sending on behalf of anyone who is.
+
+BNB Chain:
+
+> I am not a resident of, or located in, the United States or its territories, Canada, the Netherlands, the United Kingdom, Japan, Iran, Cuba, North Korea, or Crimea, Sevastopol, Donetsk or Luhansk in Ukraine, and I am not claiming or sending on behalf of anyone who is.
+
+Moi's server also checks the place your connection comes from. A VPN, a service that hides where you are connecting from, can get past that check. The tick is not an identity check, so do not tick it if it is not true.
+
+### 5. Press Open my gift
+
+The button reads "Setting up your wallet" until your wallet exists, then **Open my gift**. The page changes to "Opening your gift" with two steps, "Moi is sending it to your wallet" and "The chain confirms it", and a clock that counts up. It says "Up to two minutes. Keep this page open." The page shows no made-up progress. A step is ticked only when the page has heard that it happened.
+
+### 6. It's yours
+
+The page says "It's yours." only after it has read the chain's own record that your wallet received this gift. It shows the shares, a short form of your wallet's address and a link, "See it on the chain". It adds: "The wallet is the one behind your sign-in. Use the same email or Google account with Moi to reach it again."
+
+If Moi sent the gift and the page cannot see it on the chain yet, it says so and asks you to wait a minute and reload. If the page then says the gift has been opened, it is yours.
+
+## One person, one share of a drop
+
+A drop is one link for a group, and each person gets one share of it. Moi counts a person as one sign-in account. An email address counts once however it is spelled, so dots in a Gmail address, a `+tag` and `googlemail.com` do not make a second person. Two separate inboxes are two people. On Base, an account that has more than one way to sign in attached is refused, and the page asks you to sign in with an account that has only an email or only Google.
+
+## Handing a gift back
+
+On Base, a gift to one friend shows **Do not want it? Hand it back**. It asks once, in plain words, and it cannot be undone. The shares go straight back to the sender, and no sign-in is needed. A drop cannot be handed back by one person. BNB Chain has no hand back button, because its vault has no such function.
+
+## What the page can say instead
+
+When a gift cannot be opened, its page says why in a heading:
+
+- "There is no gift here." The link does not lead to a gift. Copy it again whole, or ask the sender for it.
+- "This gift has been opened." Its shares have already gone to the person who opened it.
+- "This gift has run out." Nobody opened it in time. On Base the shares go back to the sender by themselves. On BNB Chain the sender takes them back.
+- "This gift went back to its sender." Nobody opened it in time, and the shares returned.
+- "This gift was handed back." On Base, the person it was for chose not to take it.
+- "This drop was closed." On Base, the sender closed it and took back the shares nobody had opened.
+- "Every share in this drop has been opened." On Base, the drop's whole group has opened it.
+- "This gift cannot be opened right now." On BNB Chain, the stock's issuer is not letting this gift be released at the moment. The link keeps working until the gift runs out.
+- On Base, a banner says "The stock token has blocked the sender since this gift was made, so it cannot be opened right now."
+- "The chain is not answering." The page only failed to read the gift. It tries again by itself every few seconds.
+
+The page looks at the chain again every 20 seconds while it is open. It decides whether a gift has run out by the chain's own clock, never your device's.
+
+## If Moi refuses to open it
+
+Every refusal is one fixed sentence, and none carries text from a server or a wallet. The common ones, in plain words:
+
+- "These stock tokens cannot be received in the country you are in." The gift stays safe and goes back to the sender if nobody opens it.
+- "Tick the box above first." You have not ticked the declaration.
+- "Too many tries in a short time." Wait a minute and try again. Nothing was lost.
+- "Your sign-in has run out." Sign in again, then open the gift.
+- "The wallet for this gift is not the one your sign-in owns." Sign out, sign in again, and open the gift once more.
+- "The key in this link does not open this gift." Use the link exactly as it was sent.
+- "You have already opened this gift. One person can open it once."
+- "Moi could not price this gift just now, and it will not open a gift it cannot price." Base only. Wait a minute and try again.
+- "Moi is sending other gifts right now." Base only. Wait a minute and try again.
+- "Moi has paid as many network fees as it allows itself in one day. Try again tomorrow." On BNB Chain the sentence is "Moi has paid for all the claims it can today. Try again tomorrow; the link works until the gift expires." Moi pays the fee to open every gift, within a daily limit it sets for itself.
+- "Moi has opened as many gifts from this sender as it can for today. Try again after midnight UTC, or ask the sender." On BNB Chain, the gifts of one sending wallet can use at most a tenth of that daily limit, about 21 openings a day at today's fees.
+- "The claim was sent but has not been confirmed yet. Wait a minute, then reload the page before trying again."
+
+A refused gift is never lost. Until it is opened, the shares sit in the vault and the sender can take them back.

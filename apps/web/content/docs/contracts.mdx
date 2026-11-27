@@ -1,0 +1,267 @@
+---
+title: Contracts and addresses
+description: How Moi's parts fit together, every address that matters on Base and BNB Chain, and the vaults' functions and events for builders.
+---
+
+This page is for people who want to read or call Moi's contracts. Each chain has one vault, a contract called `GiftVault`, with its own source. Both are verified on Sourcify, an open registry of contract source, as exact matches. Every address below can be checked on the chain.
+
+## How the parts fit
+
+Moi is one Next.js site with a server part for each chain. The two chains share one store, a key-value database, and every key in it names its chain, so the two never touch each other's keys.
+
+<Mermaid chart={`flowchart LR
+  subgraph browser["In the browser"]
+    sender["Sender: send page and own wallet"]
+    friend["Friend: gift page and sign-in"]
+  end
+  subgraph app["Moi site, one Next.js app"]
+    baseRoutes["Base routes under /api/base"]
+    bnbRoutes["BNB Chain routes, one catch-all under /api"]
+    baseCode["Base server code: chains/base/core"]
+    bnbCode["BNB Chain server code: chains/bnb/core"]
+    cron["Daily refund job, Base only"]
+  end
+  store[("Shared store: Upstash, every key names its chain")]
+  privy["Privy: sign-in and the friend wallet"]
+  subgraph onBase["Base"]
+    baseVault["GiftVault on Base"]
+    baseTokens["Coinbase stock tokens and the Policy Registry"]
+    baseMarket["Aero pools, Chainlink feeds, Coinbase country stamp"]
+    baseRelayer["Moi relayer wallet, Base"]
+    paymaster["Coinbase paymaster, for passkey wallets only"]
+  end
+  subgraph onBnb["BNB Chain"]
+    bnbVault["GiftVault on BNB Chain"]
+    bnbTokens["bStock tokens"]
+    binance["Binance Web3 API: prices, swap quote, trial run"]
+    bnbRelayer["Moi relayer wallet, BNB Chain"]
+  end
+  sender -->|"gift terms, key address, key proof"| baseRoutes
+  sender -->|"stock, amount, wallet address"| bnbRoutes
+  friend -->|"claim request, signed with the gift key"| baseRoutes
+  friend -->|"claim request, signed with the gift key"| bnbRoutes
+  friend <-->|"email code or Google"| privy
+  baseRoutes --> baseCode
+  bnbRoutes --> bnbCode
+  cron --> baseCode
+  baseRoutes -->|"sponsor request"| paymaster
+  baseCode <--> store
+  bnbCode <--> store
+  baseCode -->|"load Privy public keys"| privy
+  baseCode -->|"quote, price, simulate"| baseMarket
+  bnbCode -->|"signed requests"| binance
+  baseCode -->|"approved claim, decline, refund"| baseRelayer
+  bnbCode -->|"claim"| bnbRelayer
+  baseRelayer --> baseVault
+  bnbRelayer --> bnbVault
+  sender -->|"buy, allow, create the gift"| baseVault
+  sender -->|"buy, allow, create the gift"| bnbVault
+  friend -.->|"reads the gift"| baseVault
+  friend -.->|"reads the gift"| bnbVault
+  baseVault --> baseTokens
+  bnbVault --> bnbTokens`} />
+
+Inside each server part, the code is split into modules. An arrow below means a module in the first group imports and runs code from the second. Most modules also import the chain's generated contract definitions, which are not drawn.
+
+<Mermaid chart={`flowchart TB
+  web["apps/web: pages and API routes"]
+  subgraph base["Base server code: chains/base/core"]
+    bEntry["Entry points<br/>send, gate, decline, walletChallenge, keeper, boot"]
+    bWho["Who may claim<br/>approver, identity, privy, walletProof, country, stamp, declaration, clientAddress, ratelimit, gateTokens"]
+    bPrice["Price and value<br/>quote, price, value, valueCache, aero, stocks, stockList, tokenWatch"]
+    bSend["Sending<br/>relayer"]
+    bData["Chain and records<br/>store, chain, http, env, deployment, b20, vault, eip712, builderCode, failure"]
+    bBrowser["Browser only<br/>note, link"]
+  end
+  subgraph bnb["BNB Chain server code: chains/bnb/core"]
+    nServer["Server<br/>http, server-deps, env"]
+    nHandlers["Handlers<br/>quote, claim, status, stocks, judge, privy, judge-message"]
+    nBuy["Buying<br/>buy, checks, batchSim, web3api, gas, execute"]
+    nRelay["Claim sender<br/>relayer"]
+    nData["Gift and chain data<br/>create, gift, vault, chain, amounts, eligibility, store"]
+    nBrowser["Browser code<br/>client: send, batch, claim, x402, judge"]
+  end
+  web --> bEntry
+  web --> bBrowser
+  web --> nServer
+  web --> nBrowser
+  bEntry --> bWho
+  bEntry --> bPrice
+  bEntry --> bSend
+  bEntry --> bData
+  bWho --> bPrice
+  bWho --> bData
+  bPrice --> bWho
+  bPrice --> bData
+  bSend --> bData
+  nServer --> nHandlers
+  nServer --> nBuy
+  nServer --> nRelay
+  nServer --> nData
+  nHandlers --> nBuy
+  nHandlers --> nRelay
+  nHandlers --> nData
+  nBuy --> nData
+  nRelay --> nBuy
+  nRelay --> nData
+  nBrowser --> nBuy
+  nBrowser --> nRelay
+  nBrowser --> nData
+  nBrowser --> nHandlers`} />
+
+## Base
+
+Base main network, chain id 8453.
+
+| What | Address |
+|---|---|
+| GiftVault | [`0xf97e6c5e16233092a566a619c5e74F2303139C74`](https://basescan.org/address/0xf97e6c5e16233092a566a619c5e74F2303139C74), deployed 25 November 2026 at block 61980240, source on [Sourcify](https://repo.sourcify.dev/8453/0xf97e6c5e16233092a566a619c5e74F2303139C74) |
+| Owner | `0x96E854aBDdc5C618ca843956d1303017b586aB75`, after a two-step handover from the deployer |
+| Deployer | `0x6bBB058Aacd776F7F073b1abEcE89720B8465A5E`, with no power over the vault now |
+| Approver at deploy | `0x7C08587822e001862E7Ac40101A5a2C46074b9da`. The live approver is whatever `approver()` answers, since the owner can schedule a change that takes effect after 48 hours |
+| Relayer | `0x848f950e3a61c9504b1dFC623fd2cC8731Dfb283` |
+| Service end | 1814399999, which is 30 June 2027, 23:59:59 UTC. No gift may expire after it |
+| USDC | `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913` |
+| Aero swap router | `0x9Ee35Bf1bd69a03c6F0393582030fCe8Bb93D418` |
+| Aero CL factory | `0x9CB220581b91b0C83223012FE69688b92aD07a76` |
+| Aero metaquoter | `0x1dDfeC5058180C207F55BB77D95AcDd0d8227868` |
+| Base B20 factory | `0xB20f000000000000000000000000000000000000` |
+| Policy Registry | `0x8453000000000000000000000000000000000002` |
+| Chainlink sequencer uptime feed | `0xBCF85224fc0756B9Fa45aA7892530B47e10b6433` |
+| Attestation service (EAS) | `0x4200000000000000000000000000000000000021` |
+| Coinbase indexer | `0x2c7eE1E5f416dfF40054c27A62f7B357C4E8619C` |
+| Coinbase attester | `0x357458739F90461b99789350868CD7CF330Dd7EE` |
+
+Base Sepolia, the test network, chain id 84532: the vault is `0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa`, deployed at block 59415901. Gifts there are practice gifts.
+
+The ten Base stocks, in the order the vault was deployed with:
+
+| Ticker | Token |
+|---|---|
+| AAPL | `0xb200000000000000000000C2e324d24d7eEcd1fb` |
+| AMZN | `0xb200000000000000000000d9192b6B456483C2E8` |
+| GOOGL | `0xb2000000000000000000002D0BA3164cc74f58B7` |
+| META | `0xb2000000000000000000008bC8786B856E61707C` |
+| MSFT | `0xB200000000000000000000Ab99cFa739E253872B` |
+| MSTR | `0xb2000000000000000000004884b426556b92883d` |
+| NVDA | `0xb20000000000000000000078ee7ce2fE4908108C` |
+| SNDK | `0xb200000000000000000000397293Cb8cda9a10c5` |
+| SPCX | `0xb2000000000000000000007b9fcbd005511aCBd5` |
+| TSLA | `0xb2000000000000000000001e800a7f5189430cD0` |
+
+Each stock's Chainlink feed and Aero pool are listed in `LAUNCH_STOCKS` in `chains/base/core/src/stocks.ts`. Every pool has USDC as token0, the stock as token1 and tick spacing 10.
+
+## BNB Chain
+
+BNB Smart Chain main network, chain id 56.
+
+| What | Address |
+|---|---|
+| GiftVault | [`0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C`](https://bscscan.com/address/0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C), source on [Sourcify](https://repo.sourcify.dev/56/0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C), exact match verified 7 October 2026 |
+| Owner | `0x96E854aBDdc5C618ca843956d1303017b586aB75` |
+| Relayer | `0x93596EBf4e4B3ACEAb8Af2B4FeA6157e3F7fb7A9` |
+| USDT | `0x55d398326f99059fF775485246999027B3197955`, which counts 18 decimal places |
+| Trading router, pinned | `0xB44446b0c8E56988c34f7Ff73Ae904982b5FdDA5` |
+
+The nine bStocks are the vault's own `listedTokens()`, all with 18 decimals:
+
+| Ticker | Token |
+|---|---|
+| AAPLB | `0x431a3BEE82E2ca41e49895CbECE5bB0F76A89b7A` |
+| NVDAB | `0x02Fca66C1D1aFB4E2A7884261eB00F63598a7436` |
+| TSLAB | `0x5b1910eAaD6450E50f816082Aa078C41F10C292f` |
+| MSFTB | `0x80106cb3EAD06659A5ad19DF39D9b4733863B9b0` |
+| AMZNB | `0x1a4b499833A79A09ad7Cf1D42D7DacF71e92eb00` |
+| GOOGLB | `0x3F53De71c126BdaBAe20f9cD64848d317f6C3238` |
+| METAB | `0x7425889FE94F9d693E8daefE88BCCed6AcFEf4c0` |
+| SPYB | `0x7138b48df7D98D7e3cc221BfE7192D0a178182D8` |
+| QQQB | `0x205812CdBed920aFf76C6580abD681a46D11efc7` |
+
+## The Base vault's functions
+
+The vault is `Ownable2Step`, `Pausable`, `ReentrancyGuardTransient` and `EIP712` from OpenZeppelin, and its signing domain is name `Moi`, version `2`, the chain id and the vault's address. It holds up to 32 listed tokens, 1 to 500 slots a gift, a claim window of at least one hour, a lifetime of at most 90 days, a note of at most 512 bytes, and an approval deadline at most 10 minutes ahead.
+
+Gift states are 0 None, 1 Open, 2 Claimed, 3 Declined, 4 Closed and 5 Refunded.
+
+```solidity
+struct CreateParams {
+    address token;
+    uint256 amountPerSlot;
+    uint32 slots;
+    address claimKey;
+    uint64 opensAt;
+    uint64 expiry;
+    address gateToken;
+    uint256 gateMin;
+    bytes sealedNote;
+}
+
+function createGift(CreateParams calldata p, bytes calldata keyProof) external returns (uint256 giftId)
+function claim(uint256 giftId, address recipient, bytes calldata keySignature, uint64 approvalDeadline, bytes calldata approval) external
+function decline(uint256 giftId, bytes calldata keySignature) external
+function close(uint256 giftId) external
+function refund(uint256 giftId) external
+```
+
+`createGift` and `claim` stop while the vault is paused. `decline`, `close` and `refund` never do.
+
+Reads: `getGift(uint256)`, `slotsLeft(uint256)`, `hasClaimed(uint256,address)`, `giftSharesPerSlot(uint256)`, `senderAllowed(uint256)`, `approver()`, `pendingApprover()`, `listedTokens()`, `isListed(address)`, `liabilities(address)`, `nextGiftId()`, `claimKeyUsed(address)` and `serviceEnd()`. The four digests each signature covers are `keyProofDigest(address)`, `claimDigest(uint256,address)`, `declineDigest(uint256)` and `approvalDigest(uint256,address,uint64)`.
+
+Owner functions: `setTokenListed(address,bool)`, `scheduleApprover(address)`, `cancelApproverChange()`, `pause()`, `unpause()` and `rescueSurplus(address,address)`. `renounceOwnership()` always reverts.
+
+The four signed messages are `KeyProof(address sender)`, `Claim(uint256 giftId,address recipient)`, `Decline(uint256 giftId)` and `Approval(uint256 giftId,address recipient,uint64 deadline)`. The gift's key signs the first three, in the browser. The approver signs the fourth, on the server.
+
+```solidity
+event GiftCreated(uint256 indexed giftId, address indexed token, address indexed sender, address claimKey, uint256 amountPerSlot, uint32 slots, uint64 opensAt, uint64 expiry, address gateToken, uint256 gateMin)
+event GiftClaimed(uint256 indexed giftId, address indexed recipient, address submitter, uint256 amount, uint32 claimedSoFar)
+event GiftDeclined(uint256 indexed giftId, address indexed sender, uint256 amount)
+event DropClosed(uint256 indexed giftId, address indexed sender, uint256 amount, uint32 unclaimedSlots)
+event GiftRefunded(uint256 indexed giftId, address indexed sender, uint256 amount, uint32 unclaimedSlots)
+event TokenListed(address indexed token, bool listed)
+event ApproverScheduled(address indexed current, address indexed next, uint64 effectiveAt)
+event ApproverChangeCancelled(address indexed cancelled)
+event SurplusRescued(address indexed token, address indexed to, uint256 amount)
+```
+
+## The BNB Chain vault's functions
+
+The vault is also OpenZeppelin-based, and its signing domain is name `Moi`, version `1`, the chain id and the vault's address. It holds up to 32 listed tokens, a lifetime from 1 hour to 90 days, and a note of at most 512 bytes. Gift numbers start at 1.
+
+Gift states are 0 None, 1 Open, 2 Claimed and 3 Refunded.
+
+```solidity
+struct Gift {
+    address token;
+    address sender;
+    address claimKey;
+    uint64 expiry;
+    State state;
+    uint256 amount;
+    bytes sealedNote;
+}
+
+constructor(address initialOwner, address initialRelayer, address[] memory initialTokens)
+
+function createGift(address token, uint256 amount, address claimKey, uint64 expiry, bytes calldata sealedNote, bytes calldata keyProof) external returns (uint256 giftId)
+function claim(uint256 giftId, address recipient, bytes calldata signature) external
+function refund(uint256 giftId) external
+```
+
+`claim` is for the relayer address only, and stops while the vault is paused. `refund` never stops. A claim works strictly before the expiry and a refund from the expiry on.
+
+Reads: `claimDigest(uint256,address)`, `registerDigest(address)`, `getGift(uint256)`, `listedTokens()`, `senderIsCompliant(uint256)`, `relayer()`, `nextGiftId()`, `claimKeyUsed(address)`, `isListed(address)` and `liabilities(address)`. Owner functions: `setTokenListed(address,bool)`, `setRelayer(address)`, `pause()`, `unpause()` and `rescueSurplus(address,address)`. `renounceOwnership()` always reverts.
+
+The two signed messages are `Claim(uint256 giftId,address recipient)`, signed by the gift's key, and `RegisterGift(address sender)`, the key proof that `createGift` checks.
+
+```solidity
+event GiftCreated(uint256 indexed giftId, address indexed token, address indexed sender, address claimKey, uint256 amount, uint64 expiry)
+event GiftClaimed(uint256 indexed giftId, address indexed recipient, uint256 amount)
+event GiftRefunded(uint256 indexed giftId, address indexed sender, uint256 amount)
+event TokenListed(address indexed token, bool listed)
+event RelayerSet(address indexed previousRelayer, address indexed newRelayer)
+event SurplusRescued(address indexed token, address indexed to, uint256 amount)
+```
+
+## Where the ABI lives
+
+The Base vault's ABI is `giftVaultAbi` in `chains/base/core/src/abi/giftVault.ts`, generated from the compiled contract by `npm run gen:abi` in `chains/base/core`. The BNB Chain vault's is `chains/bnb/core/src/generated/giftVaultAbi.ts`, generated the same way. The site imports both and nobody types an ABI by hand.

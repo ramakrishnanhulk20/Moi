@@ -1,0 +1,82 @@
+---
+title: Sender agent
+description: A command-line tool that lets a Binance agent wallet buy a BNB Chain stock and lock it as a Moi gift, and the checks it makes before it signs anything.
+---
+
+The sender agent is a small command-line program. It drives the Binance Agentic Wallet, a wallet that an agent can use under limits you set in the Binance app, to buy a stock on BNB Chain, lock it in Moi's vault as a gift, and save the link in a file. It works on BNB Chain only. It is `@moi/agent` in `chains/bnb/agent`, and you run it from the project's root folder as `npm run moi -- <command>`.
+
+## Before you start
+
+1. Install Binance's wallet tool, called `baw`, with the exact line the agent prints when it is missing:
+
+   ```bash
+   npm install -g @binance/agentic-wallet@1.10.0
+   ```
+
+2. Clone the project and run `npm install` in its root folder. The agent needs Node 22 or newer.
+3. Put four settings in the `.env` file at the project root. The last one is optional.
+
+   ```text
+   MOI_VAULT_ADDRESS=0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C
+   MOI_SERVER_ORIGIN=https://your-moi-site
+   MOI_PUBLIC_ORIGIN=https://your-moi-site
+   BSC_RPC_URL=
+   ```
+
+   `MOI_VAULT_ADDRESS` is the vault. `MOI_SERVER_ORIGIN` is the site the agent reads a stock's price from, for a gift of stock you already hold. `MOI_PUBLIC_ORIGIN` is the address written into gift links. Both origins must be `https`, or `http://localhost`, with no path. The agent reads only these settings from the file and does not copy them into the environment that `baw` inherits, so no key in that file ever reaches Binance's program.
+
+4. Run `npm run moi -- signin`. It prints a pairing code and a link. Scan the code with the Binance app, check that the code matches, and approve. The agent waits up to 5 minutes.
+
+## What to set in the Binance app
+
+The agent only reads these settings and never changes one. They are under Binance App, Agentic Wallet, Settings.
+
+- Developer Mode must be on and not expired, because locking a gift is a contract call.
+- What is left today of the daily limit, and of the Developer Mode allowance, must be at least the gift's value. The daily limit is not checked for a gift of stock you already hold, since that makes no swap.
+- The token scope must not be Limited. Allow all tokens, or add the stock to the allowed list.
+
+`npm run moi -- status` reads all of this and says, in plain English, what still needs fixing.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `npm run moi -- status` | Says whether the wallet is signed in and ready, lists each problem if not, and turns any gift that was waiting for your approval in the Binance app into a link file. |
+| `npm run moi -- signin` | Signs the wallet in through the Binance app. |
+| `npm run moi -- gift <TICKER> <USD> [--note text] [--days n] [--yes]` | Buys that many dollars of the stock, locks it as a gift and saves the link. |
+| `npm run moi -- gift <TICKER> --use-held <AMOUNT> [--note text] [--days n] [--yes]` | Gifts that many tokens of a stock the wallet already holds, with no purchase. |
+
+Examples:
+
+```bash
+npm run moi -- gift NVDAB 5 --note "Happy birthday" --days 30
+npm run moi -- gift NVDAB --use-held 0.0042
+```
+
+The ticker is the token's symbol, such as `NVDAB`, or the symbol without its final `B`. It must match exactly one of the vault's listed stocks, or the agent stops. A gift you buy is from 1 to 100 US dollars. A gift of stock you already hold must be worth from 0.50 to 100 US dollars at the price the site gives. `--note` is up to 483 bytes. `--days` is a whole number from 1 to 90, and the default is 30. `--yes` skips the yes-or-no questions.
+
+## What `gift` does, in order
+
+1. It checks the amount and the wallet against the settings above, and stops with the list of problems if the wallet is not ready.
+2. It asks Binance for a quote and shows it. Unless you gave `--yes`, it asks before buying.
+3. It places the swap, then waits up to 3 minutes for the stock to arrive, counted from the wallet's real balance. If less than the quote's minimum arrives, or 99 percent of the quote when it names none, the agent stops before approving the vault. The stock stays in your wallet.
+4. It makes the gift's key, the proof that ties it to your wallet, and the sealed note, and works out the expiry from the chain's latest block.
+5. It asks Binance to preview and then run the approval that lets the vault take exactly the amount you bought. The preview's simulation must come back as a success, and the agent prints any risk Binance flags and asks before it runs.
+6. It does the same for the call that creates the gift. The key is saved to a pending file before the call is run. If the Binance app holds the call for your approval, the agent stops and says so.
+7. It reads the gift's number from the receipt and reads the gift back from the vault. The gift must be open, under this key, in this stock. Only then does it write the link.
+8. It prints "Gift N is ready. The link is saved in the file. Send it to your friend." The key and the link are never printed in the terminal and never sent anywhere.
+
+There is no payment step. Moi charges no fee on BNB Chain, so the old `wrap` command and the setting for a payout address are gone.
+
+## Where things are saved
+
+- The link goes into `gifts/gift-<id>.txt` in the folder where you typed the command. The folder is created readable only by you, where the system allows it. A file is never overwritten: a name clash gives `gift-<id>-2.txt`, and so on.
+- While the Binance app holds the gift for your approval, the key waits in `gifts/pending-<claim key address>.txt`. After you approve the gift there, run `npm run moi -- status` and the agent checks the chain and writes the link file.
+- The link has the first form, `https://your-moi-site/g/<number>#<64 characters>`. That form keeps opening for ever, next to the newer `/g/bnb/<number>#<key>` form.
+
+## What the agent will not do
+
+- It builds every approval and gift call itself and never passes on transaction data from Moi's server. Every amount and address it signs is compared with its own settings, not with a server's reply.
+- It starts `baw` with a list of arguments, never through a shell, and refuses a reply that is not the JSON it expects.
+- It never changes a limit in the Binance app.
+- It cleans any key out of an error message before it prints it.
