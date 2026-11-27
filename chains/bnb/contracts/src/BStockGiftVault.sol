@@ -112,10 +112,16 @@ contract BStockGiftVault is GiftEscrow {
     ///         and the pause check.
     /// @dev Worked out from the verified sources: a cold getter read through the token's beacon proxy is about
     ///      16,000 gas (three cold accounts, three cold storage reads) and the compliance check about 10,000 (one
-    ///      cold account, three storage reads), so 100,000 leaves room for a heavier rule set. A read that runs out
-    ///      reads as "not allowed" or "paused", which only ever refuses the caller's own claim or purchase (V3-C35,
-    ///      V3-C36).
+    ///      cold account, three storage reads), so 100,000 leaves room for a heavier rule set. A rule set that needs
+    ///      more reads as "not allowed" or "paused", which only ever refuses the caller's own claim or purchase
+    ///      (V3-C35, V3-C36). A caller who leaves too little gas for the full 100,000 gets RuleGasTooLow instead.
     uint256 public constant RULE_READ_GAS = 100_000;
+
+    /// @dev The EVM forwards at most 63/64 of the gas left (EIP-150), so a rule read gets its full RULE_READ_GAS
+    ///      only when the caller holds RULE_READ_GAS plus a 64th of it, plus the cost of the call itself (a cold
+    ///      account read is 2,600) and the few instructions before it. 5,000 covers that with room to spare, as
+    ///      GiftEscrow's gate floor does.
+    uint256 private constant RULE_GAS_FLOOR = RULE_READ_GAS + RULE_READ_GAS / 63 + 5_000;
 
     error ZeroMinimum();
     error BadTradeCall();
@@ -124,6 +130,7 @@ contract BStockGiftVault is GiftEscrow {
     error UsdtNotRestored();
     error StockShort();
     error OtherTokenMoved(address token);
+    error RuleGasTooLow();
 
     /// @notice Sets the owner, the first approver and the service end date, and lists the starting stocks.
     /// @param initialOwner Holder of the owner powers. Reverts OwnableInvalidOwner if zero.
@@ -159,6 +166,7 @@ contract BStockGiftVault is GiftEscrow {
     /// @return giftId The new gift's id.
     /// @dev Reverts EnforcedPause; ZeroAddress for a zero payer; ZeroAmount for a zero amountIn; ZeroMinimum;
     ///      BadTradeCall for call data shorter than 4 bytes or with another selector; every _checkTerms error;
+    ///      RuleGasTooLow when the caller left too little gas for a token rule read to get its full RULE_READ_GAS;
     ///      ServerOkExpired, ServerOkWindowTooLong or BadServerOk; PayerNotCaller; the token's or Permit2's own
     ///      error for a failed pull; TradeFailed when the trading contract reverts; UsdtNotRestored when more USDT
     ///      came back than was paid in or, after any unspent USDT went back to the payer, the vault's USDT is not
@@ -182,8 +190,9 @@ contract BStockGiftVault is GiftEscrow {
 
     /// @notice Lets new gifts use `token`.
     /// @param token A bStock whose compliance() names a contract with code.
-    /// @dev Only the owner. Reverts ZeroAddress, AlreadyListed, NotStockToken (USDT included, V3-C37) or
-    ///      TooManyTokens (V3-C8). Emits TokenListed.
+    /// @dev Only the owner. Reverts ZeroAddress, AlreadyListed, NotStockToken (USDT included, V3-C37),
+    ///      TooManyTokens (V3-C8) or RuleGasTooLow (too little gas left to read the compliance getter in full).
+    ///      Emits TokenListed.
     function listToken(address token) external nonReentrant onlyOwner {
         _list(token);
     }
@@ -377,13 +386,14 @@ contract BStockGiftVault is GiftEscrow {
 
     /// @dev V3-C35, fail closed. True only when the token names a compliance contract with code and that
     ///      contract's checkIsCompliant(token, account) returns within RULE_READ_GAS. A revert, any wrong answer
-    ///      from the getter or running out of gas is false. It does not cover a compliance contract that wrongly
-    ///      approves a blocked address.
+    ///      from the getter or needing more than RULE_READ_GAS is false. It does not cover a compliance contract
+    ///      that wrongly approves a blocked address.
     function _compliant(address token, address account) private view returns (bool success) {
         address rules = _ruleContract(token, IBStock.compliance.selector);
         if (rules == address(0)) return false;
         bytes memory query = abi.encodeCall(IBStockCompliance.checkIsCompliant, (token, account));
         uint256 gasLimit = RULE_READ_GAS;
+        _requireRuleGas();
         // The check answers by reverting or not, so nothing is copied back.
         assembly ("memory-safe") {
             success := staticcall(gasLimit, rules, add(query, 0x20), mload(query), 0x00, 0x00)
@@ -395,8 +405,9 @@ contract BStockGiftVault is GiftEscrow {
     function _paused(address token) private view returns (bool) {
         address pauseRules = _ruleContract(token, IBStock.pauseManager.selector);
         if (pauseRules == address(0)) return true;
-        (bool ok, uint256 word) =
-            _readWord(pauseRules, abi.encodeCall(IBStockPause.isTokenPaused, (token)), RULE_READ_GAS);
+        bytes memory query = abi.encodeCall(IBStockPause.isTokenPaused, (token));
+        _requireRuleGas();
+        (bool ok, uint256 word) = _readWord(pauseRules, query, RULE_READ_GAS);
         return !ok || word != 0;
     }
 
@@ -405,11 +416,20 @@ contract BStockGiftVault is GiftEscrow {
     ///      clean upper bits, and that address has code. The code check matters most: a call to an address with
     ///      no code succeeds, so without it a getter naming a plain wallet would pass every compliance check.
     function _ruleContract(address token, bytes4 getter) private view returns (address) {
-        (bool ok, uint256 word) = _readWord(token, abi.encodeWithSelector(getter), RULE_READ_GAS);
+        bytes memory query = abi.encodeWithSelector(getter);
+        _requireRuleGas();
+        (bool ok, uint256 word) = _readWord(token, query, RULE_READ_GAS);
         if (!ok || word == 0 || word > type(uint160).max) return address(0);
         // The cast cannot truncate: word was checked against type(uint160).max just above.
         // forge-lint: disable-next-line(unsafe-typecast)
         address named = address(uint160(word));
         return named.code.length == 0 ? address(0) : named;
+    }
+
+    /// @dev Runs last before every capped rule read. A read handed less than RULE_READ_GAS could fail where the
+    ///      full amount would pass, and that failure reads as "not allowed" or "paused", blaming the sender, the
+    ///      vault or the token for the caller's short gas. So a starved caller is refused with its own error.
+    function _requireRuleGas() private view {
+        if (gasleft() < RULE_GAS_FLOOR) revert RuleGasTooLow();
     }
 }

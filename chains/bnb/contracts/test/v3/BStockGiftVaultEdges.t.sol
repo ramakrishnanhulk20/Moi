@@ -2,8 +2,8 @@
 pragma solidity 0.8.28;
 
 // Edge tests for BStockGiftVault: a trading contract that turns hostile in each way listed in the work order, token
-// rules that answer badly or refuse (V3-C35 to V3-C37), the addresses a purchase may call (V3-C79), trailing call
-// data (V3-C33) and the gas of a purchase with a full token list.
+// rules that answer badly or refuse (V3-C35 to V3-C37), a caller that leaves too little gas for a rule read, the
+// addresses a purchase may call (V3-C79), trailing call data (V3-C33) and the gas of a purchase with a full token list.
 // Not covered here: the real trading contract, real Permit2 and real bStocks, whose behaviour the stand-ins only
 // model (fork suite); a token that lies about its own balance; and solvency over random call sequences (the
 // invariant suites).
@@ -361,6 +361,46 @@ contract BStockGiftVaultEdgesTest is BStockVaultSetup {
         Purchase memory p = _purchase(1, STOCK_OUT);
         vm.expectRevert(GiftEscrow.NotStockToken.selector);
         _send(p, payer);
+    }
+
+    /// @dev Calls `data` from `caller` at every gas limit from 30,000 up, 1,000 at a time, until it goes through.
+    ///      No attempt may fail with any of `refusals`. Returns how many attempts were refused RuleGasTooLow.
+    function _sweepGas(address caller, bytes memory data, bytes4[] memory refusals) internal returns (uint256 starved) {
+        for (uint256 gasGiven = 30_000; gasGiven <= 2_000_000; gasGiven += 1_000) {
+            vm.prank(caller);
+            (bool ok, bytes memory answer) = address(vault).call{gas: gasGiven}(data);
+            if (ok) return starved;
+            bytes4 code = answer.length >= 4 ? bytes4(answer) : bytes4(0);
+            if (code == BStockGiftVault.RuleGasTooLow.selector) ++starved;
+            for (uint256 i = 0; i < refusals.length; ++i) {
+                assertTrue(code != refusals[i], "a starved rule read passed itself off as a refusal");
+            }
+        }
+        revert("the call never went through");
+    }
+
+    /// @dev Every compliance judgement here burns 60,000 gas: inside the 100,000 cap it passes, but a read handed
+    ///      less would fail and look like a refusal. At every gas limit below what each call needs, a purchase (which
+    ///      reads the compliance getter, the compliance check and the pause check) and a claim are refused with
+    ///      RuleGasTooLow or run out, never with a rule refusal. With enough gas both go through.
+    function test_ruleReads_starvedCallerGetsRuleGasTooLow_neverARefusal() public {
+        compliance.setExtraWork(payer, 60_000);
+        compliance.setExtraWork(address(vault), 60_000);
+        Purchase memory p = _purchase(1, STOCK_OUT);
+        bytes4[] memory refusals = new bytes4[](3);
+        refusals[0] = GiftEscrow.NotStockToken.selector;
+        refusals[1] = GiftEscrow.VaultCannotHoldAndSend.selector;
+        refusals[2] = GiftEscrow.SenderNotAllowed.selector;
+
+        uint256 giftId = vault.nextGiftId();
+        assertGt(_sweepGas(payer, _buyCall(p), refusals), 0, "some purchase attempts were starved");
+        assertEq(vault.getGift(giftId).amountPerSlot, STOCK_OUT, "the purchase went through with enough gas");
+
+        (bytes memory keySig, bytes memory approval, uint64 deadline) = _claimArgs(giftId, p.keyPk, friend);
+        bytes memory claimCall = abi.encodeCall(vault.claim, (giftId, friend, keySig, approval, deadline));
+        assertGt(_sweepGas(stranger, claimCall, refusals), 0, "some claim attempts were starved");
+        assertEq(stock.balanceOf(friend), STOCK_OUT, "the claim paid with enough gas");
+        _assertOthersSafe();
     }
 
     // What a purchase may call, trailing bytes, gas
