@@ -157,12 +157,29 @@ abstract contract B20GiftVaultSetup is BaseTest {
         return keccak256(abi.encode(USDC_DOMAIN_TYPEHASH, keccak256("USD Coin"), keccak256("2"), block.chainid, USDC));
     }
 
+    /// @dev The documented route, hashed here from the spacing the vault lists for `token`, so a purchase that goes
+    ///      through proves the vault's poolRoute agrees.
+    function _route(B20GiftVault target, address token) internal view returns (bytes32) {
+        return keccak256(abi.encode(target.tickSpacingOf(token)));
+    }
+
     /// @dev Built here from the documented formula rather than read from the vault, so a payment that goes through
     ///      proves both sides agree.
-    function _nonce(B20GiftVault target, bytes32 terms, B20GiftVault.Buy memory b) internal view returns (bytes32) {
+    function _nonce(B20GiftVault target, bytes32 terms, bytes32 route, B20GiftVault.Buy memory b)
+        internal
+        view
+        returns (bytes32)
+    {
         return keccak256(
             abi.encode(
-                keccak256("Moi.buy.v3"), block.chainid, address(target), terms, b.amountIn, b.minStockOut, b.deadline
+                keccak256("Moi.buy.v3"),
+                block.chainid,
+                address(target),
+                terms,
+                b.amountIn,
+                b.minStockOut,
+                route,
+                b.deadline
             )
         );
     }
@@ -204,14 +221,18 @@ abstract contract B20GiftVaultSetup is BaseTest {
     }
 
     function _signServerOk(Order memory o, B20GiftVault target, uint256 signerPk) internal view {
+        _signServerOkFor(o, target, signerPk, _route(target, o.t.token));
+    }
+
+    function _signServerOkFor(Order memory o, B20GiftVault target, uint256 signerPk, bytes32 route) internal view {
         bytes32 terms = target.termsHash(o.t, o.note);
         o.serverOk = _sign(
-            signerPk, target.serverOkDigest(o.b.payer, terms, o.b.amountIn, o.b.minStockOut, bytes32(0), o.b.deadline)
+            signerPk, target.serverOkDigest(o.b.payer, terms, o.b.amountIn, o.b.minStockOut, route, o.b.deadline)
         );
     }
 
     function _payment(Order memory o, B20GiftVault target, uint256 signerPk) internal view returns (bytes memory) {
-        bytes32 nonce = _nonce(target, target.termsHash(o.t, o.note), o.b);
+        bytes32 nonce = _nonce(target, target.termsHash(o.t, o.note), _route(target, o.t.token), o.b);
         bytes32 structHash = keccak256(
             abi.encode(RECEIVE_TYPEHASH, o.b.payer, address(target), o.b.amountIn, uint256(0), uint256(o.b.deadline), nonce)
         );
@@ -251,7 +272,7 @@ abstract contract B20GiftVaultSetup is BaseTest {
         returns (bytes memory keySig, bytes memory approval)
     {
         keySig = _sign(keyPk, vault.claimDigest(giftId, recipient));
-        approval = _sign(APPROVER_PK, vault.approvalDigest(giftId, recipient, deadline));
+        approval = _sign(APPROVER_PK, vault.approvalDigest(giftId, recipient, deadline, vault.approvalEpoch()));
     }
 
     function _claim(uint256 giftId, uint256 keyPk, address recipient) internal {

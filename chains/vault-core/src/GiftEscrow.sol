@@ -616,7 +616,7 @@ abstract contract GiftEscrow is Ownable2Step, Pausable, ReentrancyGuardTransient
     /// @param terms termsHash of the gift being bought.
     /// @param amountIn Pay-in coin, in raw units.
     /// @param minStockOut The least stock the purchase must deliver, in raw units.
-    /// @param route keccak256 of the router call data on BNB, zero on Base.
+    /// @param route keccak256 of the router call data on BNB, of the listed pool's tick spacing on Base.
     /// @param deadline Unix time in seconds the approval is good until, inclusive.
     /// @return The digest to sign with the approver key.
     function serverOkDigest(

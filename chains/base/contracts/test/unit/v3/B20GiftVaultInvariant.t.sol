@@ -162,7 +162,8 @@ contract BuyHandler is CommonBase, StdCheats, StdUtils {
         address recipient = _recipients[recipientSeed % 6];
         uint64 deadline = uint64(block.timestamp + bound(deadlineSeed, 0, 10 minutes));
         bytes memory keySig = _sign(g.keyPk, vault.claimDigest(giftId, recipient));
-        bytes memory approval = _sign(_pkOf[vault.approver()], vault.approvalDigest(giftId, recipient, deadline));
+        bytes memory approval =
+            _sign(_pkOf[vault.approver()], vault.approvalDigest(giftId, recipient, deadline, vault.approvalEpoch()));
         IERC20 token = IERC20(g.token);
         uint256 vaultBefore = token.balanceOf(address(vault));
         uint256 recipientBefore = token.balanceOf(recipient);
@@ -359,13 +360,14 @@ contract BuyHandler is CommonBase, StdCheats, StdUtils {
 
     function _signPurchase(Purchase memory p, bool relayed) internal view {
         bytes32 terms = vault.termsHash(p.t, NOTE);
+        bytes32 route = vault.poolRoute(p.t.token);
         p.keyProof = _sign(p.keyPk, vault.keyProofDigest(p.b.payer));
         p.serverOk = _sign(
             _pkOf[vault.approver()],
-            vault.serverOkDigest(p.b.payer, terms, p.b.amountIn, p.b.minStockOut, bytes32(0), p.b.deadline)
+            vault.serverOkDigest(p.b.payer, terms, p.b.amountIn, p.b.minStockOut, route, p.b.deadline)
         );
         if (!relayed) return;
-        bytes32 nonce = vault.buyNonce(terms, p.b.amountIn, p.b.minStockOut, p.b.deadline);
+        bytes32 nonce = vault.buyNonce(terms, p.b.amountIn, p.b.minStockOut, route, p.b.deadline);
         bytes32 structHash = keccak256(
             abi.encode(
                 RECEIVE_TYPEHASH, p.b.payer, address(vault), p.b.amountIn, uint256(0), uint256(p.b.deadline), nonce

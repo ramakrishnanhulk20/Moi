@@ -13,7 +13,7 @@ import {IB20} from "base-std/interfaces/IB20.sol";
 import {StdPrecompiles} from "base-std/StdPrecompiles.sol";
 import {GiftEscrow} from "@moi/vault-core/GiftEscrow.sol";
 import {B20GiftVault} from "../../../src/B20GiftVault.sol";
-import {MockAeroRouter, OddStock, OversizedAnswer} from "./Mocks.sol";
+import {GasGate, MockAeroRouter, OddStock, OversizedAnswer} from "./Mocks.sol";
 import {B20GiftVaultSetup} from "./B20GiftVaultSetup.sol";
 
 contract B20GiftVaultEdgesTest is B20GiftVaultSetup {
@@ -144,6 +144,28 @@ contract B20GiftVaultEdgesTest is B20GiftVaultSetup {
         assertEq(usdc.balanceOf(payer), USDC_FUNDING);
     }
 
+    /// @dev The remainder is a payout like any other: a token that takes more than it delivers fails the purchase
+    ///      before the gift is recorded, so the new gift is never owed more than the vault holds (V3-C1).
+    function test_buyAndGift_aRemainderThatLeavesMoreThanItPaysReverts() public {
+        OddStock odd = _plantOddStock();
+        Order memory drop = _oddOrder(odd, 3);
+        assertEq(STOCK_OUT % 3, 1);
+        odd.setOverdraws(true);
+
+        _expectBuyRevert(drop, payer, abi.encodeWithSelector(GiftEscrow.PayoutMismatch.selector, address(odd)));
+        assertEq(vault.nextGiftId(), 1);
+        assertEq(vault.liabilities(address(odd)), 0);
+        assertEq(odd.balanceOf(address(vault)), 0);
+        assertEq(usdc.balanceOf(payer), USDC_FUNDING);
+
+        odd.setOverdraws(false);
+        uint256 giftId = _submit(drop, payer);
+        assertEq(vault.liabilities(address(odd)), 3 * (STOCK_OUT / 3));
+        assertEq(odd.balanceOf(address(vault)), vault.liabilities(address(odd)));
+        assertEq(odd.balanceOf(payer), STOCK_OUT + 1);
+        assertEq(vault.getGift(giftId).amountPerSlot, STOCK_OUT / 3);
+    }
+
     /// @dev INVALID (0xfe) burns all the gas a call is given, so the gas used shows the cap holding.
     function test_claim_aGasBurningB20FactoryRefusesEveryRecipientAtBoundedCost() public {
         (uint256 giftId, uint256 keyPk) = _buyPersonal();
@@ -174,18 +196,67 @@ contract B20GiftVaultEdgesTest is B20GiftVaultSetup {
         assertEq(usdc.balanceOf(payer), USDC_FUNDING);
     }
 
-    function _claimCall(uint256 giftId, uint256 keyPk, address recipient) internal view returns (bytes memory) {
-        uint64 deadline = _deadline();
-        (bytes memory keySig, bytes memory approval) = _claimSigs(keyPk, giftId, recipient, deadline);
-        return abi.encodeCall(GiftEscrow.claim, (giftId, recipient, keySig, approval, deadline));
+    /// @dev Every error a rule read that failed for want of gas could be mistaken for.
+    function _isRefusal(bytes4 selector) internal pure returns (bool) {
+        return selector == GiftEscrow.BadRecipient.selector || selector == GiftEscrow.NotStockToken.selector
+            || selector == GiftEscrow.SenderNotAllowed.selector || selector == GiftEscrow.SenderCannotReceive.selector
+            || selector == GiftEscrow.VaultCannotHoldAndSend.selector || selector == B20GiftVault.NoPool.selector;
     }
 
-    /// @dev The stand-in factory answers "not created" only when handed at least 99,000 gas and burns everything
-    ///      otherwise, as a read that needs its whole cap would. Raising a claim's gas 50 at a time across the point
-    ///      where that read starts shows every outcome is RuleGasTooLow or a later step, never a refused recipient,
-    ///      until the claim pays. The gas steps calibrate themselves, because isolate mode adds the transaction's
-    ///      own intrinsic cost to every call.
-    function test_ruleReads_aStarvedCallerGetsRuleGasTooLowNeverARefusal() public {
+    /// @dev Moves `target`'s own code to a fresh address and plants a GasGate over it, so a `selector` call (every
+    ///      call for zero) needs nearly the whole RULE_READ_GAS, while the target keeps its storage and answers.
+    function _gate(address target, bytes4 selector) internal {
+        address inner = address(uint160(uint256(keccak256(abi.encode("moi gas gate", target)))));
+        vm.etch(inner, target.code);
+        vm.etch(target, address(new GasGate(inner, selector)).code);
+    }
+
+    /// @dev Gates `target`, then sends `data` from `from` with `start` gas and `step` more each time. While any rule
+    ///      read is still short of its floor the vault must answer RuleGasTooLow, and no answer may ever be a
+    ///      refusal. The sweep ends at the first answer after that which is neither, because from there on every rule
+    ///      read gets its full cap; unless that answer was the call landing, the same call with ample gas must then
+    ///      land. The steps are far finer than the 1,600-gas band a floor short of the call's own cost would leave,
+    ///      and the sweep calibrates itself to whatever the call costs. The state is put back afterwards, gate
+    ///      included.
+    function _sweepRuleReads(
+        address target,
+        bytes4 selector,
+        address from,
+        bytes memory data,
+        uint256 start,
+        uint256 step
+    ) internal {
+        uint256 snapshot = vm.snapshotState();
+        _gate(target, selector);
+        uint256 starvedAnswers;
+        bool landed;
+        for (uint256 sent = start;; sent += step) {
+            assertLt(sent, start + 1_000_000, "the rule reads never all got their cap");
+            vm.prank(from);
+            (bool ok, bytes memory ret) = address(vault).call{gas: sent}(data);
+            bytes4 answer = bytes4(ret);
+            assertFalse(_isRefusal(answer), "a starved rule read was taken as a refusal");
+            if (ok) {
+                assertGt(starvedAnswers, 0, "the call landed before the sweep met a rule read floor");
+                landed = true;
+                break;
+            }
+            if (answer == B20GiftVault.RuleGasTooLow.selector) {
+                ++starvedAnswers;
+            } else if (starvedAnswers != 0) {
+                break;
+            }
+        }
+        assertGt(starvedAnswers, 0, "the sweep never met a rule read floor");
+        if (!landed) {
+            vm.prank(from);
+            (landed,) = address(vault).call{gas: 5_000_000}(data);
+        }
+        assertTrue(landed, "the call did not land behind the gate");
+        assertTrue(vm.revertToState(snapshot));
+    }
+
+    function test_ruleReads_aCallerWithTooLittleGasForTheFirstReadGetsRuleGasTooLow() public {
         uint256 cap = vault.RULE_READ_GAS();
         Order memory o = _personalOrder(true);
         vm.expectRevert(B20GiftVault.RuleGasTooLow.selector);
@@ -194,23 +265,68 @@ contract B20GiftVaultEdgesTest is B20GiftVaultSetup {
         vm.expectRevert(B20GiftVault.RuleGasTooLow.selector);
         vm.prank(owner);
         vault.listToken{gas: cap}(otherStock, OTHER_TICK_SPACING);
+    }
 
+    function _claimCall() internal returns (bytes memory) {
         (uint256 giftId, uint256 keyPk) = _buyPersonal();
-        bytes memory claimCall = _claimCall(giftId, keyPk, friend);
-        // GAS, PUSH3 99000, GT, PUSH1 14, JUMPI, then return one zero word; at 14, JUMPDEST and INVALID.
-        vm.etch(StdPrecompiles.B20_FACTORY_ADDRESS, hex"5a620182b811600e5760206000f35bfe");
+        uint64 deadline = _deadline();
+        (bytes memory keySig, bytes memory approval) = _claimSigs(keyPk, giftId, friend, deadline);
+        return abi.encodeCall(GiftEscrow.claim, (giftId, friend, keySig, approval, deadline));
+    }
 
-        bool starved;
-        bool paid;
-        for (uint256 sent = cap / 2; !paid; sent += 50) {
-            assertLt(sent, 10 * cap, "the claim never paid");
-            (bool ok, bytes memory ret) = address(vault).call{gas: sent}(claimCall);
-            paid = ok;
-            assertTrue(bytes4(ret) != GiftEscrow.BadRecipient.selector, "a starved read was taken as a refusal");
-            if (bytes4(ret) == B20GiftVault.RuleGasTooLow.selector) starved = true;
-        }
-        assertTrue(starved);
-        assertEq(IB20(stock).balanceOf(friend), STOCK_OUT);
-        assertEq(uint8(_state(giftId)), uint8(GiftEscrow.State.Claimed));
+    function _buyCall() internal returns (bytes memory) {
+        Order memory o = _personalOrder(true);
+        return abi.encodeCall(B20GiftVault.buyAndGift, (o.t, o.note, o.keyProof, o.b, o.payment, o.serverOk));
+    }
+
+    function _listCall() internal view returns (bytes memory) {
+        return abi.encodeCall(B20GiftVault.listToken, (otherStock, OTHER_TICK_SPACING));
+    }
+
+    // Audit Q9-a. Every rule read kind, gated in turn, at its gas boundary in each entry point that makes it: a
+    // claim 50 gas at a time, a relayed purchase 100 at a time, a listing 50 at a time.
+
+    function test_ruleReads_claim_starvedFactoryLivenessReadIsNeverARefusal() public {
+        _sweepRuleReads(
+            StdPrecompiles.B20_FACTORY_ADDRESS, bytes4(0), relayer, _claimCall(), vault.RULE_READ_GAS() / 2, 50
+        );
+    }
+
+    function test_ruleReads_claim_starvedTokenPolicyIdReadIsNeverARefusal() public {
+        _sweepRuleReads(stock, IB20.policyId.selector, relayer, _claimCall(), vault.RULE_READ_GAS() / 2, 50);
+    }
+
+    function test_ruleReads_claim_starvedRegistryReadIsNeverARefusal() public {
+        _sweepRuleReads(
+            StdPrecompiles.POLICY_REGISTRY_ADDRESS, bytes4(0), relayer, _claimCall(), vault.RULE_READ_GAS() / 2, 50
+        );
+    }
+
+    function test_ruleReads_purchase_starvedFactoryStockReadsAreNeverARefusal() public {
+        _sweepRuleReads(StdPrecompiles.B20_FACTORY_ADDRESS, bytes4(0), relayer, _buyCall(), vault.RULE_READ_GAS(), 100);
+    }
+
+    function test_ruleReads_purchase_starvedTokenPolicyIdReadsAreNeverARefusal() public {
+        _sweepRuleReads(stock, IB20.policyId.selector, relayer, _buyCall(), vault.RULE_READ_GAS(), 100);
+    }
+
+    function test_ruleReads_purchase_starvedTokenPauseReadIsNeverARefusal() public {
+        _sweepRuleReads(stock, IB20.isPaused.selector, relayer, _buyCall(), vault.RULE_READ_GAS(), 100);
+    }
+
+    function test_ruleReads_purchase_starvedRegistryReadsAreNeverARefusal() public {
+        _sweepRuleReads(
+            StdPrecompiles.POLICY_REGISTRY_ADDRESS, bytes4(0), relayer, _buyCall(), vault.RULE_READ_GAS(), 100
+        );
+    }
+
+    function test_ruleReads_listing_starvedPoolLookupIsNeverARefusal() public {
+        _sweepRuleReads(CL_FACTORY, bytes4(0), owner, _listCall(), vault.RULE_READ_GAS() / 2, 50);
+    }
+
+    function test_ruleReads_listing_starvedFactoryStockReadsAreNeverARefusal() public {
+        _sweepRuleReads(
+            StdPrecompiles.B20_FACTORY_ADDRESS, bytes4(0), owner, _listCall(), vault.RULE_READ_GAS() / 2, 50
+        );
     }
 }

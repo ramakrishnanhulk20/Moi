@@ -4,7 +4,8 @@ pragma solidity 0.8.30;
 // B20GiftVault's purchase paths on a copy of Base mainnet at the latest block (B20GiftVaultForkSetup): the
 // allowance path; the relayed path with a plain key, with the payer delegated by EIP-7702 to MetaMask's and to
 // OKX's real delegate, and with a real Coinbase Smart Wallet signing through ERC-1271; a Builder Code suffix on the
-// relayed call; a minimum above what the pool gives, which the router refuses; a billion-USDC purchase and one
+// relayed call; orders signed before the owner lists NVDAc at its real thin pool at spacing 50, which then fail;
+// a minimum above what the pool gives, which the router refuses; a billion-USDC purchase and one
 // beyond the pool's whole depth; a wei forced onto the router. Every signature is checked by the real USDC and
 // every swap runs in the real Aero pool.
 // Does NOT cover: live wallet apps (whether MetaMask, OKX or Coinbase Wallet actually hand back these signatures);
@@ -17,7 +18,7 @@ import {Vm} from "forge-std/Vm.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {IERC1271} from "@openzeppelin/contracts/interfaces/IERC1271.sol";
 import {GiftEscrow} from "@moi/vault-core/GiftEscrow.sol";
-import {B20GiftVault} from "../../../src/B20GiftVault.sol";
+import {B20GiftVault, IAeroCLFactory} from "../../../src/B20GiftVault.sol";
 import {B20GiftVaultForkSetup, IUSDCState} from "./B20GiftVaultForkSetup.sol";
 
 /// @dev Coinbase Smart Wallet's factory and the two wallet reads used here, from its verified source.
@@ -91,7 +92,9 @@ contract B20GiftVaultForkTest is B20GiftVaultForkSetup {
         Order memory o = _order(NVDA, 1, payer, AMOUNT_IN, minOut);
         _signPayment(o, payerPk);
         bytes32 nonce = _buyNonce(o);
-        assertEq(vault.buyNonce(vault.termsHash(o.t, o.note), AMOUNT_IN, minOut, o.b.deadline), nonce);
+        assertEq(
+            vault.buyNonce(vault.termsHash(o.t, o.note), AMOUNT_IN, minOut, vault.poolRoute(NVDA), o.b.deadline), nonce
+        );
         bytes memory signedOk = o.serverOk;
 
         // V3-C17: only the approver's serverOk lets a purchase go ahead.
@@ -184,6 +187,51 @@ contract B20GiftVaultForkTest is B20GiftVaultForkSetup {
 
         _assertBought(o, giftId, poolOut, FUNDING);
         assertTrue(IUSDCState(USDC).authorizationState(wallet, _buyNonce(o)));
+    }
+
+    // Audit L-1. NVDAc has real, thin Aero pools at spacings 1 and 50 beside the listed one at 10. Orders signed while
+    // the vault trades NVDAc at 10 fail once the owner lists it at 50, on both pay paths, and on the relayed path even
+    // with a serverOk signed again for the new pool, because the payer's USDC signature names the old one. Listed at
+    // 10 again, the same signatures buy in the pinned pool.
+    function test_ordersSignedBeforeTheOwnerRepointsThePoolFailOnBothPaths() public {
+        address thin = IAeroCLFactory(CL_FACTORY).getPool(USDC, NVDA, 50);
+        assertTrue(thin != address(0) && thin != NVDA_POOL);
+        Order memory direct = _order(NVDA, 1, payer, AMOUNT_IN, 1);
+        Order memory relayed = _order(NVDA, 1, payer, AMOUNT_IN, 1);
+        _signPayment(relayed, payerPk);
+        bytes memory relayedOk = relayed.serverOk;
+        bytes32 signedNonce = _buyNonce(relayed);
+        uint256 thinUsdc = usdc.balanceOf(thin);
+        vm.prank(payer);
+        assertTrue(usdc.approve(address(vault), AMOUNT_IN));
+
+        vm.startPrank(owner);
+        vault.delistToken(NVDA);
+        vm.expectEmit(address(vault));
+        emit B20GiftVault.PoolListed(NVDA, 50, thin);
+        vault.listToken(NVDA, 50);
+        vm.stopPrank();
+
+        bytes memory stale = abi.encodePacked(GiftEscrow.BadServerOk.selector);
+        _expectBuyRevert(direct, payer, stale);
+        _expectBuyRevert(relayed, relayer, stale);
+        _signServerOk(relayed, APPROVER_PK);
+        _expectBuyRevert(relayed, relayer, bytes("FiatTokenV2: invalid signature"));
+        assertFalse(IUSDCState(USDC).authorizationState(payer, signedNonce));
+        assertEq(usdc.balanceOf(payer), FUNDING);
+        assertEq(usdc.balanceOf(thin), thinUsdc);
+        assertEq(vault.nextGiftId(), 1);
+
+        vm.startPrank(owner);
+        vault.delistToken(NVDA);
+        vault.listToken(NVDA, TICK_SPACING);
+        vm.stopPrank();
+        relayed.serverOk = relayedOk;
+        uint256 pinnedUsdc = usdc.balanceOf(NVDA_POOL);
+        _submit(relayed, relayer);
+        assertTrue(IUSDCState(USDC).authorizationState(payer, signedNonce));
+        assertEq(usdc.balanceOf(NVDA_POOL) - pinnedUsdc, AMOUNT_IN);
+        assertEq(usdc.balanceOf(thin), thinUsdc);
     }
 
     // V3-C20. The real router checks its own amountOut against the minimum and refuses first, so this never reaches

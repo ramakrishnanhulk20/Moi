@@ -4,23 +4,27 @@ pragma solidity 0.8.30;
 // The signed-message vectors Moi's server and site must match for the Base vault, written to
 // test/vectors/v3-base.json on every run. Every value is built here by hand from the exact type strings in the
 // design (EIP-712 section), then checked against the vault's own views with its code at a fixed address on chain id
-// 8453, and signed by a fixed public test key whose signature must recover to that key. The TypeScript side
-// recomputes every digest from the file's inputs with viem's hashTypedData.
+// 8453, and signed by a fixed public test key whose signature must recover to that key. The pool route is the hash
+// of NVDAc's listed tick spacing, written into the copied vault's storage so its own poolRoute answers for it. The
+// TypeScript side recomputes every digest from the file's inputs with viem's hashTypedData.
 // Does NOT cover: whether the live USDC, Moi's server or a wallet accept these signatures (the fork suites and the
 // live simulation show that); smart wallet signatures (ERC-1271), whose bytes differ per wallet; the BNB vault's
 // Permit2 vectors. The USDC domain separator is pinned to the value read from the live token, not read here.
 
-import {Test} from "forge-std/Test.sol";
+import {Test, StdStorage, stdStorage} from "forge-std/Test.sol";
 import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 import {GiftEscrow} from "@moi/vault-core/GiftEscrow.sol";
 import {B20GiftVault} from "../../../src/B20GiftVault.sol";
 
 contract B20GiftVaultVectorsTest is Test {
+    using stdStorage for StdStorage;
+
     struct Vectors {
         bytes32 moiDomain;
         bytes32 usdcDomain;
         bytes32 noteHash;
         bytes32 termsHash;
+        bytes32 route;
         bytes32 buyNonce;
         bytes32 receiveWithAuthorization;
         bytes32 serverOk;
@@ -58,6 +62,10 @@ contract B20GiftVaultVectorsTest is Test {
     uint64 internal constant DEADLINE = 1_795_000_300;
     uint256 internal constant GIFT_ID = 42;
     uint64 internal constant APPROVAL_DEADLINE = 1_795_000_600;
+    /// @dev Non-zero, as in the core's own vectors, so an epoch encoded in the wrong place changes the digest.
+    uint64 internal constant APPROVAL_EPOCH = 3;
+    /// @dev NVDAc's pinned Aero pool spacing (deployments/base-launch-stocks.json).
+    int24 internal constant TICK_SPACING = 10;
 
     string internal constant DOMAIN_TYPE =
         "EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)";
@@ -70,7 +78,7 @@ contract B20GiftVaultVectorsTest is Test {
     string internal constant KEY_PROOF_TYPE = "KeyProof(address sender)";
     string internal constant CLAIM_TYPE = "Claim(uint256 giftId,address recipient)";
     string internal constant DECLINE_TYPE = "Decline(uint256 giftId)";
-    string internal constant APPROVAL_TYPE = "Approval(uint256 giftId,address recipient,uint64 deadline)";
+    string internal constant APPROVAL_TYPE = "Approval(uint256 giftId,address recipient,uint64 deadline,uint64 epoch)";
 
     B20GiftVault internal vault;
     address internal payer = vm.addr(PAYER_PK);
@@ -84,6 +92,11 @@ contract B20GiftVaultVectorsTest is Test {
             new B20GiftVault(makeAddr("owner"), vm.addr(APPROVER_PK), SERVICE_END, new address[](0), new int24[](0));
         vm.etch(VAULT, address(built).code);
         vault = B20GiftVault(payable(VAULT));
+        stdstore.target(VAULT)
+            .sig(B20GiftVault.tickSpacingOf.selector)
+            .with_key(NVDA)
+            .checked_write(uint256(uint24(TICK_SPACING)));
+        assertEq(vault.tickSpacingOf(NVDA), TICK_SPACING);
     }
 
     function test_typeStrings_areTheVaultsTypehashes() public view {
@@ -96,10 +109,11 @@ contract B20GiftVaultVectorsTest is Test {
         assertEq(vault.BUY_TAG(), keccak256("Moi.buy.v3"));
     }
 
-    function test_termsHashAndBuyNonce_matchTheVault() public view {
+    function test_termsHashRouteAndBuyNonce_matchTheVault() public view {
         Vectors memory v = _vectors();
         assertEq(vault.termsHash(_terms(), NOTE), v.termsHash);
-        assertEq(vault.buyNonce(v.termsHash, AMOUNT_IN, MIN_STOCK_OUT, DEADLINE), v.buyNonce);
+        assertEq(vault.poolRoute(NVDA), v.route);
+        assertEq(vault.buyNonce(v.termsHash, AMOUNT_IN, MIN_STOCK_OUT, v.route, DEADLINE), v.buyNonce);
     }
 
     function test_moiDigests_matchTheVaultUnderItsDomain() public view {
@@ -109,11 +123,11 @@ contract B20GiftVaultVectorsTest is Test {
         assertEq(version, "3");
         assertEq(chainId, CHAIN_ID);
         assertEq(verifying, VAULT);
-        assertEq(vault.serverOkDigest(payer, v.termsHash, AMOUNT_IN, MIN_STOCK_OUT, bytes32(0), DEADLINE), v.serverOk);
+        assertEq(vault.serverOkDigest(payer, v.termsHash, AMOUNT_IN, MIN_STOCK_OUT, v.route, DEADLINE), v.serverOk);
         assertEq(vault.keyProofDigest(payer), v.keyProof);
         assertEq(vault.claimDigest(GIFT_ID, recipient), v.claim);
         assertEq(vault.declineDigest(GIFT_ID), v.decline);
-        assertEq(vault.approvalDigest(GIFT_ID, recipient, APPROVAL_DEADLINE), v.approval);
+        assertEq(vault.approvalDigest(GIFT_ID, recipient, APPROVAL_DEADLINE, APPROVAL_EPOCH), v.approval);
     }
 
     /// @dev The vault never builds this digest; USDC does. It must carry the nonce the vault computes and the
@@ -121,7 +135,8 @@ contract B20GiftVaultVectorsTest is Test {
     function test_usdcDigest_carriesTheVaultsNonceUnderTheLiveUsdcDomain() public view {
         Vectors memory v = _vectors();
         assertEq(v.usdcDomain, LIVE_USDC_DOMAIN);
-        bytes32 nonce = vault.buyNonce(vault.termsHash(_terms(), NOTE), AMOUNT_IN, MIN_STOCK_OUT, DEADLINE);
+        bytes32 nonce =
+            vault.buyNonce(vault.termsHash(_terms(), NOTE), AMOUNT_IN, MIN_STOCK_OUT, vault.poolRoute(NVDA), DEADLINE);
         bytes32 structHash = keccak256(
             abi.encode(keccak256(bytes(RECEIVE_TYPE)), payer, VAULT, AMOUNT_IN, uint256(0), uint256(DEADLINE), nonce)
         );
@@ -149,6 +164,8 @@ contract B20GiftVaultVectorsTest is Test {
         string memory json = vm.readFile(path);
         assertEq(vm.parseJsonAddress(json, ".vault"), VAULT);
         assertEq(vm.parseJsonBytes32(json, ".termsHash"), v.termsHash);
+        assertEq(vm.parseJsonBytes32(json, ".inputs.route"), v.route);
+        assertEq(vm.parseJsonUint(json, ".inputs.approvalEpoch"), APPROVAL_EPOCH);
         assertEq(vm.parseJsonBytes32(json, ".buyNonce"), v.buyNonce);
         assertEq(vm.parseJsonBytes32(json, ".digests.receiveWithAuthorization"), v.receiveWithAuthorization);
         assertEq(vm.parseJsonBytes32(json, ".digests.serverOk"), v.serverOk);
@@ -192,8 +209,11 @@ contract B20GiftVaultVectorsTest is Test {
                 t.claimKey
             )
         );
+        v.route = keccak256(abi.encode(TICK_SPACING));
         v.buyNonce = keccak256(
-            abi.encode(keccak256("Moi.buy.v3"), CHAIN_ID, VAULT, v.termsHash, AMOUNT_IN, MIN_STOCK_OUT, DEADLINE)
+            abi.encode(
+                keccak256("Moi.buy.v3"), CHAIN_ID, VAULT, v.termsHash, AMOUNT_IN, MIN_STOCK_OUT, v.route, DEADLINE
+            )
         );
         v.receiveWithAuthorization = _digest(
             v.usdcDomain,
@@ -203,14 +223,14 @@ contract B20GiftVaultVectorsTest is Test {
         );
         v.serverOk = _digest(
             v.moiDomain,
-            abi.encode(
-                keccak256(bytes(SERVER_OK_TYPE)), from, v.termsHash, AMOUNT_IN, MIN_STOCK_OUT, bytes32(0), DEADLINE
-            )
+            abi.encode(keccak256(bytes(SERVER_OK_TYPE)), from, v.termsHash, AMOUNT_IN, MIN_STOCK_OUT, v.route, DEADLINE)
         );
         v.keyProof = _digest(v.moiDomain, abi.encode(keccak256(bytes(KEY_PROOF_TYPE)), from));
         v.claim = _digest(v.moiDomain, abi.encode(keccak256(bytes(CLAIM_TYPE)), GIFT_ID, to));
         v.decline = _digest(v.moiDomain, abi.encode(keccak256(bytes(DECLINE_TYPE)), GIFT_ID));
-        v.approval = _digest(v.moiDomain, abi.encode(keccak256(bytes(APPROVAL_TYPE)), GIFT_ID, to, APPROVAL_DEADLINE));
+        v.approval = _digest(
+            v.moiDomain, abi.encode(keccak256(bytes(APPROVAL_TYPE)), GIFT_ID, to, APPROVAL_DEADLINE, APPROVAL_EPOCH)
+        );
     }
 
     function _domain(string memory name, string memory version, address verifying) internal pure returns (bytes32) {
@@ -252,8 +272,9 @@ contract B20GiftVaultVectorsTest is Test {
         vm.serializeString(
             root,
             "buyNonceFormula",
-            "keccak256(abi.encode(keccak256(\"Moi.buy.v3\"), chainId, vault, termsHash, amountIn, minStockOut, uint64 deadline))"
+            "keccak256(abi.encode(keccak256(\"Moi.buy.v3\"), chainId, vault, termsHash, amountIn, minStockOut, bytes32 route, uint64 deadline))"
         );
+        vm.serializeString(root, "poolRouteFormula", "keccak256(abi.encode(int24 tickSpacing))");
         vm.serializeString(root, "digests", _digestsJson(v));
         return vm.serializeString(root, "signatures", _signaturesJson(v));
     }
@@ -312,12 +333,14 @@ contract B20GiftVaultVectorsTest is Test {
         vm.serializeAddress(o, "payer", payer);
         vm.serializeString(o, "amountIn", vm.toString(AMOUNT_IN));
         vm.serializeString(o, "minStockOut", vm.toString(MIN_STOCK_OUT));
-        vm.serializeBytes32(o, "route", bytes32(0));
+        vm.serializeString(o, "tickSpacing", vm.toString(int256(TICK_SPACING)));
+        vm.serializeBytes32(o, "route", v.route);
         vm.serializeString(o, "deadline", vm.toString(uint256(DEADLINE)));
         vm.serializeString(o, "validAfter", "0");
         vm.serializeString(o, "giftId", vm.toString(GIFT_ID));
         vm.serializeAddress(o, "recipient", recipient);
-        return vm.serializeString(o, "approvalDeadline", vm.toString(uint256(APPROVAL_DEADLINE)));
+        vm.serializeString(o, "approvalDeadline", vm.toString(uint256(APPROVAL_DEADLINE)));
+        return vm.serializeString(o, "approvalEpoch", vm.toString(uint256(APPROVAL_EPOCH)));
     }
 
     function _termsJson() internal returns (string memory) {

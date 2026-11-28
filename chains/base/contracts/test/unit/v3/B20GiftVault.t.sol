@@ -2,7 +2,8 @@
 pragma solidity 0.8.30;
 
 // B20GiftVault unit tests: listing with a pool, both ways to pay for a purchase, the serverOk and USDC nonce
-// bindings, the swap's money checks, the Base token hooks, and every exit of a bought gift paying with its memo.
+// bindings (the listed pool included), the swap's money checks, the Base token hooks, and every exit of a bought
+// gift paying with its memo.
 // Runs with FOUNDRY_PROFILE=unit on base-std's B20 mocks and the stand-ins in Mocks.sol (see B20GiftVaultSetup).
 // Does NOT cover: the real USDC, Aero router, pool, fee hook and factory, or Base's B20 precompiles and Denim
 // rules (the fork tests in the next work order do); mainnet gas; GiftEscrow rules that do not depend on the Base
@@ -149,9 +150,8 @@ contract B20GiftVaultTest is B20GiftVaultSetup {
 
         bytes memory params = B20FactoryLib.encodeStablecoinCreateParams("Stand-in Dollar", "TUSD", issuer, "USD");
         vm.prank(issuer);
-        address b20Dollar = StdPrecompiles.B20_FACTORY.createB20(
-            IB20Factory.B20Variant.STABLECOIN, "moi-v3-dollar", params, new bytes[](0)
-        );
+        address b20Dollar = StdPrecompiles.B20_FACTORY
+            .createB20(IB20Factory.B20Variant.STABLECOIN, "moi-v3-dollar", params, new bytes[](0));
         address uncreated = address((uint160(0xB2) << 152) | uint160(0xCAFE));
         // Byte 10 reads as the ASSET variant, but the address has no B20 prefix.
         address unshaped = address(uint160(0x1234));
@@ -252,7 +252,7 @@ contract B20GiftVaultTest is B20GiftVaultSetup {
         vm.prank(payer);
         usdc.approve(address(vault), 0);
         Order memory o = _personalOrder(true);
-        bytes32 nonce = _nonce(vault, vault.termsHash(o.t, o.note), o.b);
+        bytes32 nonce = _nonce(vault, vault.termsHash(o.t, o.note), _route(vault, stock), o.b);
         assertTrue(IUSDCReceiveWithAuthorization.receiveWithAuthorization.selector == bytes4(0x88b7ab63));
 
         vm.expectCall(
@@ -283,15 +283,79 @@ contract B20GiftVaultTest is B20GiftVaultSetup {
     function test_buyNonce_isTheDocumentedHashOfTagChainVaultAndEveryTerm() public {
         Order memory o = _personalOrder(true);
         bytes32 terms = vault.termsHash(o.t, o.note);
-        bytes32 nonce = vault.buyNonce(terms, o.b.amountIn, o.b.minStockOut, o.b.deadline);
-        assertEq(nonce, _nonce(vault, terms, o.b));
-        assertTrue(nonce != vault.buyNonce(terms, o.b.amountIn, o.b.minStockOut + 1, o.b.deadline));
-        assertTrue(nonce != vault.buyNonce(terms, o.b.amountIn, o.b.minStockOut, o.b.deadline + 1));
-        assertTrue(nonce != vault.buyNonce(terms, o.b.amountIn + 1, o.b.minStockOut, o.b.deadline));
-        assertTrue(nonce != vault.buyNonce(keccak256("other terms"), o.b.amountIn, o.b.minStockOut, o.b.deadline));
-        assertTrue(nonce != _deployVault().buyNonce(terms, o.b.amountIn, o.b.minStockOut, o.b.deadline));
+        bytes32 route = vault.poolRoute(stock);
+        bytes32 nonce = vault.buyNonce(terms, o.b.amountIn, o.b.minStockOut, route, o.b.deadline);
+        assertEq(nonce, _nonce(vault, terms, route, o.b));
+        assertTrue(nonce != vault.buyNonce(terms, o.b.amountIn, o.b.minStockOut + 1, route, o.b.deadline));
+        assertTrue(nonce != vault.buyNonce(terms, o.b.amountIn, o.b.minStockOut, route, o.b.deadline + 1));
+        assertTrue(nonce != vault.buyNonce(terms, o.b.amountIn + 1, o.b.minStockOut, route, o.b.deadline));
+        assertTrue(
+            nonce != vault.buyNonce(keccak256("other terms"), o.b.amountIn, o.b.minStockOut, route, o.b.deadline)
+        );
+        assertTrue(nonce != vault.buyNonce(terms, o.b.amountIn, o.b.minStockOut, bytes32(0), o.b.deadline));
+        assertTrue(
+            nonce
+                != vault.buyNonce(
+                    terms, o.b.amountIn, o.b.minStockOut, keccak256(abi.encode(OTHER_TICK_SPACING)), o.b.deadline
+                )
+        );
+        assertTrue(nonce != _deployVault().buyNonce(terms, o.b.amountIn, o.b.minStockOut, route, o.b.deadline));
         vm.chainId(84532);
-        assertTrue(nonce != vault.buyNonce(terms, o.b.amountIn, o.b.minStockOut, o.b.deadline));
+        assertTrue(nonce != vault.buyNonce(terms, o.b.amountIn, o.b.minStockOut, route, o.b.deadline));
+    }
+
+    function test_poolRoute_isTheHashOfTheListedTickSpacing() public {
+        assertEq(vault.poolRoute(stock), keccak256(abi.encode(TICK_SPACING)));
+        assertEq(vault.poolRoute(stock), keccak256(abi.encode(uint256(10))));
+        assertEq(vault.poolRoute(otherStock), keccak256(abi.encode(int24(0))));
+
+        vm.startPrank(owner);
+        vault.listToken(otherStock, OTHER_TICK_SPACING);
+        assertEq(vault.poolRoute(otherStock), keccak256(abi.encode(OTHER_TICK_SPACING)));
+        vault.delistToken(otherStock);
+        vm.stopPrank();
+        assertEq(vault.poolRoute(otherStock), keccak256(abi.encode(int24(0))));
+    }
+
+    /// @dev The audit's L-1 turned around. An order is signed while the stock trades at one spacing, then the owner
+    ///      delists it and lists it again at a spacing whose pool the factory also names. On both pay paths the
+    ///      already-signed order now fails at the serverOk; on the relayed path a serverOk signed again for the new
+    ///      pool still meets the payer's USDC signature, which names the old one. Put back at the old spacing, the
+    ///      same signatures go through, so the pool is what they were refused for.
+    function test_L1_aSignedOrderFailsOnceItsTokenIsListedInAnotherPool_onBothPaths() public {
+        clFactory.setPool(USDC, stock, OTHER_TICK_SPACING, makeAddr("thin pool at another spacing"));
+        Order memory direct = _personalOrder(false);
+        Order memory relayed = _personalOrder(true);
+        bytes memory relayedOk = relayed.serverOk;
+        bytes32 signedRoute = vault.poolRoute(stock);
+
+        vm.startPrank(owner);
+        vault.delistToken(stock);
+        vault.listToken(stock, OTHER_TICK_SPACING);
+        vm.stopPrank();
+        assertTrue(vault.poolRoute(stock) != signedRoute);
+
+        bytes memory stale = abi.encodePacked(GiftEscrow.BadServerOk.selector);
+        _expectBuyRevert(direct, payer, stale);
+        _expectBuyRevert(relayed, relayer, stale);
+
+        _signServerOk(relayed, vault, APPROVER_PK);
+        _expectBuyRevert(relayed, relayer, bytes("FiatTokenV2: invalid signature"));
+        assertEq(usdc.balanceOf(payer), USDC_FUNDING);
+        assertEq(vault.nextGiftId(), 1);
+
+        vm.startPrank(owner);
+        vault.delistToken(stock);
+        vault.listToken(stock, TICK_SPACING);
+        vm.stopPrank();
+        assertEq(vault.poolRoute(stock), signedRoute);
+        relayed.serverOk = relayedOk;
+        vm.expectCall(
+            ROUTER, abi.encodeCall(IAeroSwapRouter.exactInputSingle, (_swapParams(stock, TICK_SPACING, direct.b)))
+        );
+        _submit(direct, payer);
+        _submit(relayed, relayer);
+        assertEq(usdc.balanceOf(payer), USDC_FUNDING - 2 * AMOUNT_IN);
     }
 
     function test_buyAndGift_payerOtherThanTheCallerWithNoPaymentIsRefused() public {
@@ -334,7 +398,9 @@ contract B20GiftVaultTest is B20GiftVaultSetup {
         elsewhere.payment = signed;
         vm.expectRevert(refused);
         vm.prank(relayer);
-        other.buyAndGift(elsewhere.t, elsewhere.note, elsewhere.keyProof, elsewhere.b, elsewhere.payment, elsewhere.serverOk);
+        other.buyAndGift(
+            elsewhere.t, elsewhere.note, elsewhere.keyProof, elsewhere.b, elsewhere.payment, elsewhere.serverOk
+        );
 
         // Nothing was used up: the order as signed still goes through.
         _signAll(o, vault, false);
@@ -395,6 +461,12 @@ contract B20GiftVaultTest is B20GiftVaultSetup {
         o.b.payer = stranger;
         _signServerOk(o, vault, APPROVER_PK);
         o.b.payer = payer;
+        _expectBuyRevert(o, payer, bad);
+
+        // The route field that was zero on Base before the pool was bound, then another spacing's route.
+        _signServerOkFor(o, vault, APPROVER_PK, bytes32(0));
+        _expectBuyRevert(o, payer, bad);
+        _signServerOkFor(o, vault, APPROVER_PK, keccak256(abi.encode(OTHER_TICK_SPACING)));
         _expectBuyRevert(o, payer, bad);
 
         _signServerOk(o, _deployVault(), APPROVER_PK);
@@ -514,7 +586,7 @@ contract B20GiftVaultTest is B20GiftVaultSetup {
         _signAll(relayed, vault, true);
         _expectBuyRevert(relayed, relayer, refused);
 
-        bytes32 nonce = _nonce(vault, vault.termsHash(relayed.t, relayed.note), relayed.b);
+        bytes32 nonce = _nonce(vault, vault.termsHash(relayed.t, relayed.note), _route(vault, split), relayed.b);
         assertFalse(usdc.authorizationState(payer, nonce));
         assertEq(usdc.balanceOf(payer), USDC_FUNDING);
         assertEq(usdc.balanceOf(pool), USDC_FUNDING);
@@ -555,12 +627,13 @@ contract B20GiftVaultTest is B20GiftVaultSetup {
         initCalls[1] = B20FactoryLib.encodeUpdatePolicy(B20Constants.TRANSFER_RECEIVER_POLICY, lists[0]);
         initCalls[2] = B20FactoryLib.encodeUpdatePolicy(B20Constants.TRANSFER_SENDER_POLICY, lists[1]);
         initCalls[3] = B20FactoryLib.encodeUpdatePolicy(B20Constants.TRANSFER_EXECUTOR_POLICY, lists[2]);
-        split = StdPrecompiles.B20_FACTORY.createB20(
-            IB20Factory.B20Variant.ASSET,
-            salt,
-            B20FactoryLib.encodeAssetCreateParams("Split Rules", "SPLc", issuer, 8),
-            initCalls
-        );
+        split = StdPrecompiles.B20_FACTORY
+            .createB20(
+                IB20Factory.B20Variant.ASSET,
+                salt,
+                B20FactoryLib.encodeAssetCreateParams("Split Rules", "SPLc", issuer, 8),
+                initCalls
+            );
         IB20(split).mint(pool, POOL_STOCK);
         vm.stopPrank();
         vm.prank(pool);
@@ -686,13 +759,17 @@ contract B20GiftVaultTest is B20GiftVaultSetup {
         router.setMode(MockAeroRouter.Mode.Reenter);
         router.setReentryCall(abi.encodeCall(GiftEscrow.pause, ()));
         _expectBuyRevert(
-            _personalOrder(false), payer, abi.encodePacked(ReentrancyGuardTransient.ReentrancyGuardReentrantCall.selector)
+            _personalOrder(false),
+            payer,
+            abi.encodePacked(ReentrancyGuardTransient.ReentrancyGuardReentrantCall.selector)
         );
         assertEq(_routerAllowance(), 0);
 
         router.setMode(MockAeroRouter.Mode.Kickback);
         _expectBuyRevert(
-            _personalOrder(false), payer, abi.encodeWithSelector(B20GiftVault.PayInBalanceMoved.selector, 0, AMOUNT_IN + 1)
+            _personalOrder(false),
+            payer,
+            abi.encodeWithSelector(B20GiftVault.PayInBalanceMoved.selector, 0, AMOUNT_IN + 1)
         );
         assertEq(_routerAllowance(), 0);
     }
@@ -954,7 +1031,14 @@ contract B20GiftVaultTest is B20GiftVaultSetup {
 
     function test_claim_toZeroTheVaultUsdcTheRouterOrAnyLiveB20IsRefused() public {
         (uint256 giftId, uint256 keyPk) = _buyDrop(2);
-        address[6] memory refused = [address(0), address(vault), USDC, ROUTER, stock, otherStock];
+        // A created STABLECOIN-variant B20 strands stock just as a stock token would, so the variant must not matter.
+        bytes memory params = B20FactoryLib.encodeStablecoinCreateParams("Stand-in Dollar", "TUSD", issuer, "USD");
+        vm.prank(issuer);
+        address b20Dollar = StdPrecompiles.B20_FACTORY
+            .createB20(IB20Factory.B20Variant.STABLECOIN, "moi-v3-refused-dollar", params, new bytes[](0));
+        assertTrue(bytes20(b20Dollar)[10] != bytes1(uint8(IB20Factory.B20Variant.ASSET)));
+        assertTrue(StdPrecompiles.B20_FACTORY.isB20Initialized(b20Dollar));
+        address[7] memory refused = [address(0), address(vault), USDC, ROUTER, stock, otherStock, b20Dollar];
         for (uint256 i = 0; i < refused.length; ++i) {
             _expectClaimRevert(giftId, keyPk, refused[i], abi.encodePacked(GiftEscrow.BadRecipient.selector));
         }

@@ -4,8 +4,9 @@ pragma solidity 0.8.30;
 // Stand-ins for the outside contracts B20GiftVault calls, planted by the unit tests at their mainnet addresses with
 // vm.etch, so each one keeps no constructor state and is set up by calls after planting: Circle's USDC with
 // EIP-3009 receiveWithAuthorization, Aero's Slipstream CLFactory pool lookup, Aero's SwapRouter with switches for
-// the ways a swap can go wrong, a factory that answers with a word too wide for an address, and a token whose rule
-// reads and memo transfer misbehave.
+// the ways a swap can go wrong, a factory that answers with a word too wide for an address, a token whose rule
+// reads and memo transfer misbehave, and a gate that makes any target's read fail unless it is handed nearly the
+// whole rule read cap.
 // Does NOT cover: the real USDC proxy (blacklist, pause, its ERC-1271 and ERC-6492 handling, gas), the real
 // router's pool math, callback checks, fee hook and MEV tax, the real factory, or Base's B20 precompiles. The fork
 // tests in the next work order run against those.
@@ -167,16 +168,48 @@ contract MockAeroRouter {
     }
 }
 
+/// @dev Planted over a target whose own code has been moved to `inner`. A call whose selector is `gated` (every
+///      call when `gated` is zero) burns all its gas unless it arrives with at least NEED; any other call, and a
+///      gated one with enough gas, runs the target's own code on the target's own storage by delegatecall, so the
+///      target answers exactly as before. NEED is just under the vault's RULE_READ_GAS, so a read the vault starved
+///      fails as a read that needs its whole cap would, and a read handed the full cap answers honestly.
+contract GasGate {
+    uint256 public constant NEED = 99_000;
+    address internal immutable _inner;
+    bytes4 internal immutable _gated;
+
+    constructor(address inner, bytes4 gated) {
+        _inner = inner;
+        _gated = gated;
+    }
+
+    fallback() external {
+        address inner = _inner;
+        bytes4 gated = _gated;
+        assembly {
+            if and(lt(gas(), NEED), or(iszero(gated), eq(shr(224, calldataload(0)), shr(224, gated)))) {
+                invalid()
+            }
+            calldatacopy(0, 0, calldatasize())
+            let ok := delegatecall(gas(), inner, 0, calldatasize(), 0, 0)
+            returndatacopy(0, 0, returndatasize())
+            if iszero(ok) { revert(0, returndatasize()) }
+            return(0, returndatasize())
+        }
+    }
+}
+
 /// @dev Planted at an ASSET-shaped address the mock B20 factory reports as created. Plain balances with no
 ///      allowance checks; its policy reads answer 0 (always allow) unless a switch makes them revert or answer a
-///      word wider than a policy id, its pause read can be made to revert, and its memo transfer can be made to
-///      answer false.
+///      word wider than a policy id, its pause read can be made to revert, its memo transfer can be made to answer
+///      false, and with `overdraws` set its memo transfer takes one unit more from the sender than it delivers.
 contract OddStock {
     mapping(address account => uint256) public balanceOf;
     bool public policyReverts;
     bool public policyOversized;
     bool public pauseReadReverts;
     bool public memoRefused;
+    bool public overdraws;
 
     function setModes(bool policyReverts_, bool policyOversized_, bool pauseReadReverts_, bool memoRefused_)
         external
@@ -185,6 +218,10 @@ contract OddStock {
         policyOversized = policyOversized_;
         pauseReadReverts = pauseReadReverts_;
         memoRefused = memoRefused_;
+    }
+
+    function setOverdraws(bool overdraws_) external {
+        overdraws = overdraws_;
     }
 
     function credit(address to, uint256 amount) external {
@@ -217,7 +254,7 @@ contract OddStock {
 
     function transferWithMemo(address to, uint256 amount, bytes32) external returns (bool) {
         if (memoRefused) return false;
-        balanceOf[msg.sender] -= amount;
+        balanceOf[msg.sender] -= overdraws ? amount + 1 : amount;
         balanceOf[to] += amount;
         return true;
     }

@@ -150,24 +150,25 @@ contract B20GiftVault is GiftEscrow {
     /// @param b The purchase: payer, USDC in, the least stock out and the deadline.
     /// @param payment Empty to pay by allowance, which only the payer may submit. Otherwise the payer's signature
     ///        over USDC's ReceiveWithAuthorization(from = payer, to = this vault, value = amountIn, validAfter = 0,
-    ///        validBefore = deadline, nonce = buyNonce(termsHash(t, note), amountIn, minStockOut, deadline)), which
-    ///        anyone may submit (V3-C85).
+    ///        validBefore = deadline, nonce = buyNonce(termsHash(t, note), amountIn, minStockOut, poolRoute(t.token),
+    ///        deadline)), which anyone may submit (V3-C85).
     /// @param serverOk A 65-byte signature by approver() over serverOkDigest(payer, termsHash(t, note), amountIn,
-    ///        minStockOut, 0, deadline) (V3-C17).
+    ///        minStockOut, poolRoute(t.token), deadline) (V3-C17).
     /// @return giftId The new gift's id.
     /// @dev Reverts EnforcedPause; ZeroAddress for a zero payer; ZeroAmount for zero USDC in; ZeroMinStockOut
     ///      (V3-C20); every _checkTerms error, the key proof bound to the payer (V3-C14, V3-C15), SenderNotAllowed
     ///      for a payer the token's sender policy already refuses (V3-C35, V3-C36) and SenderCannotReceive for one
     ///      its receiver policy refuses, since every way back pays the payer (V3-C36); ServerOkExpired,
-    ///      ServerOkWindowTooLong or BadServerOk (V3-C17), which a stopped approver does not cause (V3-C80);
+    ///      ServerOkWindowTooLong or BadServerOk (V3-C17), which a stopped approver does not cause (V3-C80), and
+    ///      BadServerOk too when the token now trades in another pool than the one the serverOk was signed for;
     ///      PayerNotCaller when payment is empty and the caller is not the payer (V3-C14); USDC's own error for a
-    ///      bad, used or expired authorization (V3-C16); the router's own error for too little out;
-    ///      TooLittleReceived when the vault's measured stock gain is below minStockOut (V3-C3, V3-C20);
-    ///      PayInBalanceMoved when the vault's USDC does not end where it began (V3-C19); the token's error or
-    ///      TransferFailed on the remainder; ZeroAmount when the stock received is less than one unit per slot;
-    ///      RuleGasTooLow when the caller left too little gas for a token, Policy Registry or factory rule read
-    ///      to get its full RULE_READ_GAS. Emits GiftCreated and GiftBought, whose amountIn is the USDC actually
-    ///      spent after any unspent part went back to the payer.
+    ///      bad, used or expired authorization, or one signed for another pool (V3-C16); the router's own error for
+    ///      too little out; TooLittleReceived when the vault's measured stock gain is below minStockOut (V3-C3,
+    ///      V3-C20); PayInBalanceMoved when the vault's USDC does not end where it began (V3-C19); the token's error,
+    ///      TransferFailed or PayoutMismatch on the remainder (V3-C1); ZeroAmount when the stock received is less
+    ///      than one unit per slot; RuleGasTooLow when the caller left too little gas for a token, Policy Registry
+    ///      or factory rule read to get its full RULE_READ_GAS. Emits GiftCreated and GiftBought, whose amountIn is
+    ///      the USDC actually spent after any unspent part went back to the payer.
     function buyAndGift(
         GiftTerms calldata t,
         bytes calldata note,
@@ -197,7 +198,8 @@ contract B20GiftVault is GiftEscrow {
     ///         (V3-C7).
     /// @param token A listed token.
     /// @dev Only the owner. Reverts NotListed. Forgets the token's tick spacing, so listing it again names its pool
-    ///      afresh. Emits TokenDelisted.
+    ///      afresh, and listing it at another spacing changes poolRoute, which kills every order signed for the old
+    ///      pool. Emits TokenDelisted.
     function delistToken(address token) external nonReentrant onlyOwner {
         _delist(token);
         delete _tickSpacing[token];
@@ -210,20 +212,35 @@ contract B20GiftVault is GiftEscrow {
         return _tickSpacing[token];
     }
 
+    /// @notice The route a purchase of `token` is signed for: the hash of the tick spacing that names its listed Aero
+    ///         USDC pool (V3-C16, V3-C17, V3-C21). ServerOk and the payer's USDC nonce both carry it, so an order
+    ///         signed before the owner points the token at another pool fails instead of trading there.
+    /// @param token The token to read.
+    /// @return keccak256(abi.encode(tickSpacingOf(token))). For a token that is not listed it is the hash of zero,
+    ///         which no purchase reaches, because creation refuses an unlisted token first.
+    /// @dev The spacing, not the pool address, because the spacing is what the router is handed, and Aero keeps
+    ///      one pool per pair and spacing, checked at listing.
+    function poolRoute(address token) public view returns (bytes32) {
+        return keccak256(abi.encode(_tickSpacing[token]));
+    }
+
     /// @notice The USDC authorization nonce a payer signs for one purchase (V3-C16). The vault builds it from every
     ///         term that shapes the result and never reads it from call data, so changing any of them, or replaying
     ///         the signature on another chain or vault, breaks the payer's signature.
     /// @param terms termsHash of the gift being bought, which carries the single-use claim key.
     /// @param amountIn USDC to spend, in 6-decimal units.
     /// @param minStockOut The least stock the payer accepts, in raw units.
+    /// @param route poolRoute of the gift's token, so a payment signed for one pool cannot pay for a trade in another.
     /// @param deadline The purchase deadline, also the authorization's validBefore.
-    /// @return keccak256(abi.encode(BUY_TAG, chain id, this vault, terms, amountIn, minStockOut, deadline)).
-    function buyNonce(bytes32 terms, uint256 amountIn, uint256 minStockOut, uint64 deadline)
+    /// @return keccak256(abi.encode(BUY_TAG, chain id, this vault, terms, amountIn, minStockOut, route, deadline)).
+    function buyNonce(bytes32 terms, uint256 amountIn, uint256 minStockOut, bytes32 route, uint64 deadline)
         public
         view
         returns (bytes32)
     {
-        return keccak256(abi.encode(BUY_TAG, block.chainid, address(this), terms, amountIn, minStockOut, deadline));
+        return keccak256(
+            abi.encode(BUY_TAG, block.chainid, address(this), terms, amountIn, minStockOut, route, deadline)
+        );
     }
 
     /// @notice The share count one slot stands for today, from the token's own multiplier after splits and
@@ -237,8 +254,10 @@ contract B20GiftVault is GiftEscrow {
         return IB20Asset(gift.token).toUIAmount(gift.amountPerSlot);
     }
 
-    /// @dev V3-C9, C10, C14, C15, C17, C20, C36, C37: every check that needs no outside call that moves value.
-    ///      A stopped approver still passes _checkServerOk, because a stop shuts claims only (V3-C80).
+    /// @dev V3-C9, C10, C14, C15, C17, C20, C21, C36, C37: every check that needs no outside call that moves value.
+    ///      A stopped approver still passes _checkServerOk, because a stop shuts claims only (V3-C80). The route is
+    ///      read after _checkTerms has refused an unlisted token, and the shared guard keeps the listing from
+    ///      changing before _pull and _swap read it again.
     function _checkBuy(
         GiftTerms calldata t,
         bytes calldata note,
@@ -251,7 +270,7 @@ contract B20GiftVault is GiftEscrow {
         if (b.minStockOut == 0) revert ZeroMinStockOut();
         _checkTerms(t, note, keyProof, b.payer);
         terms = termsHash(t, note);
-        _checkServerOk(b.payer, terms, b.amountIn, b.minStockOut, bytes32(0), b.deadline, serverOk);
+        _checkServerOk(b.payer, terms, b.amountIn, b.minStockOut, poolRoute(t.token), b.deadline, serverOk);
     }
 
     /// @dev V3-C3, C18 to C21. Pulls the payer's USDC, swaps all of it for `token`, and returns the stock that
@@ -265,7 +284,7 @@ contract B20GiftVault is GiftEscrow {
         uint256 usdcBefore = usdc.balanceOf(address(this));
         uint256 stockBefore = stock.balanceOf(address(this));
 
-        _pull(b, terms, payment);
+        _pull(token, b, terms, payment);
         _swap(token, b);
 
         // The router's amountOut is the pool's arithmetic; only the balance says what the vault can pay out.
@@ -275,7 +294,7 @@ contract B20GiftVault is GiftEscrow {
     }
 
     /// @dev V3-C14, V3-C16, V3-C78, V3-C85. Tokens come in only from the payer, for exactly amountIn.
-    function _pull(Buy calldata b, bytes32 terms, bytes calldata payment) private {
+    function _pull(address token, Buy calldata b, bytes32 terms, bytes calldata payment) private {
         if (payment.length == 0) {
             // The batch path. Only the caller's own allowance is ever spent, so nobody can buy with an approval
             // someone else gave the vault.
@@ -285,14 +304,9 @@ contract B20GiftVault is GiftEscrow {
             // The relayed path. USDC refuses receiveWithAuthorization from anyone but the payee, so a stranger who
             // copies the signature out of a pending transaction cannot spend it first, which permit and
             // transferWithAuthorization would allow.
+            bytes32 nonce = buyNonce(terms, b.amountIn, b.minStockOut, poolRoute(token), b.deadline);
             IUSDCReceiveWithAuthorization(USDC).receiveWithAuthorization(
-                b.payer,
-                address(this),
-                b.amountIn,
-                0,
-                b.deadline,
-                buyNonce(terms, b.amountIn, b.minStockOut, b.deadline),
-                payment
+                b.payer, address(this), b.amountIn, 0, b.deadline, nonce, payment
             );
         }
     }
@@ -335,7 +349,7 @@ contract B20GiftVault is GiftEscrow {
         if (usdcAfter != usdcBefore) revert PayInBalanceMoved(usdcBefore, usdcAfter);
     }
 
-    /// @dev V3-C3. Splits what arrived into equal slots, pays the remainder to the payer and records the gift.
+    /// @dev V3-C1, V3-C3. Splits what arrived into equal slots, pays the remainder to the payer and records the gift.
     function _recordBuy(
         GiftTerms calldata t,
         bytes calldata note,
@@ -346,8 +360,9 @@ contract B20GiftVault is GiftEscrow {
         uint256 amountPerSlot = received / t.slots;
         uint256 remainder = received % t.slots;
         // Paid before _record, so the memo is the id _record is about to hand out. The shared guard keeps any other
-        // gift from taking that id in between.
-        if (remainder != 0) _pay(t.token, b.payer, remainder, nextGiftId);
+        // gift from taking that id in between. Measured like every other payout, so a token that takes more than
+        // the remainder cannot leave the new gift short of what _record is about to owe it.
+        if (remainder != 0) _payExact(t.token, b.payer, remainder, nextGiftId);
         giftId = _record(t, note, b.payer, amountPerSlot);
         // The swap and the remainder ran under the one shared guard, so nothing could re-enter to reorder or fake
         // this log.

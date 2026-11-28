@@ -1,14 +1,14 @@
 {
-  "buyNonce": "0xe10f3fa0d0a7fc628d5fce1dd9548e79c9665f0ed31c03420338d0b6f018a73b",
-  "buyNonceFormula": "keccak256(abi.encode(keccak256(\"Moi.buy.v3\"), chainId, vault, termsHash, amountIn, minStockOut, uint64 deadline))",
+  "buyNonce": "0xb92f659a44ee69fa5e575c85e5cb030b8ccff1e85b9232a8d83f47d81e1ea60e",
+  "buyNonceFormula": "keccak256(abi.encode(keccak256(\"Moi.buy.v3\"), chainId, vault, termsHash, amountIn, minStockOut, bytes32 route, uint64 deadline))",
   "chainId": "8453",
   "digests": {
-    "approval": "0xf45397a7eaf553a8024ac52ae07f608b3887020237d07f231d90ab0dd228773e",
+    "approval": "0x795b5fc959c0d2edbf510c64819ea4e8b381372ddceb74cc4e8a52d861ff16d2",
     "claim": "0x755f2204faaff0c5638b35cca8dce8b158046e18177846904f66bb37a74e702a",
     "decline": "0x26abcd9d79fddb4465a292f08cbcbbc5c6d7242fc00de4c4e0e83d2a3a2b941d",
     "keyProof": "0xf43aceb127511d0119addf959470f9d75197b9def569ff88a1728023f0046547",
-    "receiveWithAuthorization": "0x78a689a90fa95416398ec6ab96d12fe079c169848f866cf5007e525a83845c01",
-    "serverOk": "0xe7671305db7c49634bbd3f03b3f161007595fc341a1c14b63ea98c095ef2d9b4"
+    "receiveWithAuthorization": "0xace6b3d73a1882928b7a6f69b1a16c0faa31ca69777a55507a78277083352485",
+    "serverOk": "0x0d9f3b85afe4c242a3e42e7703174392e0a4496c83731724f039e9fbf8d6f7c3"
   },
   "domains": {
     "moi": {
@@ -29,6 +29,7 @@
   "inputs": {
     "amountIn": "5000000",
     "approvalDeadline": "1795000600",
+    "approvalEpoch": "3",
     "deadline": "1795000300",
     "giftId": "42",
     "minStockOut": "3300000",
@@ -36,7 +37,7 @@
     "noteHash": "0x4e681b2034e9cc7cc94a1d952b2a3521673469bad723045fe2b0248b2ff6cc7a",
     "payer": "0x0376AAc07Ad725E01357B1725B5ceC61aE10473c",
     "recipient": "0x2FbE5d18a830ABF220ccf3c4E74253Ef91496B41",
-    "route": "0x0000000000000000000000000000000000000000000000000000000000000000",
+    "route": "0xc65a7bb8d6351c1cf70c95a316cc6a92839c986682d98bc35f958f4883f9d2a8",
     "terms": {
       "claimKey": "0x35b1Ba3B702f9986CF4B7c471Aa1D528409Db1A4",
       "expiry": "1795604800",
@@ -46,8 +47,10 @@
       "slots": "3",
       "token": "0xb20000000000000000000078ee7ce2fE4908108C"
     },
+    "tickSpacing": "10",
     "validAfter": "0"
   },
+  "poolRouteFormula": "keccak256(abi.encode(int24 tickSpacing))",
   "publicTestKeys": {
     "approver": {
       "address": "0xdF783e56F17E5dF0913cdDd007083ac4E441547a",
@@ -69,7 +72,7 @@
   },
   "signatures": {
     "approval": {
-      "signature": "0x94aa6b9de821877950b859d8de0fa19c8318db0c7f53089a9bd5ab3364d3cb131efc073f07b1da93fc14ce009d76466d7edc63ff898ef3d127e13f90cd4474071c",
+      "signature": "0x712491cbc1ac9efc3b66cd8c8a129920c9bb9ab0b2c11bceb97db14bf10b434b307d25ba8a45d380fb58d3bef35e52ba0e14e3b0d7439cbdbe908e200ab8b3e01b",
       "signer": "0xdF783e56F17E5dF0913cdDd007083ac4E441547a"
     },
     "claim": {
@@ -85,17 +88,17 @@
       "signer": "0x35b1Ba3B702f9986CF4B7c471Aa1D528409Db1A4"
     },
     "receiveWithAuthorization": {
-      "signature": "0x41ae9a09fa7522e79378b77aa92fc46a1da70281f39995adbf9ba3696cbcffde24b48745fc40225656d5be17a5c16095cbd20e3db3b1c6d7092e833b9e71321b1c",
+      "signature": "0x7b330e59f3181f661c9542ec5627f52eab3bf75628e45db0c8120d3ba8e5eebc4b59bc30a4dddf7bcd0fee1b2b7a8f1e33232bdf220c526a39fd1209365a3e6a1b",
       "signer": "0x0376AAc07Ad725E01357B1725B5ceC61aE10473c"
     },
     "serverOk": {
-      "signature": "0xec624941ff5dc3e8142cdff18b53ee5880e5611a70cdcc8424fe9ccd20691c6d179553dfb708c4f1f9c96cc31f9cd1e2f174d81530d2bcc30ae3e1768ff6d08b1b",
+      "signature": "0xa7fb15a6efbe2201271bf324ada11b354683558e156ce81ce6dcfe8c5367838a713e627bde8b9a578755757d5aae89e02e11e151b1b9f183348bb472300303db1c",
       "signer": "0xdF783e56F17E5dF0913cdDd007083ac4E441547a"
     }
   },
   "termsHash": "0x4ea0dd9f06ec5df41c979cedae3ced7c2b4174d0ef1a9463f07edfae1d65196e",
   "typeStrings": {
-    "Approval": "Approval(uint256 giftId,address recipient,uint64 deadline)",
+    "Approval": "Approval(uint256 giftId,address recipient,uint64 deadline,uint64 epoch)",
     "Claim": "Claim(uint256 giftId,address recipient)",
     "Decline": "Decline(uint256 giftId)",
     "EIP712Domain": "EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)",

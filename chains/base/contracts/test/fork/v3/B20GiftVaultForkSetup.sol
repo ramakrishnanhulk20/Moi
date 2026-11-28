@@ -158,8 +158,13 @@ abstract contract B20GiftVaultForkSetup is Test {
     function _signServerOk(Order memory o, uint256 signerPk) internal view {
         bytes32 terms = vault.termsHash(o.t, o.note);
         o.serverOk = _sign(
-            signerPk, vault.serverOkDigest(o.b.payer, terms, o.b.amountIn, o.b.minStockOut, bytes32(0), o.b.deadline)
+            signerPk, vault.serverOkDigest(o.b.payer, terms, o.b.amountIn, o.b.minStockOut, _route(o), o.b.deadline)
         );
+    }
+
+    /// @dev The documented route, hashed here from the spacing the vault lists for the order's token.
+    function _route(Order memory o) internal view returns (bytes32) {
+        return keccak256(abi.encode(vault.tickSpacingOf(o.t.token)));
     }
 
     /// @dev Built here from the documented formula rather than read from the vault, so a payment that goes through
@@ -173,6 +178,7 @@ abstract contract B20GiftVaultForkSetup is Test {
                 vault.termsHash(o.t, o.note),
                 o.b.amountIn,
                 o.b.minStockOut,
+                _route(o),
                 o.b.deadline
             )
         );
@@ -264,7 +270,7 @@ abstract contract B20GiftVaultForkSetup is Test {
         returns (bytes memory keySig, bytes memory approval)
     {
         keySig = _sign(keyPk, vault.claimDigest(giftId, recipient));
-        approval = _sign(APPROVER_PK, vault.approvalDigest(giftId, recipient, deadline));
+        approval = _sign(APPROVER_PK, vault.approvalDigest(giftId, recipient, deadline, vault.approvalEpoch()));
     }
 
     /// @dev Submitted by the relayer, as Moi's server does.
