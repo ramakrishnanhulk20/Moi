@@ -120,7 +120,7 @@ contract DeployB20GiftVaultForkTest is Test {
     function test_ownerAndApproverAsGiven() public view {
         assertEq(script.PINNED_OWNER(), PINNED_OWNER);
         assertEq(vault.owner(), owner);
-        assertEq(vault.approvalEpoch(), 0, "no stop yet, so approvals are signed for epoch 0");
+        assertEq(vault.approvalEpoch(), 0, "no stop and no approver change yet, so approvals are signed for epoch 0");
         assertEq(vault.pendingOwner(), address(0), "no ownership transfer waiting");
         assertEq(vault.approver(), approver);
         (address next, uint64 effectiveAt) = vault.pendingApprover();
@@ -291,7 +291,8 @@ contract DeployB20GiftVaultForkTest is Test {
         script.readBack(address(vault));
         vm.clearMockedCalls();
 
-        // A stop moves the approval epoch for good, even once the same approver is back in effect.
+        // A stop moves the approval epoch for good, and the same approver coming back starts a new term that moves it
+        // again, so a vault that looks fresh in every other field is still refused.
         vm.startPrank(owner);
         vault.stopApprover();
         vault.scheduleApprover(approver);
@@ -299,7 +300,7 @@ contract DeployB20GiftVaultForkTest is Test {
         vm.warp(block.timestamp + vault.APPROVER_DELAY());
         assertFalse(vault.approverStopped());
         assertEq(vault.approver(), approver);
-        assertEq(vault.approvalEpoch(), 1);
+        assertEq(vault.approvalEpoch(), 2);
         vm.expectRevert(abi.encodeWithSelector(DeployB20GiftVault.DeployedVaultMismatch.selector, "approvalEpoch"));
         script.readBack(address(vault));
     }

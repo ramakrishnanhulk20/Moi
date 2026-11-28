@@ -2,8 +2,8 @@
 pragma solidity 0.8.30;
 
 // B20GiftVault unit tests: listing with a pool, both ways to pay for a purchase, the serverOk and USDC nonce
-// bindings (the listed pool included), the swap's money checks, the Base token hooks, and every exit of a bought
-// gift paying with its memo.
+// bindings (the listed pool included), the swap's money checks, the Base token hooks, every exit of a bought gift
+// paying with its memo, and one Base claim under the core's approver term rule.
 // Runs with FOUNDRY_PROFILE=unit on base-std's B20 mocks and the stand-ins in Mocks.sol (see B20GiftVaultSetup).
 // Does NOT cover: the real USDC, Aero router, pool, fee hook and factory, or Base's B20 precompiles and Denim
 // rules (the fork tests in the next work order do); mainnet gas; GiftEscrow rules that do not depend on the Base
@@ -522,6 +522,53 @@ contract B20GiftVaultTest is B20GiftVaultSetup {
         _expectBuyRevert(o, payer, abi.encodePacked(GiftEscrow.BadServerOk.selector));
         _signServerOk(o, vault, NEXT_APPROVER_PK);
         _submit(o, payer);
+    }
+
+    /// @dev The core's approver term rule (V3-C13, V3-C80) run through a Base claim of a bought gift. Approver A signs
+    ///      in its first term for a deadline still live once A is back after a change to B, so only the epoch stands
+    ///      in its way. A's approval for its new term, same key, recipient and deadline, then pays the slot with the
+    ///      gift id as the memo, so the old epoch is the one thing the first approval was refused for.
+    function test_claim_anApprovalSignedByADiesAfterAChangeToBAndBackToA() public {
+        (uint256 giftId, uint256 keyPk) = _buyPersonal();
+        uint64 delay = vault.APPROVER_DELAY();
+        uint64 backToA = uint64(block.timestamp) + 2 * delay;
+        uint64 deadline = backToA + 5 minutes;
+        uint64 firstTerm = vault.approvalEpoch();
+        assertEq(firstTerm, 0);
+        bytes memory keySig = _sign(keyPk, vault.claimDigest(giftId, friend));
+        bytes memory stale = _sign(APPROVER_PK, vault.approvalDigest(giftId, friend, deadline, firstTerm));
+
+        vm.prank(owner);
+        vault.scheduleApprover(nextApprover);
+        vm.warp(block.timestamp + delay);
+        assertEq(vault.approver(), nextApprover);
+        assertEq(vault.approvalEpoch(), firstTerm + 1);
+        vm.prank(owner);
+        vault.scheduleApprover(approverAddr);
+        vm.warp(backToA);
+        assertEq(vault.approver(), approverAddr);
+        assertEq(vault.approvalEpoch(), firstTerm + 2);
+
+        vm.expectRevert(GiftEscrow.BadApproval.selector);
+        vm.prank(relayer);
+        vault.claim(giftId, friend, keySig, stale, deadline);
+        assertEq(uint8(_state(giftId)), uint8(GiftEscrow.State.Open));
+        assertFalse(vault.hasClaimed(giftId, friend));
+        assertEq(IB20(stock).balanceOf(friend), 0);
+
+        bytes memory fresh = _sign(APPROVER_PK, vault.approvalDigest(giftId, friend, deadline, vault.approvalEpoch()));
+        vm.expectEmit(address(vault));
+        emit GiftEscrow.ApproverChanged(nextApprover, approverAddr, false);
+        vm.expectEmit(address(vault));
+        emit GiftEscrow.GiftClaimed(giftId, friend, relayer, STOCK_OUT, 1);
+        vm.expectEmit(stock);
+        emit IB20.Transfer(address(vault), friend, STOCK_OUT);
+        vm.expectEmit(stock);
+        emit IB20.Memo(address(vault), bytes32(giftId));
+        vm.prank(relayer);
+        vault.claim(giftId, friend, keySig, fresh, deadline);
+        assertEq(IB20(stock).balanceOf(friend), STOCK_OUT);
+        assertEq(uint8(_state(giftId)), uint8(GiftEscrow.State.Claimed));
     }
 
     function test_buyAndGift_refusesZeroPayerZeroAmountAndZeroMinimum() public {
