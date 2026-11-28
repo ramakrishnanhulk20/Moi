@@ -82,21 +82,34 @@ contract B20GiftVaultTest is B20GiftVaultSetup {
         assertEq(fresh.BUY_TAG(), keccak256("Moi.buy.v3"));
     }
 
+    /// @dev An external call, so vm.expectRevert covers this deploy alone. Forge's dynamic test linking runs a bare
+    ///      `new` of a src contract in a test as a cheatcode, and an expected revert there ends the whole test at the
+    ///      first refusal, passing, with every line after it skipped.
+    function deployVault(
+        address initialOwner,
+        address initialApprover,
+        uint64 serviceEnd_,
+        address[] calldata tokens,
+        int24[] calldata spacings
+    ) external returns (B20GiftVault) {
+        return new B20GiftVault(initialOwner, initialApprover, serviceEnd_, tokens, spacings);
+    }
+
     function test_constructor_refusesMismatchedListsAndBadEntries() public {
         address[] memory one = new address[](1);
         one[0] = stock;
         int24[] memory none = new int24[](0);
         vm.expectRevert(B20GiftVault.LengthMismatch.selector);
-        new B20GiftVault(owner, approverAddr, SERVICE_END, one, none);
+        this.deployVault(owner, approverAddr, SERVICE_END, one, none);
 
         int24[] memory zero = new int24[](1);
         vm.expectRevert(B20GiftVault.BadTickSpacing.selector);
-        new B20GiftVault(owner, approverAddr, SERVICE_END, one, zero);
+        this.deployVault(owner, approverAddr, SERVICE_END, one, zero);
 
         int24[] memory unpooled = new int24[](1);
         unpooled[0] = OTHER_TICK_SPACING;
         vm.expectRevert(B20GiftVault.NoPool.selector);
-        new B20GiftVault(owner, approverAddr, SERVICE_END, one, unpooled);
+        this.deployVault(owner, approverAddr, SERVICE_END, one, unpooled);
 
         address[] memory dollar = new address[](1);
         dollar[0] = USDC;
@@ -104,14 +117,42 @@ contract B20GiftVaultTest is B20GiftVaultSetup {
         spacing[0] = TICK_SPACING;
         clFactory.setPool(USDC, USDC, TICK_SPACING, pool);
         vm.expectRevert(GiftEscrow.NotStockToken.selector);
-        new B20GiftVault(owner, approverAddr, SERVICE_END, dollar, spacing);
+        this.deployVault(owner, approverAddr, SERVICE_END, dollar, spacing);
 
         vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableInvalidOwner.selector, address(0)));
-        new B20GiftVault(address(0), approverAddr, SERVICE_END, one, spacing);
+        this.deployVault(address(0), approverAddr, SERVICE_END, one, spacing);
         vm.expectRevert(GiftEscrow.ZeroAddress.selector);
-        new B20GiftVault(owner, address(0), SERVICE_END, one, spacing);
+        this.deployVault(owner, address(0), SERVICE_END, one, spacing);
         vm.expectRevert(GiftEscrow.ServiceEndInPast.selector);
-        new B20GiftVault(owner, approverAddr, uint64(block.timestamp), one, spacing);
+        this.deployVault(owner, approverAddr, uint64(block.timestamp), one, spacing);
+
+        B20GiftVault fresh = this.deployVault(owner, approverAddr, SERVICE_END, one, spacing);
+        assertEq(fresh.listedTokens().length, 1, "every refusal above was checked, and the good entries deploy");
+    }
+
+    /// @dev Written only by the last line of runTwoDeployRefusals. A refusal that cut that call short rolls the
+    ///      write back with the rest of the call, so the probe reads zero.
+    uint256 internal deployRefusalsPassed;
+
+    /// @dev Two deployment refusals in a row through deployVault, then the sentinel. It runs as its own call because
+    ///      an expected revert that ends a call early still lets that call pass: only a check in the caller sees it.
+    function runTwoDeployRefusals() external {
+        address[] memory one = new address[](1);
+        one[0] = stock;
+        int24[] memory spacing = new int24[](1);
+        spacing[0] = TICK_SPACING;
+        vm.expectRevert(B20GiftVault.LengthMismatch.selector);
+        this.deployVault(owner, approverAddr, SERVICE_END, one, new int24[](0));
+        vm.expectRevert(GiftEscrow.ServiceEndInPast.selector);
+        this.deployVault(owner, approverAddr, uint64(block.timestamp), one, spacing);
+        deployRefusalsPassed = 2;
+    }
+
+    /// @dev Guards the deployVault pattern the constructor tests rely on. If either refusal ended the run early, as a
+    ///      bare `new` of a src contract does under dynamic test linking, the sentinel was never written.
+    function test_probe_twoDeployRefusalsInARowLetTheLinesAfterThemRun() public {
+        this.runTwoDeployRefusals();
+        assertEq(deployRefusalsPassed, 2, "a deployment refusal ended the run before the lines after it");
     }
 
     function test_listToken_namesThePoolAndPurchasesTradeInIt() public {

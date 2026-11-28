@@ -77,6 +77,27 @@ contract BStockGiftVaultTest is BStockVaultSetup {
         this.deployVault(bytes32(0), new address[](0));
     }
 
+    /// @dev Written only by the last line of runTwoDeployRefusals. A refusal that cut that call short rolls the
+    ///      write back with the rest of the call, so the probe reads zero.
+    uint256 internal deployRefusalsPassed;
+
+    /// @dev Two deployment refusals in a row through deployVault, then the sentinel. It runs as its own call because
+    ///      an expected revert that ends a call early still lets that call pass: only a check in the caller sees it.
+    function runTwoDeployRefusals() external {
+        vm.expectRevert(BStockGiftVault.ZeroCodehash.selector);
+        this.deployVault(bytes32(0), new address[](0));
+        vm.expectRevert(GiftEscrow.NotStockToken.selector);
+        this.deployVault(_stockCodehash(), _pair(address(stock), USDT));
+        deployRefusalsPassed = 2;
+    }
+
+    /// @dev Guards the deployVault pattern the constructor tests rely on. If either refusal ended the run early, as a
+    ///      bare `new` of a src contract does under dynamic test linking, the sentinel was never written.
+    function test_probe_twoDeployRefusalsInARowLetTheLinesAfterThemRun() public {
+        this.runTwoDeployRefusals();
+        assertEq(deployRefusalsPassed, 2, "a deployment refusal ended the run before the lines after it");
+    }
+
     /// @dev V3-C37: the pay-in coin is refused by address, even if it ever answered like a bStock.
     function test_listToken_refusesUsdtEvenIfItAnswersLikeAStock() public {
         vm.etch(USDT, address(stock).code);

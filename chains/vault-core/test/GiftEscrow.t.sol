@@ -97,6 +97,37 @@ contract GiftEscrowTest is EscrowSetup {
         new TestEscrow(owner, approverAddr, SERVICE_END, tokens);
     }
 
+    /// @dev An external call, so vm.expectRevert covers this deploy alone. The bare `new TestEscrow` above is safe
+    ///      only because TestEscrow lives in test/: forge's dynamic test linking runs a bare `new` of a src contract
+    ///      as a cheatcode, and an expected revert there ends the whole test at the first refusal, passing.
+    function deployEscrow(address initialOwner, address initialApprover, uint64 serviceEnd_, address[] calldata tokens)
+        external
+        returns (TestEscrow)
+    {
+        return new TestEscrow(initialOwner, initialApprover, serviceEnd_, tokens);
+    }
+
+    /// @dev Written only by the last line of runTwoDeployRefusals. A refusal that cut that call short rolls the
+    ///      write back with the rest of the call, so the probe reads zero.
+    uint256 internal deployRefusalsPassed;
+
+    /// @dev Two deployment refusals in a row through deployEscrow, then the sentinel. It runs as its own call because
+    ///      an expected revert that ends a call early still lets that call pass: only a check in the caller sees it.
+    function runTwoDeployRefusals() external {
+        vm.expectRevert(GiftEscrow.ZeroAddress.selector);
+        this.deployEscrow(owner, address(0), SERVICE_END, new address[](0));
+        vm.expectRevert(GiftEscrow.ServiceEndInPast.selector);
+        this.deployEscrow(owner, approverAddr, uint64(block.timestamp), new address[](0));
+        deployRefusalsPassed = 2;
+    }
+
+    /// @dev Guards the deployEscrow pattern. If either refusal ended the run early, as a bare `new` of a src contract
+    ///      does under dynamic test linking, the sentinel was never written.
+    function test_probe_twoDeployRefusalsInARowLetTheLinesAfterThemRun() public {
+        this.runTwoDeployRefusals();
+        assertEq(deployRefusalsPassed, 2, "a deployment refusal ended the run before the lines after it");
+    }
+
     function test_domain_isMoiVersion3OnThisChainAndVault() public view {
         (, string memory name, string memory version, uint256 chainId, address verifyingContract,,) =
             escrow.eip712Domain();
