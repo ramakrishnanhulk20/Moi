@@ -184,7 +184,7 @@ abstract contract BStockVaultSetup is Test {
     {
         deadline = uint64(block.timestamp) + 5 minutes;
         keySig = _sign(keyPk, vault.claimDigest(giftId, recipient));
-        approval = _sign(APPROVER_PK, vault.approvalDigest(giftId, recipient, deadline));
+        approval = _sign(APPROVER_PK, vault.approvalDigest(giftId, recipient, deadline, vault.approvalEpoch()));
     }
 
     function _claim(uint256 giftId, uint256 keyPk, address recipient) internal {

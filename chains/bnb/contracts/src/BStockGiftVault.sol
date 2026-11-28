@@ -78,8 +78,9 @@ interface IPermit2 {
 ///         GiftEscrow rules. buyAndGift buys the stock with the sender's USDT through Binance's trading contract and
 ///         records the gift in the same call. That trading contract has no published source and one key can
 ///         replace its code, so the vault treats it as hostile: a purchase goes through only if the vault's USDT
-///         ends where it began, at least the sender's minimum of the gift's stock arrived, and no other listed
-///         token the vault holds went down.
+///         ends where it began, at least the sender's minimum of the gift's stock arrived, and no other token that
+///         open gifts are owed went down. Every owed token is watched, listed or delisted; the only one left out is
+///         a token whose balance already cannot be read before the trade, since no gift in it can pay out anyway.
 /// @dev Rule numbers V3-C1 to V3-C85 point to the version 3 threat model, sections C and E. Amounts are raw token
 ///      units. No fee, no upgrade.
 contract BStockGiftVault is GiftEscrow {
@@ -176,13 +177,16 @@ contract BStockGiftVault is GiftEscrow {
     ///      BadTradeCall for call data shorter than 4 bytes or with another selector; every _checkTerms error;
     ///      RuleGasTooLow when the caller left too little gas for a token rule read to get its full RULE_READ_GAS;
     ///      ServerOkExpired, ServerOkWindowTooLong or BadServerOk; PayerNotCaller; the token's or Permit2's own
-    ///      error for a failed pull; TradeFailed when the trading contract reverts; UsdtNotRestored when more USDT
-    ///      came back than was paid in or, after any unspent USDT went back to the payer, the vault's USDT is not
-    ///      where it began (V3-C19); StockShort when the gift's token rose by less than b.minStockOut (V3-C20);
-    ///      OtherTokenMoved(token) when another token open gifts are owed fell (V3-C21); ZeroAmount when the stock
-    ///      received is less than one unit per slot (V3-C3); or a transfer error while returning unspent USDT or the
-    ///      remainder. The trading contract is approved for exactly b.amountIn and back to zero before any check
-    ///      (V3-C18). Emits GiftCreated, then GiftBought, whose amountIn is the USDT actually spent.
+    ///      error for a failed pull; BalanceReadGasTooLow when too little gas is left to read an owed token's
+    ///      balance with its full BALANCE_READ_GAS; TradeFailed when the trading contract reverts; UsdtNotRestored
+    ///      when more USDT came back than was paid in or, after any unspent USDT went back to the payer, the vault's
+    ///      USDT is not where it began (V3-C19); StockShort when the gift's token rose by less than b.minStockOut
+    ///      (V3-C20); OtherTokenMoved(token) when another token open gifts are owed, readable before the trade, fell
+    ///      or can no longer be read (V3-C21); ZeroAmount when the stock received is less than one unit per slot
+    ///      (V3-C3); PayoutMismatch(token) unless the vault's stock fell by exactly the remainder sent back (V3-C1);
+    ///      or a transfer error while returning unspent USDT or the remainder. The trading contract is approved for
+    ///      exactly b.amountIn and back to zero before any check (V3-C18). Emits GiftCreated, then GiftBought, whose
+    ///      amountIn is the USDT actually spent.
     function buyAndGift(
         GiftTerms calldata t,
         bytes calldata note,
@@ -220,19 +224,31 @@ contract BStockGiftVault is GiftEscrow {
         return _compliant(token, sender);
     }
 
+    /// @dev checkIsCompliant(token, user) is one rule that covers a user both sending and receiving the token, and
+    ///      _senderAllowed has just asked it about this sender in the same creation check, so asking again would
+    ///      only repeat the read (V3-C35, V3-C36).
+    function _senderCanReceive(address, address) internal pure override returns (bool) {
+        return true;
+    }
+
     /// @dev The vault is the receiver at creation and the sender and caller at payout, so one compliance check on
     ///      its own address covers every role (V3-C36).
     function _vaultCanHoldAndSend(address token) internal view override returns (bool) {
         return _compliant(token, address(this)) && !_paused(token);
     }
 
-    /// @dev V3-C24, chain part. A stock, the pay-in coin, the trading contract or Permit2 holding a slot would
-    ///      strand it for good. Stocks are refused by the chain's own stock test rather than the list, so a delisted
-    ///      bStock that gifts still owe, or one never listed here, is refused too. It does not cover any other
-    ///      address that cannot use the stock, such as the old vault, nor a stock whose compliance getter has
-    ///      stopped answering within RULE_READ_GAS, which the test then reads as not a stock.
+    /// @dev V3-C24, chain part. A stock, the pay-in coin, the trading contract, Permit2, or a compliance or pause
+    ///      contract a stock names, holding a slot would strand it for good: each can receive a bStock and none can
+    ///      send it on. Stocks are refused by the chain's own stock test rather than the list, so a delisted bStock
+    ///      that gifts still owe, or one never listed here, is refused too. This hook is not told which gift is being
+    ///      claimed, so the rule contracts refused are the ones every listed token and every token open gifts are
+    ///      owed names at this block. An address without code can be none of these, so a plain wallet costs one
+    ///      code-size read. It does not cover any other address that cannot use the stock, such as the old vault,
+    ///      nor a stock or rule contract behind a getter that has stopped answering within RULE_READ_GAS.
     function _refusedRecipient(address account) internal view override returns (bool) {
-        return account == USDT || account == TRADER || account == PERMIT2 || _isStockToken(account);
+        if (account == USDT || account == TRADER || account == PERMIT2) return true;
+        if (account.code.length == 0) return false;
+        return _isStockToken(account) || _isRuleContract(account);
     }
 
     function _isStockToken(address token) internal view override returns (bool) {
@@ -290,12 +306,12 @@ contract BStockGiftVault is GiftEscrow {
         _pull(b, payment, witness);
 
         uint256 stockBefore = IERC20(stock).balanceOf(address(this));
-        address[] memory owed = _owedTokens();
-        uint256[] memory othersBefore = _otherBalances(owed, stock);
+        (address[] memory watched, uint256[] memory othersBefore) = _otherBalances(stock);
 
         // V3-C18: the only allowance the vault ever grants, exact and gone before anything is checked.
         IERC20(USDT).forceApprove(TRADER, b.amountIn);
-        // No return data is copied, so a hostile answer of any size costs the vault nothing.
+        // No return data is copied, so an answer of any size never lands in the vault's memory; the trading
+        // contract pays for its own.
         if (!LowLevelCall.callNoReturn(TRADER, routerCallData)) revert TradeFailed();
         IERC20(USDT).forceApprove(TRADER, 0);
 
@@ -303,7 +319,7 @@ contract BStockGiftVault is GiftEscrow {
         uint256 stockAfter = IERC20(stock).balanceOf(address(this));
         if (stockAfter < stockBefore || stockAfter - stockBefore < b.minStockOut) revert StockShort();
         received = stockAfter - stockBefore;
-        _requireOthersKept(owed, stock, othersBefore);
+        _requireOthersKept(watched, othersBefore);
     }
 
     /// @dev V3-C14: the allowance path pulls only from the caller; the Permit2 path only from the signer, with
@@ -346,8 +362,9 @@ contract BStockGiftVault is GiftEscrow {
         if (usdtAfter != usdtBefore) revert UsdtNotRestored();
     }
 
-    /// @dev Splits what arrived into equal slots, sends the leftover to the payer and records the gift (V3-C3).
-    ///      GiftBought carries the USDT actually spent, as on Base.
+    /// @dev Splits what arrived into equal slots, records the gift, then sends the leftover to the payer through
+    ///      _payExact, so the vault's stock must fall by exactly the remainder (V3-C1, V3-C3). GiftBought carries
+    ///      the USDT actually spent, as on Base.
     function _recordPurchase(
         GiftTerms calldata t,
         bytes calldata note,
@@ -357,41 +374,80 @@ contract BStockGiftVault is GiftEscrow {
     ) private returns (uint256 giftId) {
         uint256 amountPerSlot = received / t.slots;
         uint256 remainder = received % t.slots;
-        if (remainder != 0) IERC20(t.token).safeTransfer(b.payer, remainder);
         giftId = _record(t, note, b.payer, amountPerSlot);
+        if (remainder != 0) _payExact(t.token, b.payer, remainder, giftId);
         // Every call above ran under the one shared guard, so nothing could re-enter to reorder this log.
         // forge-lint: disable-next-line(reentrancy-events)
         emit GiftBought(giftId, b.payer, spent, received, remainder);
     }
 
-    /// @dev The vault's balance of every token open gifts are owed, listed or not, other than `stock`, zero in
-    ///      `stock`'s place. The set cannot change mid-purchase, because every gift function needs the shared guard,
-    ///      and tokens enter it only through a gift in a listed token. With 32 owed tokens a purchase measured
-    ///      785,210 gas against plain stand-in tokens. A cold bStock read through its beacon proxy costs a few
-    ///      thousand more, so with the real trade a purchase stays under 2,000,000 gas, under 3 percent of the
-    ///      70,000,000 gas BSC block limit GiftVault.sol records.
-    function _otherBalances(address[] memory owed, address stock) private view returns (uint256[] memory before) {
+    /// @dev V3-C21. Every token open gifts are owed, listed or not, other than `stock`, whose balance _readBalance
+    ///      can read now, with that balance. A token that cannot be read is left out: no gift in it can pay out
+    ///      anyway, because every payout reads that balance, and the vault grants no allowance on it, so it cannot
+    ///      freeze purchases of other stocks. The set cannot change mid-purchase, because every gift function needs
+    ///      the shared guard, and tokens enter it only through a gift in a listed token. With 32 owed tokens a
+    ///      purchase measured 810,124 gas against plain stand-in tokens. A cold bStock read through its beacon proxy
+    ///      costs a few thousand more, so with the real trade a purchase stays under 2,000,000 gas, under 3 percent
+    ///      of the 70,000,000 gas BSC block limit GiftVault.sol records. GiftEscrow puts a token that spends nearly
+    ///      all of BALANCE_READ_GAS on both reads at about 205,000, so 32 such tokens, which only the owner can
+    ///      list, stay under 10 percent of that block.
+    function _otherBalances(address stock) private view returns (address[] memory watched, uint256[] memory before) {
+        address[] memory owed = _owedTokens();
         uint256 count = owed.length;
+        watched = new address[](count);
         before = new uint256[](count);
+        uint256 n = 0;
         for (uint256 i = 0; i < count; ++i) {
-            if (owed[i] != stock) {
-                // forge-lint: disable-next-line(calls-loop)
-                before[i] = IERC20(owed[i]).balanceOf(address(this));
-            }
+            address token = owed[i];
+            if (token == stock) continue;
+            (bool ok, uint256 balance) = _readBalance(token);
+            if (!ok) continue;
+            watched[n] = token;
+            before[n] = balance;
+            ++n;
+        }
+        // Shortens both arrays to the n entries written; memory past them is never read.
+        assembly ("memory-safe") {
+            mstore(watched, n)
+            mstore(before, n)
         }
     }
 
-    /// @dev V3-C21. Reverts OtherTokenMoved(token) when an owed token other than `stock`, delisted ones included,
-    ///      fell below its balance before the trade. The trading contract holds no allowance on them, so only a
-    ///      power over the token itself could do it; this check makes sure even that cannot pass as a purchase.
-    ///      Tokens no open gift is owed are surplus and not watched.
-    function _requireOthersKept(address[] memory owed, address stock, uint256[] memory before) private view {
-        uint256 count = owed.length;
+    /// @dev V3-C21. Reverts OtherTokenMoved(token) when a watched token fell below its balance before the trade or
+    ///      can no longer be read. The trading contract holds no allowance on them, so only a power over the token
+    ///      itself could do either; this check makes sure even that cannot pass as a purchase. Tokens no open gift
+    ///      is owed are surplus and not watched.
+    function _requireOthersKept(address[] memory watched, uint256[] memory before) private view {
+        uint256 count = watched.length;
         for (uint256 i = 0; i < count; ++i) {
-            address token = owed[i];
-            // forge-lint: disable-next-line(calls-loop, require-revert-in-loop)
-            if (token != stock && IERC20(token).balanceOf(address(this)) < before[i]) revert OtherTokenMoved(token);
+            (bool ok, uint256 balance) = _readBalance(watched[i]);
+            if (!ok || balance < before[i]) revert OtherTokenMoved(watched[i]);
         }
+    }
+
+    /// @dev V3-C24. Whether `account` is the compliance or pause contract that a listed token, or a token open gifts
+    ///      are owed, names now. Each listed token is read once; an owed token that is also listed is not read again.
+    ///      The list holds at most MAX_TOKENS tokens, the owed set grows only as the owner lists new stocks, as
+    ///      _otherBalances notes, and every read is capped at RULE_READ_GAS. On a BNB Chain fork with the nine
+    ///      bStocks listed, a claim to a contract recipient measured 143,134 gas more than one to a plain wallet,
+    ///      which never gets here.
+    function _isRuleContract(address account) private view returns (bool) {
+        // listedTokens() is the only way GiftEscrow shows its list; the call is a static read of this vault.
+        address[] memory listed = this.listedTokens();
+        for (uint256 i = 0; i < listed.length; ++i) {
+            if (_namesAsRules(listed[i], account)) return true;
+        }
+        address[] memory owed = _owedTokens();
+        for (uint256 i = 0; i < owed.length; ++i) {
+            if (!isListed[owed[i]] && _namesAsRules(owed[i], account)) return true;
+        }
+        return false;
+    }
+
+    /// @dev Whether `token`'s compliance or pause getter names `account`, read as _ruleContract reads them.
+    function _namesAsRules(address token, address account) private view returns (bool) {
+        return _ruleContract(token, IBStock.compliance.selector) == account
+            || _ruleContract(token, IBStock.pauseManager.selector) == account;
     }
 
     /// @dev V3-C35, fail closed. True only when the token names a compliance contract with code and that

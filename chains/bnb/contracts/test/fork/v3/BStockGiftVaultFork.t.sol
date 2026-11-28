@@ -27,7 +27,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {ReentrancyGuardTransient} from "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
 import {GiftEscrow} from "@moi/vault-core/GiftEscrow.sol";
 import {BStockGiftVault, IPermit2} from "../../../src/BStockGiftVault.sol";
-import {HostileTrader} from "../../v3/StandIns.sol";
+import {HostileTrader, LookalikeStock, SmartWallet} from "../../v3/StandIns.sol";
 
 /// @dev The parts of Binance's bStock Compliance contract these tests drive.
 interface IRealCompliance {
@@ -217,13 +217,22 @@ contract BStockGiftVaultForkTest is Test {
 
     /// @dev A gift from `holder` in stock it already holds, the "other gifts" every purchase must leave alone.
     function _hold(address token, uint256 amount, uint256 keyPk, uint64 lifetime) internal returns (uint256 giftId) {
-        deal(token, holder, amount);
-        GiftEscrow.GiftTerms memory t = _terms(token, 1, keyPk);
+        giftId = _giftFrom(holder, token, 1, amount, keyPk, lifetime);
+    }
+
+    /// @dev A gift of `slots` slots of `amountPerSlot` from `from`, in stock dealt to it first.
+    function _giftFrom(address from, address token, uint32 slots, uint256 amountPerSlot, uint256 keyPk, uint64 lifetime)
+        internal
+        returns (uint256 giftId)
+    {
+        uint256 total = uint256(slots) * amountPerSlot;
+        deal(token, from, total);
+        GiftEscrow.GiftTerms memory t = _terms(token, slots, keyPk);
         t.expiry = uint64(block.timestamp) + lifetime;
-        bytes memory proof = _sign(keyPk, vault.keyProofDigest(holder));
-        vm.startPrank(holder);
-        IERC20(token).approve(address(vault), amount);
-        giftId = vault.createGift(t, "", proof, amount);
+        bytes memory proof = _sign(keyPk, vault.keyProofDigest(from));
+        vm.startPrank(from);
+        IERC20(token).approve(address(vault), total);
+        giftId = vault.createGift(t, "", proof, amountPerSlot);
         vm.stopPrank();
     }
 
@@ -316,7 +325,7 @@ contract BStockGiftVaultForkTest is Test {
     {
         deadline = uint64(block.timestamp) + 5 minutes;
         keySig = _sign(keyPk, vault.claimDigest(giftId, recipient));
-        approval = _sign(APPROVER_PK, vault.approvalDigest(giftId, recipient, deadline));
+        approval = _sign(APPROVER_PK, vault.approvalDigest(giftId, recipient, deadline, vault.approvalEpoch()));
     }
 
     function _claimCall(uint256 giftId, uint256 keyPk, address recipient) internal view returns (bytes memory) {
@@ -682,30 +691,75 @@ contract BStockGiftVaultForkTest is Test {
         _assertOthersSafe();
     }
 
-    /// @dev V3-C4 on real state: a second buy, a valid claim and a valid refund tried from inside the trade all meet
-    ///      the shared guard. Run afterwards from outside, the claim and the refund pay, so they were real.
-    function test_c_hostileReentryFindsEveryDoorShut() public {
+    /// @dev Every call but the first, which the caller fills with the purchase itself, is valid from the trading
+    ///      contract's address on its own: it owns the vault, MSFTB is delisted so it can list it again, and it sent
+    ///      the personal gift and the drop it takes back and closes. Moves the clock an hour, so build the purchase
+    ///      after this.
+    function _reentryDoors() internal returns (bytes[] memory doors) {
+        uint256 takenKey = _nextKey();
+        uint256 taken = _giftFrom(TRADER, NVDAB, 1, HELD, takenKey, LIFETIME);
+        uint256 drop = _giftFrom(TRADER, NVDAB, 3, HELD, _nextKey(), LIFETIME);
         uint256 expiring = _hold(NVDAB, HELD, _nextKey(), 1 hours);
+        uint256 declineKey = _nextKey();
+        uint256 declined = _hold(NVDAB, HELD, declineKey, LIFETIME);
+        vm.startPrank(owner);
+        vault.delistToken(MSFTB);
+        vault.transferOwnership(TRADER);
+        vm.stopPrank();
+        vm.startPrank(TRADER);
+        vault.acceptOwnership();
+        IERC20(NVDAB).approve(address(vault), type(uint256).max);
+        vm.stopPrank();
         vm.warp(block.timestamp + 1 hours);
-        bytes memory claimCall = _claimCall(heldNvda, heldNvdaKey, friend);
-        bytes memory refundCall = abi.encodeCall(vault.refund, (expiring));
+        vm.deal(address(vault), 1 ether);
+
+        uint256 innerKey = _nextKey();
+        GiftEscrow.GiftTerms memory inner = _terms(NVDAB, 1, innerKey);
+        doors = new bytes[](9);
+        doors[1] = _claimCall(heldNvda, heldNvdaKey, friend);
+        doors[2] = abi.encodeCall(vault.refund, (expiring));
+        doors[3] = abi.encodeCall(vault.createGift, (inner, "", _sign(innerKey, vault.keyProofDigest(TRADER)), HELD));
+        doors[4] = abi.encodeCall(vault.decline, (declined, _sign(declineKey, vault.declineDigest(declined))));
+        doors[5] = abi.encodeCall(vault.takeBack, (taken));
+        doors[6] = abi.encodeCall(vault.close, (drop));
+        doors[7] = abi.encodeCall(vault.rescueSurplus, (address(0), stranger));
+        doors[8] = abi.encodeCall(vault.listToken, (MSFTB));
+    }
+
+    /// @dev V3-C4 on real state: a second purchase, a claim, a refund, createGift, decline, takeBack, close,
+    ///      rescueSurplus and listToken, each tried from inside the trade, all meet the shared guard, so the purchase
+    ///      credits only what the trade delivered. Run afterwards from the same address, every one of them but the
+    ///      purchase goes through, so each was a real call and only the guard refused it.
+    function test_c_hostileReentryFindsEveryDoorShut() public {
+        bytes[] memory doors = _reentryDoors();
+        uint256 expectedId = vault.nextGiftId();
         (Purchase memory p,) = _etchHostile(HostileTrader.Mode.Reenter);
-        trader.arm(_buyCall(p), claimCall, refundCall);
+        doors[0] = _buyCall(p);
+        trader.arm(doors);
+        uint256 strangerNative = stranger.balance;
 
         uint256 giftId = _send(p, payer);
 
-        bytes4 shut = ReentrancyGuardTransient.ReentrancyGuardReentrantCall.selector;
-        assertEq(trader.buyAnswer(), shut);
-        assertEq(trader.claimAnswer(), shut);
-        assertEq(trader.refundAnswer(), shut);
-        assertEq(vault.getGift(giftId).amountPerSlot, HOSTILE_OUT);
+        assertEq(giftId, expectedId, "no gift was made inside the trade");
+        assertEq(trader.answerCount(), doors.length, "every door was tried");
+        for (uint256 i = 0; i < doors.length; ++i) {
+            assertEq(trader.answers(i), ReentrancyGuardTransient.ReentrancyGuardReentrantCall.selector, "a door opened");
+        }
+        assertEq(vault.getGift(giftId).amountPerSlot, HOSTILE_OUT, "only what the trade delivered was credited");
         _assertOthersSafe();
 
-        (bool claimed,) = address(vault).call(claimCall);
-        (bool refunded,) = address(vault).call(refundCall);
-        assertTrue(claimed && refunded, "both calls were valid outside the purchase");
-        assertEq(IERC20(NVDAB).balanceOf(friend), HELD);
-        assertEq(IERC20(NVDAB).balanceOf(holder), HELD);
+        for (uint256 i = 1; i < doors.length; ++i) {
+            vm.prank(TRADER, TRADER);
+            (bool ok,) = address(vault).call(doors[i]);
+            assertTrue(ok, "a door that was valid outside the purchase");
+        }
+        assertEq(IERC20(NVDAB).balanceOf(friend), HELD, "the claim paid");
+        assertEq(stranger.balance - strangerNative, 1 ether, "the rescue paid");
+        assertTrue(vault.isListed(MSFTB), "the listing went through");
+        address[] memory nine = _nine();
+        for (uint256 i = 0; i < nine.length; ++i) {
+            assertGe(IERC20(nine[i]).balanceOf(address(vault)), vault.liabilities(nine[i]), "still solvent");
+        }
     }
 
     // (d) Every way a gift ends, on real stock bought with a real trade
@@ -915,7 +969,7 @@ contract BStockGiftVaultForkTest is Test {
 
     /// @dev V3-C37 on real tokens: the nine real bStocks list, the pay-in coin and WBNB (whose payable fallback
     ///      answers the compliance getter with nothing) do not, and a gift in an unlisted token is refused.
-    function test_C37_onlyRealBStocksList() public {
+    function test_C37_nineRealBStocksList_usdtAndWbnbDoNot_unlistedCannotBeGifted() public {
         address[] memory listed = vault.listedTokens();
         address[] memory nine = _nine();
         assertEq(listed.length, 9);
@@ -1000,6 +1054,51 @@ contract BStockGiftVaultForkTest is Test {
         _assertOthersSafe();
     }
 
+    /// @dev The auditor's lookalike freeze on real state, now shut (V3-C8, V3-C21). Anyone can deploy a token that
+    ///      names the real compliance and pause contracts, so the vault's own stock test lets the owner list it. Its
+    ///      maker opens a gift in it and then makes every balance read of it revert. A real purchase with real call
+    ///      data still lands, a real gift still claims, and rescues of native coin and of a real bStock still pay.
+    ///      Only the lookalike's own gift cannot leave while its maker keeps it broken. The deploy script refuses the
+    ///      lookalike outright (DeployBStockGiftVault.t.sol).
+    function test_C21_brokenOwedLookalike_realPurchasesClaimsAndRescuesKeepWorking() public {
+        LookalikeStock fake = new LookalikeStock("NVIDIA xStock", "NVDAB", COMPLIANCE, PAUSE_MANAGER);
+        vm.prank(owner);
+        vault.listToken(address(fake));
+        address maker = makeAddr("moi v3 fork lookalike maker");
+        fake.mint(maker, 1);
+        uint256 fakeKey = _nextKey();
+        GiftEscrow.GiftTerms memory t = _terms(address(fake), 1, fakeKey);
+        bytes memory proof = _sign(fakeKey, vault.keyProofDigest(maker));
+        vm.startPrank(maker);
+        fake.approve(address(vault), 1);
+        uint256 fakeGift = vault.createGift(t, "", proof, 1);
+        vm.stopPrank();
+        fake.setBroken(true);
+
+        Purchase memory p = _purchase(_route(), 1);
+        uint256 giftId = _buy(p);
+        uint256 amount = vault.getGift(giftId).amountPerSlot;
+        assertGe(amount, p.b.minStockOut, "a real purchase landed");
+        _assertOthersSafe();
+        _claim(giftId, p.keyPk, friend);
+        assertEq(IERC20(p.t.token).balanceOf(friend), amount, "a real gift claimed");
+
+        deal(TSLAB, address(vault), HELD + 1e15);
+        vm.deal(address(vault), 1 ether);
+        uint256 ownerNative = owner.balance;
+        vm.startPrank(owner);
+        vault.rescueSurplus(TSLAB, owner);
+        vault.rescueSurplus(address(0), owner);
+        vm.stopPrank();
+        assertEq(IERC20(TSLAB).balanceOf(owner), 1e15, "the stray real bStock was rescued");
+        assertEq(owner.balance - ownerNative, 1 ether, "the native coin was rescued");
+        _assertOthersSafe();
+
+        vm.warp(t.expiry);
+        vm.expectRevert(LookalikeStock.Broken.selector);
+        vault.refund(fakeGift);
+    }
+
     // (f) Gas, with every account the call touches cold
 
     /// @dev Decoded by hand because forge 1.8.1 returns five words while the pinned forge-std 1.17 Vm.Gas struct
@@ -1051,6 +1150,11 @@ contract BStockGiftVaultForkTest is Test {
         _measure("buyAndGift, Permit2 path through a relayer, 1 slot", relayer, _buyCall(relayed));
 
         _measure("claim", relayer, _claimCall(giftId, gift.keyPk, friend));
+
+        Purchase memory toContract = _purchase(r, 1);
+        uint256 toContractId = _buy(toContract);
+        address wallet = address(new SmartWallet());
+        _measure("claim to a contract wallet", relayer, _claimCall(toContractId, toContract.keyPk, wallet));
 
         Purchase memory drop = _purchase(r, 3);
         uint256 dropId = _buy(drop);

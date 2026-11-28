@@ -6,6 +6,7 @@ pragma solidity 0.8.28;
 // address on chain id 56. Every hash is rebuilt here from the type strings, independently of the vault, and must
 // equal the vault's own view for it. Each digest is signed by the fixed test key of the role that signs it in
 // production (payer, claim key, approver); a key is keccak256 of its label in the file and must never hold funds.
+// The approval is signed for the vault's approvalEpoch() after three stops, so it is not zero.
 // scratchpad/bnb-vault-v3-live/vectors-check.mjs recomputes every value with viem.
 // Does NOT cover: the vault accepting these signatures inside buyAndGift, claim or decline (the unit and fork suites
 // do), real Permit2 checking its digest (the fork suite and the live simulation do), other chain ids or vault
@@ -29,6 +30,7 @@ contract TypedDataVectorTest is Test {
         uint256 giftId;
         address recipient;
         uint64 approvalDeadline;
+        uint64 approvalEpoch;
         bytes32 noteHash;
         bytes32 termsHash;
         bytes32 route;
@@ -98,6 +100,9 @@ contract TypedDataVectorTest is Test {
         );
         assertEq(address(vault), vm.computeCreateAddress(deployer, 0));
         v.vault = address(vault);
+        _stopThreeTimes(vault, makeAddr("moi v3 bnb vector owner"));
+        v.approvalEpoch = vault.approvalEpoch();
+        assertEq(v.approvalEpoch, 3, "three stops moved the epoch three times");
 
         v.moiDomainSeparator =
             keccak256(abi.encode(DOMAIN_TYPEHASH, keccak256("Moi"), keccak256("3"), uint256(56), v.vault));
@@ -109,6 +114,23 @@ contract TypedDataVectorTest is Test {
         assertEq(verifyingContract, v.vault);
         v.permit2DomainSeparator =
             keccak256(abi.encode(PERMIT2_DOMAIN_TYPEHASH, keccak256("Permit2"), uint256(56), PERMIT2));
+    }
+
+    /// @dev Not zero, so an encoder that always signs epoch zero fails against this vector. Each stop after the first
+    ///      needs a change scheduled after the one before to have lifted it, a full APPROVER_DELAY later (V3-C80).
+    ///      The clock goes back to START afterwards, so every other value is as before.
+    function _stopThreeTimes(BStockGiftVault vault, address owner) internal {
+        address approver = vault.approver();
+        for (uint256 i = 0; i < 3; ++i) {
+            if (i != 0) {
+                vm.prank(owner);
+                vault.scheduleApprover(approver);
+                vm.warp(block.timestamp + vault.APPROVER_DELAY());
+            }
+            vm.prank(owner);
+            vault.stopApprover();
+        }
+        vm.warp(START);
     }
 
     /// @dev Every field is non-zero and every number is odd-sized, so a swapped field or a lost digit changes a hash.
@@ -218,14 +240,19 @@ contract TypedDataVectorTest is Test {
             v.moiDomainSeparator,
             keccak256(
                 abi.encode(
-                    keccak256("Approval(uint256 giftId,address recipient,uint64 deadline)"),
+                    keccak256("Approval(uint256 giftId,address recipient,uint64 deadline,uint64 epoch)"),
                     v.giftId,
                     v.recipient,
-                    v.approvalDeadline
+                    v.approvalDeadline,
+                    v.approvalEpoch
                 )
             )
         );
-        assertEq(vault.approvalDigest(v.giftId, v.recipient, v.approvalDeadline), v.approvalDigest, "Approval digest");
+        assertEq(
+            vault.approvalDigest(v.giftId, v.recipient, v.approvalDeadline, v.approvalEpoch),
+            v.approvalDigest,
+            "Approval digest"
+        );
     }
 
     /// @dev OpenZeppelin's recover refuses high-s and malformed signatures, as the vault does, so each signature
@@ -442,6 +469,8 @@ contract TypedDataVectorTest is Test {
             ", ",
             _str("deadline", vm.toString(uint256(v.approvalDeadline))),
             ", ",
+            _str("epoch", vm.toString(uint256(v.approvalEpoch))),
+            ", ",
             _str("digest", vm.toString(v.approvalDigest)),
             ", ",
             _str("signature", vm.toString(v.approvalSignature))
@@ -488,6 +517,7 @@ contract TypedDataVectorTest is Test {
         assertEq(vm.parseJsonBytes32(written, ".keyProof.digest"), v.keyProofDigest);
         assertEq(vm.parseJsonBytes32(written, ".claim.digest"), v.claimDigest);
         assertEq(vm.parseJsonBytes32(written, ".decline.digest"), v.declineDigest);
+        assertEq(vm.parseJsonString(written, ".approval.epoch"), vm.toString(uint256(v.approvalEpoch)));
         assertEq(vm.parseJsonBytes32(written, ".approval.digest"), v.approvalDigest);
         assertEq(vm.parseJsonBytes(written, ".approval.signature"), v.approvalSignature);
     }

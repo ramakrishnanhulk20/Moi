@@ -2,8 +2,10 @@
 pragma solidity 0.8.28;
 
 // The rehearsal of the BNB Chain deploy of BStockGiftVault. It runs script/DeployBStockGiftVault.s.sol's own run()
-// on a fresh fork of the latest BNB Chain block, with the nine gift bStocks and stand-in owner and approver
-// addresses passed through the same environment names the real deploy reads, then checks what it made.
+// on a fresh fork of the latest BNB Chain block, with the nine gift bStocks, Ram's wallet as owner and a stand-in
+// approver passed through the same environment names the real deploy reads, then checks what it made, and reads it
+// back with readBack(address) as the post-broadcast check does. Every test writes the same environment values, so
+// tests running side by side cannot disturb each other; a configuration a test changes is built in memory.
 // Run from chains/bnb/contracts (it forks the foundry.toml "bsc" node itself unless already on chain 56):
 //   ~/.foundry/bin/forge test --match-path test/fork/v3/DeployBStockGiftVault.t.sol -vv
 // Does NOT cover: the real deploying key, which no test holds; forge's own sending of the transaction and its fee;
@@ -14,6 +16,7 @@ import {Test, console} from "forge-std/Test.sol";
 import {GiftEscrow} from "@moi/vault-core/GiftEscrow.sol";
 import {BStockGiftVault, IBStock} from "../../../src/BStockGiftVault.sol";
 import {DeployBStockGiftVault} from "../../../script/DeployBStockGiftVault.s.sol";
+import {LookalikeStock} from "../../v3/StandIns.sol";
 
 contract DeployBStockGiftVaultForkTest is Test {
     address internal constant USDT = 0x55d398326f99059fF775485246999027B3197955;
@@ -21,13 +24,16 @@ contract DeployBStockGiftVaultForkTest is Test {
     address internal constant PERMIT2 = 0x000000000022D473030F116dDEE9F6B43aC78BA3;
     address internal constant WBNB = 0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c;
     bytes4 internal constant TRADE_SELECTOR = 0xad43f73d;
-    /// @dev 30 June 2027 23:59:59 UTC. Fixed, so every test writes the same environment values and tests running
-    ///      side by side cannot disturb each other.
+    /// @dev 30 June 2027 23:59:59 UTC, the service end Ram chose. The script refuses it from about 2 January 2027
+    ///      on, when it falls less than 180 days after the block.
     uint64 internal constant SERVICE_END = 1_814_399_999;
+    address internal constant RAM_WALLET = 0x96E854aBDdc5C618ca843956d1303017b586aB75;
+    bytes32 internal constant BSTOCK_PROXY_CODEHASH =
+        0xdf946913977a2ed76735b4b2e66f2272d1a76af911c4e520655888c9e32269f9;
 
     DeployBStockGiftVault internal script;
     BStockGiftVault internal vault;
-    address internal owner = makeAddr("moi v3 deploy owner");
+    address internal owner = RAM_WALLET;
     address internal approver = makeAddr("moi v3 deploy approver");
 
     function setUp() public {
@@ -75,13 +81,17 @@ contract DeployBStockGiftVaultForkTest is Test {
         assertGt(PERMIT2.code.length, 0, "Permit2 is live");
     }
 
-    function test_allNineBStocksList() public view {
+    function test_allNineBStocksList_eachPinnedWithTheProxyCodehash() public view {
         address[] memory nine = _nine();
+        address[9] memory pinned = script.pinnedBStocks();
         address[] memory listed = vault.listedTokens();
         assertEq(listed.length, 9);
+        assertEq(script.BSTOCK_PROXY_CODEHASH(), BSTOCK_PROXY_CODEHASH);
         for (uint256 i = 0; i < 9; ++i) {
             assertEq(listed[i], nine[i], "listed in the order given");
+            assertEq(pinned[i], nine[i], "the script pins the nine this file proves");
             assertTrue(vault.isListed(nine[i]));
+            assertEq(nine[i].codehash, BSTOCK_PROXY_CODEHASH, "every bStock is the one beacon proxy");
             assertEq(IBStock(nine[i]).compliance(), script.BSTOCK_COMPLIANCE(), "the script's compliance is live");
             assertEq(IBStock(nine[i]).pauseManager(), script.BSTOCK_PAUSE_MANAGER(), "the script's pause is live");
         }
@@ -89,6 +99,7 @@ contract DeployBStockGiftVaultForkTest is Test {
     }
 
     function test_ownerAndApproverAsGiven() public view {
+        assertEq(script.EXPECTED_OWNER(), RAM_WALLET, "the script pins Ram's wallet");
         assertEq(vault.owner(), owner);
         assertEq(vault.pendingOwner(), address(0), "no ownership transfer waiting");
         assertEq(vault.approver(), approver);
@@ -96,6 +107,7 @@ contract DeployBStockGiftVaultForkTest is Test {
         assertEq(next, address(0), "no approver change waiting");
         assertEq(effectiveAt, 0);
         assertFalse(vault.approverStopped());
+        assertEq(vault.approvalEpoch(), 0);
         assertFalse(vault.paused());
         assertEq(vault.nextGiftId(), 1);
     }
@@ -118,7 +130,12 @@ contract DeployBStockGiftVaultForkTest is Test {
 
         c = _config();
         c.owner = address(0);
-        vm.expectRevert(DeployBStockGiftVault.OwnerIsZero.selector);
+        vm.expectRevert(abi.encodeWithSelector(DeployBStockGiftVault.OwnerNotExpected.selector, address(0)));
+        script.checkConfig(c);
+
+        address someoneElse = makeAddr("moi v3 deploy someone else");
+        c.owner = someoneElse;
+        vm.expectRevert(abi.encodeWithSelector(DeployBStockGiftVault.OwnerNotExpected.selector, someoneElse));
         script.checkConfig(c);
 
         c = _config();
@@ -133,7 +150,14 @@ contract DeployBStockGiftVaultForkTest is Test {
 
         c = _config();
         c.serviceEnd = uint64(block.timestamp);
-        vm.expectRevert(abi.encodeWithSelector(DeployBStockGiftVault.ServiceEndNotInFuture.selector, c.serviceEnd));
+        vm.expectRevert(abi.encodeWithSelector(DeployBStockGiftVault.ServiceEndTooSoon.selector, c.serviceEnd));
+        script.checkConfig(c);
+
+        c.serviceEnd = uint64(block.timestamp + script.MIN_SERVICE_SPAN() - 1);
+        vm.expectRevert(abi.encodeWithSelector(DeployBStockGiftVault.ServiceEndTooSoon.selector, c.serviceEnd));
+        script.checkConfig(c);
+
+        c.serviceEnd = uint64(block.timestamp + script.MIN_SERVICE_SPAN());
         script.checkConfig(c);
 
         c = _config();
@@ -142,18 +166,12 @@ contract DeployBStockGiftVaultForkTest is Test {
         script.checkConfig(c);
 
         c = _config();
-        c.tokens[4] = USDT;
-        vm.expectRevert(abi.encodeWithSelector(DeployBStockGiftVault.TokenSymbolNotB.selector, USDT, "USDT"));
-        script.checkConfig(c);
-
-        // WBNB's symbol ends in "B" too; its getters answer with nothing, so the rules check is what refuses it.
-        c.tokens[4] = WBNB;
-        vm.expectRevert(abi.encodeWithSelector(DeployBStockGiftVault.TokenRulesMismatch.selector, WBNB));
-        script.checkConfig(c);
-
-        c.tokens[4] = owner;
-        vm.expectRevert(abi.encodeWithSelector(DeployBStockGiftVault.TokenHasNoCode.selector, owner));
-        script.checkConfig(c);
+        address[3] memory unpinned = [USDT, WBNB, owner];
+        for (uint256 i = 0; i < unpinned.length; ++i) {
+            c.tokens[4] = unpinned[i];
+            vm.expectRevert(abi.encodeWithSelector(DeployBStockGiftVault.TokenNotPinned.selector, unpinned[i]));
+            script.checkConfig(c);
+        }
 
         c = _config();
         c.approver = makeAddr("moi v3 deploy someone else");
@@ -161,17 +179,84 @@ contract DeployBStockGiftVaultForkTest is Test {
         script.checkDeployed(vault, c);
     }
 
-    /// @dev The line for the deploy packet: the nine bStocks this file proves, with placeholders for the rest.
+    /// @dev A pinned address whose code is not the bStock proxy, or whose getters no longer name Binance's rule
+    ///      contracts, is refused too. Both are faked in this fork only.
+    function test_scriptRefusesAPinnedTokenWithOtherCodeOrOtherRules() public {
+        DeployBStockGiftVault.Config memory c = _config();
+        address nvdab = c.tokens[1];
+        vm.mockCall(nvdab, abi.encodeWithSelector(IBStock.compliance.selector), abi.encode(WBNB));
+        vm.expectRevert(abi.encodeWithSelector(DeployBStockGiftVault.TokenRulesMismatch.selector, nvdab));
+        script.checkConfig(c);
+        vm.clearMockedCalls();
+
+        vm.mockCall(nvdab, abi.encodeWithSelector(IBStock.pauseManager.selector), abi.encode(WBNB));
+        vm.expectRevert(abi.encodeWithSelector(DeployBStockGiftVault.TokenRulesMismatch.selector, nvdab));
+        script.checkConfig(c);
+        vm.clearMockedCalls();
+
+        vm.etch(nvdab, WBNB.code);
+        vm.expectRevert(
+            abi.encodeWithSelector(DeployBStockGiftVault.TokenCodehashMismatch.selector, nvdab, WBNB.codehash)
+        );
+        script.checkConfig(c);
+    }
+
+    /// @dev The auditor's lookalike, now refused (audit F1). Anyone can deploy a token that names Binance's real
+    ///      compliance and pause contracts and has a bStock's name and symbol, and the vault's own stock test lets
+    ///      the owner list it, by ruling. The script lists only the nine pinned bStocks, so it refuses the lookalike
+    ///      before anything is broadcast.
+    function test_scriptRefusesALookalikeTheVaultsOwnStockTestWouldList() public {
+        LookalikeStock fake =
+            new LookalikeStock("NVIDIA xStock", "NVDAB", script.BSTOCK_COMPLIANCE(), script.BSTOCK_PAUSE_MANAGER());
+        DeployBStockGiftVault.Config memory c = _config();
+        c.tokens = new address[](2);
+        c.tokens[0] = _nine()[1];
+        c.tokens[1] = address(fake);
+        vm.expectRevert(abi.encodeWithSelector(DeployBStockGiftVault.TokenNotPinned.selector, address(fake)));
+        script.checkConfig(c);
+
+        vm.prank(owner);
+        vault.listToken(address(fake));
+        assertTrue(vault.isListed(address(fake)), "the vault's own stock test passes the lookalike");
+    }
+
+    /// @dev readBack reads a vault from the chain, as after the broadcast: the one run() made passes, and one that
+    ///      differs from the environment, an address with no code, or a vault that lists a token outside the pinned
+    ///      nine is refused.
+    function test_readBackChecksTheMinedVault() public {
+        script.readBack(address(vault));
+
+        address someoneElse = makeAddr("moi v3 deploy someone else");
+        BStockGiftVault other = new BStockGiftVault(owner, someoneElse, SERVICE_END, _nine());
+        vm.expectRevert(abi.encodeWithSelector(DeployBStockGiftVault.DeployedVaultMismatch.selector, "approver"));
+        script.readBack(address(other));
+
+        vm.expectRevert(abi.encodeWithSelector(DeployBStockGiftVault.NoVaultCode.selector, someoneElse));
+        script.readBack(someoneElse);
+
+        vm.prank(owner);
+        vault.stopApprover();
+        vm.expectRevert(abi.encodeWithSelector(DeployBStockGiftVault.DeployedVaultMismatch.selector, "approverStopped"));
+        script.readBack(address(vault));
+    }
+
+    /// @dev The line for the deploy packet: the nine bStocks this file proves and Ram's wallet, with placeholders for
+    ///      the rest, then the read-back line for after the broadcast.
     function test_printsTheBroadcastCommand() public view {
         string memory line = string.concat(
-            "BNB_VAULT_OWNER=<OWNER_ADDRESS> BNB_VAULT_APPROVER=<APPROVER_ADDRESS>",
-            " BNB_VAULT_SERVICE_END=<UNIX_SECONDS> BNB_VAULT_TOKENS=",
+            "BNB_VAULT_OWNER=",
+            vm.toString(RAM_WALLET),
+            " BNB_VAULT_APPROVER=<APPROVER_ADDRESS> BNB_VAULT_SERVICE_END=<UNIX_SECONDS> BNB_VAULT_TOKENS=",
             _joined(_nine()),
             " ~/.foundry/bin/forge script script/DeployBStockGiftVault.s.sol:DeployBStockGiftVault",
             " --rpc-url bsc --broadcast --slow --legacy --private-key <DEPLOYER_KEY>"
         );
         console.log("broadcast, run from chains/bnb/contracts:");
         console.log(line);
+        console.log("then, with the same environment, read the mined vault back:");
+        console.log(
+            "~/.foundry/bin/forge script script/DeployBStockGiftVault.s.sol:DeployBStockGiftVault --sig \"readBack(address)\" <VAULT_ADDRESS> --rpc-url bsc"
+        );
         assertEq(vault.listedTokens().length, 9);
     }
 }

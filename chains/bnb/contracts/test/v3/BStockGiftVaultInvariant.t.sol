@@ -161,7 +161,8 @@ contract BuyHandler is CommonBase, StdCheats, StdUtils {
         address recipient = _recipients[recipientSeed % 6];
         uint64 deadline = uint64(block.timestamp + bound(deadlineSeed, 0, 10 minutes));
         bytes memory keySig = _sign(g.keyPk, vault.claimDigest(giftId, recipient));
-        bytes memory approval = _sign(_pkOf[vault.approver()], vault.approvalDigest(giftId, recipient, deadline));
+        bytes memory approval =
+            _sign(_pkOf[vault.approver()], vault.approvalDigest(giftId, recipient, deadline, vault.approvalEpoch()));
         IERC20 token = IERC20(g.token);
         uint256 vaultBefore = token.balanceOf(address(vault));
         uint256 recipientBefore = token.balanceOf(recipient);
@@ -343,7 +344,11 @@ contract BuyHandler is CommonBase, StdCheats, StdUtils {
     function _setUpTrade(Order memory o, bytes memory data) internal {
         _trader.setMode(o.mode);
         _trader.setOther(address(o.other));
-        if (o.mode == HostileTrader.Mode.Reenter) _trader.arm(data, "", "");
+        if (o.mode == HostileTrader.Mode.Reenter) {
+            bytes[] memory doors = new bytes[](1);
+            doors[0] = data;
+            _trader.arm(doors);
+        }
         if (o.mode == HostileTrader.Mode.ReturnExtra) _usdt.mint(TRADER, 1);
         if (o.mode == HostileTrader.Mode.PushNative) vm.deal(TRADER, TRADER.balance + 1 ether);
         _usdt.mint(o.payer, o.amountIn);

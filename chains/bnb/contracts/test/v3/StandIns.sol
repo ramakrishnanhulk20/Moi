@@ -3,8 +3,9 @@ pragma solidity 0.8.28;
 
 // Stand-ins for everything BStockGiftVault touches on BNB Chain, for the v3 unit suites. Three are etched over the
 // fixed addresses the vault calls: a USDT-like coin, a trading contract that can turn hostile, and a Permit2 that
-// only records what it was asked. None of them is the real contract: the real trading contract, Permit2 and bStocks
-// are exercised in the fork suite.
+// only records what it was asked. A second trading contract makes one armed call into the vault in the middle of an
+// honest trade, and a lookalike token names whatever rule contracts it is given and can break its own balance reads.
+// None of them is the real contract: the real trading contract, Permit2 and bStocks are exercised in the fork suite.
 
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
@@ -117,7 +118,8 @@ contract BStockPause {
 /// @dev Behaves like a bStock (SecuritiesToken at 0xCFEd6c46...4e46): every transfer, mint and burn first asks the
 ///      pause contract, then the compliance contract about a third-party caller, the sender and the receiver. Its
 ///      two getters can be switched to answer badly while the transfer checks keep using the real contracts, like
-///      an upgrade that breaks a getter. seize stands in for a forced transfer a future upgrade could add.
+///      an upgrade that breaks a getter. seize stands in for a forced transfer a future upgrade could add, and
+///      extraDebit for an upgrade that takes more from a sender than the receiver gets.
 contract BStockStandIn is ERC20 {
     enum Answer {
         Honest,
@@ -138,12 +140,18 @@ contract BStockStandIn is ERC20 {
     address public pauseTarget;
     Answer public complianceAnswer;
     Answer public pauseAnswer;
+    uint256 public extraDebit;
 
     constructor(string memory name_, string memory symbol_, address compliance_, address pause_)
         ERC20(name_, symbol_)
     {
         complianceTarget = compliance_;
         pauseTarget = pause_;
+    }
+
+    /// @dev Every transfer between two holders also burns `extra` from the sender.
+    function setExtraDebit(uint256 extra) external {
+        extraDebit = extra;
     }
 
     function mint(address to, uint256 amount) external {
@@ -210,8 +218,55 @@ contract BStockStandIn is ERC20 {
         if (from != address(0)) rules.checkIsCompliant(address(this), from);
         if (to != address(0)) rules.checkIsCompliant(address(this), to);
         super._update(from, to, value);
+        uint256 extra = extraDebit;
+        if (extra != 0 && from != address(0) && to != address(0)) super._update(from, address(0), extra);
     }
 }
+
+/// @dev Anyone could deploy this. It names whichever compliance and pause contracts it is given, as a lookalike
+///      naming Binance's real ones does, so it passes the vault's own stock test, and its maker can make every
+///      balance read and transfer of it revert at will.
+contract LookalikeStock is ERC20 {
+    error Broken();
+
+    address private immutable _compliance;
+    address private immutable _pauseManager;
+    bool public broken;
+
+    constructor(string memory name_, string memory symbol_, address compliance_, address pause_) ERC20(name_, symbol_) {
+        _compliance = compliance_;
+        _pauseManager = pause_;
+    }
+
+    function compliance() external view returns (address) {
+        return _compliance;
+    }
+
+    function pauseManager() external view returns (address) {
+        return _pauseManager;
+    }
+
+    function mint(address to, uint256 amount) external {
+        _mint(to, amount);
+    }
+
+    function setBroken(bool on) external {
+        broken = on;
+    }
+
+    function balanceOf(address account) public view override returns (uint256) {
+        if (broken) revert Broken();
+        return super.balanceOf(account);
+    }
+
+    function _update(address from, address to, uint256 value) internal override {
+        if (broken) revert Broken();
+        super._update(from, to, value);
+    }
+}
+
+/// @dev A contract account that is neither a stock nor a rule contract, like a smart wallet receiving a claim.
+contract SmartWallet {}
 
 /// @dev A plain token with open minting, used as a holder gate and as an unlisted coin.
 contract PlainToken is ERC20 {
@@ -241,7 +296,8 @@ contract HostileTrader {
         Reenter,
         ReturnBomb,
         ReturnExtra,
-        PushNative
+        PushNative,
+        BreakOther
     }
 
     address private constant USDT = 0x55d398326f99059fF775485246999027B3197955;
@@ -256,12 +312,11 @@ contract HostileTrader {
     uint256 public allowanceSeen;
     bool public overPullWorked;
     bool public otherPullWorked;
-    bytes4 public buyAnswer;
-    bytes4 public claimAnswer;
-    bytes4 public refundAnswer;
-    bytes private _buyCall;
-    bytes private _claimCall;
-    bytes private _refundCall;
+    bool public otherBroken;
+    bytes[] private _doors;
+    /// @notice What each armed call into the vault answered in the last Reenter trade, in arming order:
+    ///         WENT_THROUGH, the 4-byte error, or zero for a revert without one.
+    bytes4[] public answers;
 
     function setMode(Mode mode_) external {
         mode = mode_;
@@ -271,10 +326,16 @@ contract HostileTrader {
         other = other_;
     }
 
-    function arm(bytes calldata buyCall, bytes calldata claimCall, bytes calldata refundCall) external {
-        _buyCall = buyCall;
-        _claimCall = claimCall;
-        _refundCall = refundCall;
+    /// @dev The calls Reenter mode tries, in this order, from inside the trade.
+    function arm(bytes[] calldata doors) external {
+        delete _doors;
+        for (uint256 i = 0; i < doors.length; ++i) {
+            _doors.push(doors[i]);
+        }
+    }
+
+    function answerCount() external view returns (uint256) {
+        return answers.length;
     }
 
     fallback() external {
@@ -296,9 +357,14 @@ contract HostileTrader {
         } else if (m == Mode.SeizeStock) {
             BStockStandIn(stock).seize(vault, address(this), deliver + 1);
         } else if (m == Mode.Reenter) {
-            buyAnswer = _attempt(vault, _buyCall);
-            claimAnswer = _attempt(vault, _claimCall);
-            refundAnswer = _attempt(vault, _refundCall);
+            delete answers;
+            uint256 count = _doors.length;
+            for (uint256 i = 0; i < count; ++i) {
+                answers.push(_attempt(vault, _doors[i]));
+            }
+        } else if (m == Mode.BreakOther) {
+            // A token that cannot be broken ignores this, and the trade runs honestly.
+            (otherBroken,) = other.call(abi.encodeCall(LookalikeStock.setBroken, (true)));
         }
 
         if (m == Mode.LeaveUsdt) pull /= 2;
@@ -326,6 +392,33 @@ contract HostileTrader {
         if (ok) return WENT_THROUGH;
         if (answer.length < 4) return bytes4(0);
         return bytes4(answer);
+    }
+}
+
+/// @dev The auditor's probe, etched over the trading contract's address. Pulls `pull` USDT, makes the one armed call
+///      into the vault and records how it went, then delivers `deliver` of the stock, like an honest trade.
+contract CreatingTrader {
+    address private constant USDT = 0x55d398326f99059fF775485246999027B3197955;
+    bytes private _inner;
+    bool public innerWorked;
+    bytes4 public innerError;
+
+    function arm(bytes calldata inner) external {
+        _inner = inner;
+    }
+
+    function approveToken(address token, address spender) external {
+        IERC20(token).approve(spender, type(uint256).max);
+    }
+
+    fallback() external {
+        (address stock, uint256 pull, uint256 deliver) = abi.decode(msg.data[4:], (address, uint256, uint256));
+        address vault = msg.sender;
+        IERC20(USDT).transferFrom(vault, address(this), pull);
+        (bool ok, bytes memory answer) = vault.call(_inner);
+        innerWorked = ok;
+        if (!ok && answer.length >= 4) innerError = bytes4(answer);
+        IERC20(stock).transfer(vault, deliver);
     }
 }
 

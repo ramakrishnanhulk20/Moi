@@ -12,7 +12,7 @@ import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
 import {GiftEscrow} from "@moi/vault-core/GiftEscrow.sol";
 import {BStockGiftVault, IPermit2} from "../../src/BStockGiftVault.sol";
-import {BStockStandIn, PlainToken} from "./StandIns.sol";
+import {BStockCompliance, BStockPause, BStockStandIn, PlainToken, SmartWallet} from "./StandIns.sol";
 import {BStockVaultSetup} from "./BStockVaultSetup.sol";
 
 contract BStockGiftVaultTest is BStockVaultSetup {
@@ -78,8 +78,12 @@ contract BStockGiftVaultTest is BStockVaultSetup {
         assertEq(vault.listedTokens().length, 3);
     }
 
-    /// @dev V3-C37 and V3-C8: only a token that names a compliance contract with code can be listed, once.
-    function test_listToken_refusesWhatIsNotAStock() public {
+    /// @dev V3-C37 and V3-C8: the zero address, USDT, an address without code, a token with no compliance getter and
+    ///      one whose getter names a wallet are refused, and so is listing a token twice. It does not show that only
+    ///      real bStocks list: a lookalike that names real rule contracts passes this test (see
+    ///      test_C21_brokenOwedLookalike_purchasesClaimsAndRescuesOfRealGiftsKeepWorking), which is why the deploy
+    ///      script pins the nine bStocks by address and code hash.
+    function test_listToken_refusesZeroUsdtAndTokensNamingNoRulesContract_andListingTwice() public {
         PlainToken plain = new PlainToken("Plain", "PLN");
         BStockStandIn walletRules = new BStockStandIn("Odd", "ODD", makeAddr("rules wallet"), address(pause));
         vm.startPrank(owner);
@@ -199,6 +203,29 @@ contract BStockGiftVaultTest is BStockVaultSetup {
         vm.expectRevert(BStockGiftVault.TradeFailed.selector);
         _send(p, payer);
         _assertOthersSafe();
+    }
+
+    /// @dev V3-C1: the remainder goes back through _payExact, so a stock that takes more from the vault than it sends
+    ///      fails the purchase instead of paying the payer out of stock other gifts are owed.
+    function test_buy_remainderThatTakesMoreThanItSendsRevertsTheBuy() public {
+        stock.setExtraDebit(1);
+        Purchase memory p = _purchase(3, 10);
+        uint256 payerBefore = usdt.balanceOf(payer);
+        vm.expectRevert(abi.encodeWithSelector(GiftEscrow.PayoutMismatch.selector, address(stock)));
+        _send(p, payer);
+        assertEq(usdt.balanceOf(payer), payerBefore, "the payer keeps all their USDT");
+        assertEq(stock.balanceOf(address(vault)), HELD, "the vault holds only what it held before");
+    }
+
+    /// @dev V3-C35 and V3-C36: a purchase asks the compliance contract about the payer once. checkIsCompliant is
+    ///      one rule for sending and receiving, so the vault does not ask it a second time whether the payer can be
+    ///      paid back.
+    function test_buy_judgesThePayerOnce() public {
+        Purchase memory p = _purchase(1, STOCK_OUT);
+        vm.expectCall(
+            address(compliance), abi.encodeCall(BStockCompliance.checkIsCompliant, (address(stock), payer)), 1
+        );
+        _send(p, payer);
     }
 
     /// @dev V3-C3: three slots from 10 units pay 3 each, and the 1 left over goes to the payer.
@@ -519,6 +546,40 @@ contract BStockGiftVaultTest is BStockVaultSetup {
         }
         _claim(giftId, p.keyPk, friend);
         assertEq(stock.balanceOf(friend), STOCK_OUT);
+    }
+
+    /// @dev V3-C24, chain part: the compliance and pause contracts a stock names accept the stock and can never send
+    ///      it on, so a slot paid to either is stranded for good. Those of the listed stocks are refused, and so are
+    ///      those of a delisted stock open gifts still owe, which has rule contracts of its own here. A contract
+    ///      wallet that is none of these still claims.
+    function test_claim_refusesTheRuleContractsOfListedAndOwedStocks() public {
+        BStockCompliance ownCompliance = new BStockCompliance();
+        BStockPause ownPause = new BStockPause();
+        BStockStandIn delisted = new BStockStandIn("Tesla bStock", "TSLAB", address(ownCompliance), address(ownPause));
+        vm.prank(owner);
+        vault.listToken(address(delisted));
+        delisted.mint(holder, 1e18);
+        vm.prank(holder);
+        delisted.approve(address(vault), 1e18);
+        _createFrom(holder, address(delisted), 1, 1e18, _nextKey());
+        vm.prank(owner);
+        vault.delistToken(address(delisted));
+        assertGt(vault.liabilities(address(delisted)), 0, "gifts still owe the delisted stock");
+
+        Purchase memory p = _purchase(2, 2 * STOCK_OUT);
+        uint256 giftId = _send(p, payer);
+        address[4] memory sinks = [address(compliance), address(pause), address(ownCompliance), address(ownPause)];
+        for (uint256 i = 0; i < sinks.length; ++i) {
+            (bytes memory keySig, bytes memory approval, uint64 deadline) = _claimArgs(giftId, p.keyPk, sinks[i]);
+            vm.expectRevert(GiftEscrow.BadRecipient.selector);
+            vault.claim(giftId, sinks[i], keySig, approval, deadline);
+        }
+
+        address wallet = address(new SmartWallet());
+        _claim(giftId, p.keyPk, wallet);
+        assertEq(stock.balanceOf(wallet), STOCK_OUT, "a contract wallet that is neither still claims");
+        _claim(giftId, p.keyPk, friend);
+        assertEq(stock.balanceOf(friend), STOCK_OUT, "a plain wallet still claims");
     }
 
     /// @dev V3-C24, chain part: stocks are refused by the chain's own test, not by the list, so a delisted bStock

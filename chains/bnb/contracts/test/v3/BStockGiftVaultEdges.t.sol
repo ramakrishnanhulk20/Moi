@@ -2,8 +2,9 @@
 pragma solidity 0.8.28;
 
 // Edge tests for BStockGiftVault: a trading contract that turns hostile in each way listed in the work order, token
-// rules that answer badly or refuse (V3-C35 to V3-C37), a caller that leaves too little gas for a rule read, the
-// addresses a purchase may call (V3-C79), trailing call data (V3-C33) and the gas of a purchase with a full token list.
+// rules that answer badly or refuse (V3-C35 to V3-C37), an owed lookalike token whose balance reads revert, a caller
+// that leaves too little gas for a rule read, the addresses a purchase may call (V3-C79), trailing call data (V3-C33)
+// and the gas of a purchase with a full token list.
 // Not covered here: the real trading contract, real Permit2 and real bStocks, whose behaviour the stand-ins only
 // model (fork suite); a token that lies about its own balance; and solvency over random call sequences (the
 // invariant suites).
@@ -13,7 +14,14 @@ import {console} from "forge-std/console.sol";
 import {ReentrancyGuardTransient} from "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
 import {GiftEscrow} from "@moi/vault-core/GiftEscrow.sol";
 import {BStockGiftVault} from "../../src/BStockGiftVault.sol";
-import {BStockCompliance, BStockPause, BStockStandIn, HostileTrader} from "./StandIns.sol";
+import {
+    BStockCompliance,
+    BStockPause,
+    BStockStandIn,
+    CreatingTrader,
+    HostileTrader,
+    LookalikeStock
+} from "./StandIns.sol";
 import {BStockVaultSetup} from "./BStockVaultSetup.sol";
 
 contract BStockGiftVaultEdgesTest is BStockVaultSetup {
@@ -146,50 +154,194 @@ contract BStockGiftVaultEdgesTest is BStockVaultSetup {
         _assertPayerKeptEverything(payerBefore);
     }
 
-    /// @dev V3-C4: a valid claim, a valid refund and a second purchase, tried from inside the trade, all meet the
-    ///      shared guard. Run afterwards from outside, the claim and refund go through, so they were real.
-    function test_trader_thatReentersBuyClaimAndRefund_findsEveryDoorShut() public {
-        uint256 expiringKey = _nextKey();
-        stock.mint(holder, 1e18);
+    /// @dev A gift from `holder` in `stock` of `amount` that expires `lifetime` from now, and its claim key.
+    function _holderGift(uint256 amount, uint64 lifetime) internal returns (uint256 giftId, uint256 keyPk) {
+        keyPk = _nextKey();
+        stock.mint(holder, amount);
         vm.prank(holder);
-        stock.approve(address(vault), 1e18);
-        GiftEscrow.GiftTerms memory t = _termsFor(address(stock), 1, expiringKey);
-        t.expiry = uint64(block.timestamp) + 1 hours;
-        bytes memory proof = _sign(expiringKey, vault.keyProofDigest(holder));
+        stock.approve(address(vault), amount);
+        GiftEscrow.GiftTerms memory t = _termsFor(address(stock), 1, keyPk);
+        t.expiry = uint64(block.timestamp) + lifetime;
+        bytes memory proof = _sign(keyPk, vault.keyProofDigest(holder));
         vm.prank(holder);
-        uint256 expiring = vault.createGift(t, "", proof, 1e18);
-        vm.warp(t.expiry);
+        giftId = vault.createGift(t, "", proof, amount);
+    }
 
+    /// @dev Every call but the first, which the caller fills with the purchase itself, is valid from the trading
+    ///      contract's address on its own: it owns the vault and sent the personal gift and the drop it takes back and
+    ///      closes. Moves the clock past the expiring gift's expiry, so build the purchase after this.
+    function _reentryDoors() internal returns (bytes[] memory doors) {
+        vm.prank(owner);
+        vault.transferOwnership(TRADER);
+        vm.prank(TRADER);
+        vault.acceptOwnership();
+        vm.prank(TRADER);
+        stock.approve(address(vault), type(uint256).max);
+        uint256 takenKey = _nextKey();
+        uint256 taken = _createFrom(TRADER, address(stock), 1, 1e18, takenKey);
+        uint256 drop = _createFrom(TRADER, address(stock), 3, 1e18, _nextKey());
+        (uint256 expiring,) = _holderGift(1e18, 1 hours);
+        (uint256 declined, uint256 declineKey) = _holderGift(1e18, LIFETIME);
+        vm.warp(vault.getGift(expiring).expiry);
+        vm.deal(address(vault), 1 ether);
+
+        uint256 innerKey = _nextKey();
+        GiftEscrow.GiftTerms memory inner = _termsFor(address(stock), 1, innerKey);
+        BStockStandIn third = new BStockStandIn("Tesla bStock", "TSLAB", address(compliance), address(pause));
         (bytes memory keySig, bytes memory approval, uint64 deadline) = _claimArgs(heldGift, heldGiftKey, stranger);
-        bytes memory claimCall = abi.encodeCall(vault.claim, (heldGift, stranger, keySig, approval, deadline));
-        bytes memory refundCall = abi.encodeCall(vault.refund, (expiring));
+
+        doors = new bytes[](9);
+        doors[1] = abi.encodeCall(vault.claim, (heldGift, stranger, keySig, approval, deadline));
+        doors[2] = abi.encodeCall(vault.refund, (expiring));
+        doors[3] = abi.encodeCall(vault.createGift, (inner, "", _sign(innerKey, vault.keyProofDigest(TRADER)), 1e18));
+        doors[4] = abi.encodeCall(vault.decline, (declined, _sign(declineKey, vault.declineDigest(declined))));
+        doors[5] = abi.encodeCall(vault.takeBack, (taken));
+        doors[6] = abi.encodeCall(vault.close, (drop));
+        doors[7] = abi.encodeCall(vault.rescueSurplus, (address(0), stranger));
+        doors[8] = abi.encodeCall(vault.listToken, (address(third)));
+    }
+
+    /// @dev V3-C4: a second purchase, a claim, a refund, createGift, decline, takeBack, close, rescueSurplus and
+    ///      listToken, each tried from inside the trade, all meet the shared guard, so the purchase still credits only
+    ///      what the trade delivered. Run afterwards from the same address, every one of them but the purchase goes
+    ///      through, so each was a real call and only the guard refused it.
+    function test_trader_thatReentersEveryDoor_findsEachShut() public {
+        bytes[] memory doors = _reentryDoors();
+        uint256 expectedId = vault.nextGiftId();
         (Purchase memory p,) = _hostile(HostileTrader.Mode.Reenter);
-        trader.arm(_buyCall(p), claimCall, refundCall);
+        doors[0] = _buyCall(p);
+        trader.arm(doors);
 
         uint256 giftId = _send(p, payer);
 
-        bytes4 shut = ReentrancyGuardTransient.ReentrancyGuardReentrantCall.selector;
-        assertEq(trader.buyAnswer(), shut);
-        assertEq(trader.claimAnswer(), shut);
-        assertEq(trader.refundAnswer(), shut);
-        assertEq(vault.getGift(giftId).amountPerSlot, STOCK_OUT);
+        assertEq(giftId, expectedId, "no gift was made inside the trade");
+        assertEq(trader.answerCount(), doors.length, "every door was tried");
+        for (uint256 i = 0; i < doors.length; ++i) {
+            assertEq(trader.answers(i), ReentrancyGuardTransient.ReentrancyGuardReentrantCall.selector, "a door opened");
+        }
+        assertEq(vault.getGift(giftId).amountPerSlot, STOCK_OUT, "only what the trade delivered was credited");
+        _assertOthersSafe();
 
-        (bool claimed,) = address(vault).call(claimCall);
-        (bool refunded,) = address(vault).call(refundCall);
-        assertTrue(claimed && refunded, "both calls were valid outside the purchase");
-        assertEq(stock.balanceOf(stranger), HELD);
-        assertEq(stock.balanceOf(holder), 1e18);
+        for (uint256 i = 1; i < doors.length; ++i) {
+            vm.prank(TRADER);
+            (bool ok,) = address(vault).call(doors[i]);
+            assertTrue(ok, "a door that was valid outside the purchase");
+        }
+        assertEq(stock.balanceOf(stranger), HELD, "the claim paid");
+        assertEq(stranger.balance, 1 ether, "the rescue paid");
+        assertGe(stock.balanceOf(address(vault)), vault.liabilities(address(stock)), "still solvent");
     }
 
-    function test_trader_thatReturns400KbCostsTheVaultNothing() public {
-        (Purchase memory p,) = _hostile(HostileTrader.Mode.ReturnBomb);
+    /// @dev The auditor's probe of the one re-entry that would let a purchase count stock twice: createGift into the
+    ///      gift's own token from inside the trade. The inner gift's deposit lands between the purchase's before and
+    ///      after reads, so without the shared guard it would count once for the inner gift and again as received.
+    function test_trader_thatCreatesAGiftInsideTheTrade_isShut_andNothingIsCountedTwice() public {
+        vm.etch(TRADER, address(new CreatingTrader()).code);
+        for (uint256 slot = 0; slot < 8; ++slot) {
+            vm.store(TRADER, bytes32(slot), bytes32(0));
+        }
+        CreatingTrader creating = CreatingTrader(TRADER);
+        creating.approveToken(address(stock), address(vault));
+        uint256 innerKey = _nextKey();
+        GiftEscrow.GiftTerms memory inner = _termsFor(address(stock), 1, innerKey);
+        bytes memory innerProof = _sign(innerKey, vault.keyProofDigest(TRADER));
+        creating.arm(abi.encodeCall(vault.createGift, (inner, "", innerProof, 1e18)));
+
+        Purchase memory p = _purchase(1, STOCK_OUT);
+        uint256 giftId = _send(p, payer);
+
+        assertGe(
+            stock.balanceOf(address(vault)), vault.liabilities(address(stock)), "the vault owes more than it holds"
+        );
+        assertEq(vault.getGift(giftId).amountPerSlot, STOCK_OUT, "the purchase was credited stock it did not buy");
+        assertFalse(creating.innerWorked(), "createGift ran inside the trade");
+        assertEq(creating.innerError(), ReentrancyGuardTransient.ReentrancyGuardReentrantCall.selector);
+    }
+
+    /// @dev The answer is never copied. What a 400 KB answer adds over an honest trade is the trading contract's own
+    ///      memory, 342,676 gas in its own frame; a copy in the vault's frame would add as much again.
+    function test_trader_thatReturns400Kb_vaultPaysForNoCopyOfIt() public {
+        trader.setOther(address(otherStock));
+        uint256 snapshot = vm.snapshotState();
+        trader.setMode(HostileTrader.Mode.Honest);
+        Purchase memory p = _purchase(1, STOCK_OUT);
         vm.prank(payer);
         uint256 gasBefore = gasleft();
-        uint256 giftId = vault.buyAndGift{gas: 2_000_000}(p.t, p.note, p.keyProof, p.b, p.route, p.payment, p.serverOk);
-        uint256 used = gasBefore - gasleft();
-        console.log("gas for a purchase whose trading contract returns 400 KB", used);
+        vault.buyAndGift{gas: 3_000_000}(p.t, p.note, p.keyProof, p.b, p.route, p.payment, p.serverOk);
+        uint256 honest = gasBefore - gasleft();
+        vm.revertToState(snapshot);
+
+        trader.setMode(HostileTrader.Mode.ReturnBomb);
+        p = _purchase(1, STOCK_OUT);
+        vm.prank(payer);
+        gasBefore = gasleft();
+        uint256 giftId = vault.buyAndGift{gas: 3_000_000}(p.t, p.note, p.keyProof, p.b, p.route, p.payment, p.serverOk);
+        uint256 bomb = gasBefore - gasleft();
+        console.log("gas for a purchase with an honest trade", honest);
+        console.log("gas for a purchase whose trading contract returns 400 KB", bomb);
         assertEq(vault.getGift(giftId).amountPerSlot, STOCK_OUT);
         _assertOthersSafe();
+        assertLt(bomb - honest, 400_000, "the vault paid for a copy of the answer");
+    }
+
+    /// @dev V3-C21: an owed token that could be read before the trade and cannot be read after it fails the purchase,
+    ///      as a fall would. Skipping it then would let a token that breaks itself mid-trade hide what it lost.
+    function test_trader_thatBreaksAnOwedTokensBalanceReadsRevertsTheBuy() public {
+        LookalikeStock fake = _owedLookalike();
+        (Purchase memory p, uint256 payerBefore) = _hostile(HostileTrader.Mode.BreakOther);
+        trader.setOther(address(fake));
+        vm.expectRevert(abi.encodeWithSelector(BStockGiftVault.OtherTokenMoved.selector, address(fake)));
+        _send(p, payer);
+        _assertPayerKeptEverything(payerBefore);
+        assertFalse(fake.broken(), "the break went with the reverted purchase");
+
+        trader.setMode(HostileTrader.Mode.Honest);
+        _send(p, payer);
+        _assertOthersSafe();
+    }
+
+    // An owed lookalike token (V3-C8, V3-C21)
+
+    /// @dev A lookalike the owner listed, which passes the vault's own stock test, with one open gift its maker made.
+    function _owedLookalike() internal returns (LookalikeStock fake) {
+        fake = new LookalikeStock("NVIDIA xStock", "NVDAB", address(compliance), address(pause));
+        vm.prank(owner);
+        vault.listToken(address(fake));
+        fake.mint(stranger, 1);
+        vm.prank(stranger);
+        fake.approve(address(vault), 1);
+        _createFrom(stranger, address(fake), 1, 1, _nextKey());
+        assertEq(vault.liabilities(address(fake)), 1, "an open gift owes the lookalike");
+    }
+
+    /// @dev The auditor's lookalike freeze, now shut. Once the lookalike's maker makes every balance read of it
+    ///      revert, a purchase of a real stock still lands, real gifts still claim, and rescues of a real stock and of
+    ///      native coin still pay. Only the lookalike's own gift cannot leave while its maker keeps it broken.
+    function test_C21_brokenOwedLookalike_purchasesClaimsAndRescuesOfRealGiftsKeepWorking() public {
+        LookalikeStock fake = _owedLookalike();
+        uint256 fakeGift = vault.nextGiftId() - 1;
+        fake.setBroken(true);
+
+        Purchase memory p = _purchase(1, STOCK_OUT);
+        uint256 giftId = _send(p, payer);
+        assertEq(vault.getGift(giftId).amountPerSlot, STOCK_OUT, "a real purchase landed");
+        _assertOthersSafe();
+        _claim(giftId, p.keyPk, friend);
+        assertEq(stock.balanceOf(friend), STOCK_OUT, "a real gift claimed");
+
+        stock.mint(address(vault), 1e18);
+        vm.deal(address(vault), 1 ether);
+        vm.startPrank(owner);
+        vault.rescueSurplus(address(stock), owner);
+        vault.rescueSurplus(address(0), owner);
+        vm.stopPrank();
+        assertEq(stock.balanceOf(owner), 1e18, "the stray stock was rescued");
+        assertEq(owner.balance, 1 ether, "the native coin was rescued");
+        _assertOthersSafe();
+
+        vm.warp(vault.getGift(fakeGift).expiry);
+        vm.expectRevert(LookalikeStock.Broken.selector);
+        vault.refund(fakeGift);
     }
 
     /// @dev V3-C19: if the pull ever arrived short, the trade could only be paid from USDT the vault already held,
@@ -383,10 +535,13 @@ contract BStockGiftVaultEdgesTest is BStockVaultSetup {
         _send(p, payer);
     }
 
-    /// @dev Calls `data` from `caller` at every gas limit from 30,000 up, 1,000 at a time, until it goes through.
+    /// @dev Calls `data` from `caller` at every gas limit from `start` up, `step` at a time, until it goes through.
     ///      No attempt may fail with any of `refusals`. Returns how many attempts were refused RuleGasTooLow.
-    function _sweepGas(address caller, bytes memory data, bytes4[] memory refusals) internal returns (uint256 starved) {
-        for (uint256 gasGiven = 30_000; gasGiven <= 2_000_000; gasGiven += 1_000) {
+    function _sweepGas(address caller, bytes memory data, bytes4[] memory refusals, uint256 start, uint256 step)
+        internal
+        returns (uint256 starved)
+    {
+        for (uint256 gasGiven = start; gasGiven <= 2_000_000; gasGiven += step) {
             vm.prank(caller);
             (bool ok, bytes memory answer) = address(vault).call{gas: gasGiven}(data);
             if (ok) return starved;
@@ -413,14 +568,37 @@ contract BStockGiftVaultEdgesTest is BStockVaultSetup {
         refusals[2] = GiftEscrow.SenderNotAllowed.selector;
 
         uint256 giftId = vault.nextGiftId();
-        assertGt(_sweepGas(payer, _buyCall(p), refusals), 0, "some purchase attempts were starved");
+        assertGt(_sweepGas(payer, _buyCall(p), refusals, 30_000, 1_000), 0, "some purchase attempts were starved");
         assertEq(vault.getGift(giftId).amountPerSlot, STOCK_OUT, "the purchase went through with enough gas");
 
         (bytes memory keySig, bytes memory approval, uint64 deadline) = _claimArgs(giftId, p.keyPk, friend);
         bytes memory claimCall = abi.encodeCall(vault.claim, (giftId, friend, keySig, approval, deadline));
-        assertGt(_sweepGas(stranger, claimCall, refusals), 0, "some claim attempts were starved");
+        assertGt(_sweepGas(stranger, claimCall, refusals, 30_000, 1_000), 0, "some claim attempts were starved");
         assertEq(stock.balanceOf(friend), STOCK_OUT, "the claim paid with enough gas");
         _assertOthersSafe();
+    }
+
+    /// @dev The floor's promise probed where it matters, with the auditor's judgement that needs 90,000 of the
+    ///      100,000 gas, for the payer and for the vault, swept in 500-gas steps from 60,000. Any floor below the full
+    ///      RULE_READ_GAS plus the 64th the EVM holds back would let some attempt hand a read less than 90,000 and see
+    ///      it as a refusal. The 60,000 sweep above passes with a much lower floor.
+    function test_ruleReadsNearTheCap_starvedCallerGetsRuleGasTooLow_neverARefusal() public {
+        compliance.setExtraWork(payer, 90_000);
+        compliance.setExtraWork(address(vault), 90_000);
+        Purchase memory p = _purchase(1, STOCK_OUT);
+        bytes4[] memory refusals = new bytes4[](3);
+        refusals[0] = GiftEscrow.NotStockToken.selector;
+        refusals[1] = GiftEscrow.VaultCannotHoldAndSend.selector;
+        refusals[2] = GiftEscrow.SenderNotAllowed.selector;
+
+        uint256 giftId = vault.nextGiftId();
+        assertGt(_sweepGas(payer, _buyCall(p), refusals, 60_000, 500), 0, "some purchase attempts were starved");
+        assertEq(vault.getGift(giftId).sender, payer, "the purchase went through with enough gas");
+
+        (bytes memory keySig, bytes memory approval, uint64 deadline) = _claimArgs(giftId, p.keyPk, friend);
+        bytes memory claimCall = abi.encodeCall(vault.claim, (giftId, friend, keySig, approval, deadline));
+        assertGt(_sweepGas(stranger, claimCall, refusals, 60_000, 500), 0, "some claim attempts were starved");
+        assertEq(stock.balanceOf(friend), STOCK_OUT, "the claim paid with enough gas");
     }
 
     // What a purchase may call, trailing bytes, gas
