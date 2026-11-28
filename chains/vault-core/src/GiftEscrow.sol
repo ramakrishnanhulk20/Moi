@@ -22,7 +22,8 @@ import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 /// @dev Rule numbers V3-C1 to V3-C80 point to the version 3 threat model, sections C and E. Amounts are raw token
 ///      units. The chain vault that inherits this lists its tokens, implements the five open hooks at the bottom
 ///      (and may override _senderCanReceive) and adds buyAndGift on top of _checkTerms, _checkServerOk and
-///      _record. Nothing here can be upgraded.
+///      _record, paying any stock out through _payExact and reading owed balances that must not block it through
+///      _readBalance. Nothing here can be upgraded.
 abstract contract GiftEscrow is Ownable2Step, Pausable, ReentrancyGuardTransient, EIP712 {
     using SafeERC20 for IERC20;
 
@@ -69,8 +70,10 @@ abstract contract GiftEscrow is Ownable2Step, Pausable, ReentrancyGuardTransient
     bytes32 public constant CLAIM_TYPEHASH = keccak256("Claim(uint256 giftId,address recipient)");
     /// @notice EIP-712 type a claim key signs to send a personal gift back to its sender (V3-C11).
     bytes32 public constant DECLINE_TYPEHASH = keccak256("Decline(uint256 giftId)");
-    /// @notice EIP-712 type the approver signs to let one recipient claim before a deadline (V3-C13).
-    bytes32 public constant APPROVAL_TYPEHASH = keccak256("Approval(uint256 giftId,address recipient,uint64 deadline)");
+    /// @notice EIP-712 type the approver signs to let one recipient claim before a deadline, within one approval
+    ///         epoch (V3-C13, V3-C80).
+    bytes32 public constant APPROVAL_TYPEHASH =
+        keccak256("Approval(uint256 giftId,address recipient,uint64 deadline,uint64 epoch)");
     /// @notice EIP-712 type of a gift's terms, with the note as its keccak256 hash (V3-C12).
     bytes32 public constant GIFT_TERMS_TYPEHASH = keccak256(
         "GiftTerms(address token,uint32 slots,uint64 opensAt,uint64 expiry,address gateToken,uint256 gateMin,bytes32 noteHash,address claimKey)"
@@ -100,11 +103,16 @@ abstract contract GiftEscrow is Ownable2Step, Pausable, ReentrancyGuardTransient
     uint256 public constant MAX_TOKENS = 32;
     /// @notice Furthest past the current block a purchase approval (ServerOk) deadline may be (V3-C17).
     uint64 public constant MAX_BUY_WINDOW = 10 minutes;
+    /// @notice Gas given to each read of another owed token's balance during a rescue (V3-C8).
+    uint256 public constant BALANCE_READ_GAS = 100_000;
 
     /// @dev The EVM forwards at most 63/64 of the gas left (EIP-150), so the gate gets its full GATE_GAS only
     ///      when the caller holds GATE_GAS plus a 64th of it, plus the cost of the call itself (a cold account
     ///      read is 2,600) and the few instructions before it. 5,000 covers that with room to spare.
     uint256 private constant GATE_GAS_FLOOR = GATE_GAS + GATE_GAS / 63 + 5_000;
+    /// @dev The same sum for BALANCE_READ_GAS, so a read the caller starved is refused with its own error and is
+    ///      never taken for a token that cannot be read.
+    uint256 private constant BALANCE_READ_GAS_FLOOR = BALANCE_READ_GAS + BALANCE_READ_GAS / 63 + 5_000;
 
     /// @notice Unix time in seconds after which no gift may expire (V3-C9, V3-C74). Set once at deployment.
     uint64 public immutable serviceEnd;
@@ -125,6 +133,8 @@ abstract contract GiftEscrow is Ownable2Step, Pausable, ReentrancyGuardTransient
     address[] private _giftedTokens;
     mapping(address token => bool) private _isGiftedToken;
     address private _approver;
+    /// @dev Shares a slot with _approver, which every claim reads anyway.
+    uint64 private _approvalEpoch;
     address private _pendingApprover;
     uint64 private _approverEffectiveAt;
     bool private _approverStopped;
@@ -169,7 +179,8 @@ abstract contract GiftEscrow is Ownable2Step, Pausable, ReentrancyGuardTransient
     /// @notice A scheduled approver change was withdrawn before it took effect, by cancelApproverChange or by
     ///         stopApprover.
     event ApproverChangeCancelled(address indexed cancelled);
-    /// @notice Claims stopped accepting `approver`'s signatures until a new approver takes effect (V3-C80).
+    /// @notice Claims stopped accepting `approver`'s signatures until a new approver takes effect, and
+    ///         approvalEpoch() went up by one, so no approval signed before this can ever pay (V3-C80).
     event ApproverHalted(address indexed approver);
     /// @notice A scheduled approver took over from `previous`, and `stopLifted` says whether that ended a stop.
     ///         Storage catches up in the first call that settles the approver, which may come after effectiveAt;
@@ -181,6 +192,7 @@ abstract contract GiftEscrow is Ownable2Step, Pausable, ReentrancyGuardTransient
 
     error ZeroAddress();
     error ServiceEndInPast();
+    error BadSender();
     error TokenNotListed();
     error NotStockToken();
     error ZeroAmount();
@@ -210,6 +222,7 @@ abstract contract GiftEscrow is Ownable2Step, Pausable, ReentrancyGuardTransient
     error BadApproval();
     error GateGasTooLow();
     error GateNotMet();
+    error BalanceReadGasTooLow();
     error SenderNotAllowed();
     error SenderCannotReceive();
     error NotSender();
@@ -225,6 +238,7 @@ abstract contract GiftEscrow is Ownable2Step, Pausable, ReentrancyGuardTransient
     error ApproverAlreadyStopped();
     error NothingToRescue();
     error Insolvent(address token);
+    error PayoutMismatch(address token);
     error RenounceDisabled();
 
     /// @notice Sets the owner, the first approver and the service end date. The chain vault lists its tokens.
@@ -281,18 +295,20 @@ abstract contract GiftEscrow is Ownable2Step, Pausable, ReentrancyGuardTransient
     /// @param recipient The address that receives one slot. Bound into both signatures.
     /// @param keySignature A 65-byte signature by the gift's claim key over claimDigest(giftId, recipient).
     /// @param approverSignature A 65-byte signature by approver() over approvalDigest(giftId, recipient,
-    ///        deadline).
+    ///        deadline, approvalEpoch()).
     /// @param deadline Unix time in seconds the approval is good until, inclusive, at most MAX_APPROVAL_WINDOW
     ///        past the current block.
     /// @dev Never checks pause and never reads the token list (V3-C7). Reverts GiftNotOpen once every slot is
     ///      taken, the gift has ended or never existed (V3-C5); NotOpenYet before opensAt; GiftExpired from expiry
     ///      on (V3-C9); ApproverStopped while the approver is stopped (V3-C80); BadRecipient for zero, this vault
     ///      or any address the chain refuses (V3-C24); AlreadyClaimed when this recipient already took a slot
-    ///      (V3-C2); BadKeySignature or BadApproval for a signature that is malformed, high-s, of another type or
-    ///      by another key (V3-C11, V3-C12, V3-C13); ApprovalExpired or ApprovalWindowTooLong (V3-C13);
+    ///      (V3-C2); BadKeySignature or BadApproval for a signature that is malformed, high-s, of another type, by
+    ///      another key or, for the approval, from an earlier epoch (V3-C11, V3-C12, V3-C13, V3-C80);
+    ///      ApprovalExpired or ApprovalWindowTooLong (V3-C13);
     ///      GateGasTooLow or GateNotMet for the holder gate (V3-C23); SenderNotAllowed when the token's live rules
-    ///      no longer allow the original sender (V3-C35); or the payout's own error, which undoes the whole claim
-    ///      (V3-C6). Emits GiftClaimed.
+    ///      no longer allow the original sender (V3-C35); PayoutMismatch unless the vault's balance fell by exactly
+    ///      one slot (V3-C1); or the payout's own error. Any revert undoes the whole claim (V3-C6). Emits
+    ///      GiftClaimed.
     function claim(
         uint256 giftId,
         address recipient,
@@ -315,7 +331,7 @@ abstract contract GiftEscrow is Ownable2Step, Pausable, ReentrancyGuardTransient
         // read), which cannot change state.
         // forge-lint: disable-next-line(reentrancy-events)
         emit GiftClaimed(giftId, recipient, msg.sender, amount, claimedSoFar);
-        _pay(token, recipient, amount, giftId);
+        _payExact(token, recipient, amount, giftId);
     }
 
     /// @notice Sends an open personal gift back to its sender. Anyone may submit it with the claim key's
@@ -324,7 +340,8 @@ abstract contract GiftEscrow is Ownable2Step, Pausable, ReentrancyGuardTransient
     /// @param keySignature A 65-byte signature by the gift's claim key over declineDigest(giftId).
     /// @dev Never checks pause, the approver, the gate or the token list, because it only returns tokens to the
     ///      sender (V3-C7). Reverts GiftNotOpen (V3-C5), NotPersonalGift for a drop (V3-C14), BadKeySignature
-    ///      (V3-C11), or the payout's own error (V3-C6). Emits GiftDeclined.
+    ///      (V3-C11), PayoutMismatch unless the vault's balance fell by exactly the amount (V3-C1), or the payout's
+    ///      own error (V3-C6). Emits GiftDeclined.
     function decline(uint256 giftId, bytes calldata keySignature) external nonReentrant {
         Gift storage gift = _gifts[giftId];
         if (gift.state != State.Open) revert GiftNotOpen();
@@ -339,15 +356,16 @@ abstract contract GiftEscrow is Ownable2Step, Pausable, ReentrancyGuardTransient
         // The only call before this point is signature recovery, which is static and cannot change state.
         // forge-lint: disable-next-line(reentrancy-events)
         emit GiftDeclined(giftId, sender, amount);
-        _pay(token, sender, amount, giftId);
+        _payExact(token, sender, amount, giftId);
     }
 
     /// @notice Lets a personal gift's sender take it back at any time before it is claimed and before it expires.
     /// @param giftId The personal gift to take back.
     /// @dev Never checks pause, the approver, the gate or the token list (V3-C7). Reverts GiftNotOpen once the
     ///      gift was claimed or ended (V3-C5), NotSender unless the caller is the stored sender, NotPersonalGift
-    ///      for a drop (V3-C14), GiftExpired from expiry on, when refund is the way back (V3-C9), or the payout's
-    ///      own error (V3-C6). Emits GiftTakenBack.
+    ///      for a drop (V3-C14), GiftExpired from expiry on, when refund is the way back (V3-C9), PayoutMismatch
+    ///      unless the vault's balance fell by exactly the amount (V3-C1), or the payout's own error (V3-C6). Emits
+    ///      GiftTakenBack.
     function takeBack(uint256 giftId) external nonReentrant {
         Gift storage gift = _gifts[giftId];
         if (gift.state != State.Open) revert GiftNotOpen();
@@ -360,15 +378,15 @@ abstract contract GiftEscrow is Ownable2Step, Pausable, ReentrancyGuardTransient
         gift.state = State.TakenBack;
         liabilities[token] -= amount;
         emit GiftTakenBack(giftId, msg.sender, amount);
-        _pay(token, msg.sender, amount, giftId);
+        _payExact(token, msg.sender, amount, giftId);
     }
 
     /// @notice Lets a drop's sender take back every unclaimed slot and end the drop.
     /// @param giftId The drop to close.
     /// @dev Never checks pause, the approver, the gate or the token list (V3-C7). Reverts GiftNotOpen (V3-C5),
-    ///      NotSender unless the caller is the stored sender, NotADrop for a personal gift (V3-C14), or the
-    ///      payout's own error (V3-C6). Pays (slots - claimed) * amountPerSlot, so claimed slots are never paid
-    ///      twice (V3-C2). Emits DropClosed.
+    ///      NotSender unless the caller is the stored sender, NotADrop for a personal gift (V3-C14), PayoutMismatch
+    ///      unless the vault's balance fell by exactly the amount (V3-C1), or the payout's own error (V3-C6). Pays
+    ///      (slots - claimed) * amountPerSlot, so claimed slots are never paid twice (V3-C2). Emits DropClosed.
     function close(uint256 giftId) external nonReentrant {
         Gift storage gift = _gifts[giftId];
         if (gift.state != State.Open) revert GiftNotOpen();
@@ -381,14 +399,15 @@ abstract contract GiftEscrow is Ownable2Step, Pausable, ReentrancyGuardTransient
         gift.state = State.Closed;
         liabilities[token] -= amount;
         emit DropClosed(giftId, msg.sender, amount, unclaimed);
-        _pay(token, msg.sender, amount, giftId);
+        _payExact(token, msg.sender, amount, giftId);
     }
 
     /// @notice Returns everything unclaimed in an expired gift to its sender. Anyone may call.
     /// @param giftId The gift to refund.
     /// @dev Needs no server, approver, relayer or owner, and never checks pause or the token list (V3-C7).
-    ///      Reverts GiftNotOpen (V3-C5), GiftNotExpired before expiry (V3-C9), or the payout's own error (V3-C6).
-    ///      Pays (slots - claimed) * amountPerSlot (V3-C2). Emits GiftRefunded.
+    ///      Reverts GiftNotOpen (V3-C5), GiftNotExpired before expiry (V3-C9), PayoutMismatch unless the vault's
+    ///      balance fell by exactly the amount (V3-C1), or the payout's own error (V3-C6). Pays
+    ///      (slots - claimed) * amountPerSlot (V3-C2). Emits GiftRefunded.
     function refund(uint256 giftId) external nonReentrant {
         Gift storage gift = _gifts[giftId];
         if (gift.state != State.Open) revert GiftNotOpen();
@@ -401,18 +420,18 @@ abstract contract GiftEscrow is Ownable2Step, Pausable, ReentrancyGuardTransient
         gift.state = State.Refunded;
         liabilities[token] -= amount;
         emit GiftRefunded(giftId, sender, amount, unclaimed);
-        _pay(token, sender, amount, giftId);
+        _payExact(token, sender, amount, giftId);
     }
 
     /// @notice Schedules `newApprover` to replace the approver APPROVER_DELAY from now, so drop senders can close
     ///         first if they object (V3-C13).
     /// @param newApprover The next approver. Scheduling the current approver again is how a stop is lifted
-    ///        after the delay.
+    ///        after the delay; approvals it signed before the stop stay dead, because the stop moved the epoch.
     /// @dev Only the owner. Reverts ZeroAddress (V3-C13). A change already in effect is settled first;
     ///      scheduling again replaces a waiting change and restarts the clock. Once the new approver takes effect,
     ///      every approval the old one signed stops working. A stop withdraws any change scheduled before it, so
     ///      only a change scheduled after the stop can lift it, a full APPROVER_DELAY after scheduling (V3-C80).
-    ///      Emits ApproverScheduled.
+    ///      A change taking effect leaves approvalEpoch() alone. Emits ApproverScheduled.
     function scheduleApprover(address newApprover) external nonReentrant onlyOwner {
         if (newApprover == address(0)) revert ZeroAddress();
         _settleApprover();
@@ -435,18 +454,21 @@ abstract contract GiftEscrow is Ownable2Step, Pausable, ReentrancyGuardTransient
         emit ApproverChangeCancelled(cancelled);
     }
 
-    /// @notice Stops every claim at once, for a stolen approver key (V3-C80), and withdraws any approver change
-    ///         still waiting. Moves no token: decline, takeBack, close and refund keep working, and purchase
-    ///         approvals still count.
+    /// @notice Stops every claim at once, for a stolen approver key or an abused signing service (V3-C80), and
+    ///         withdraws any approver change still waiting. Every approval signed before the stop is dead for good,
+    ///         even if the same key is scheduled again. Moves no token: decline, takeBack, close and refund keep
+    ///         working, and purchase approvals still count.
     /// @dev Only the owner. Reverts ApproverAlreadyStopped if already stopped. A change due by now is settled
-    ///      first, so the stop holds the approver actually in effect. A change still waiting is withdrawn, because
-    ///      it would otherwise lift the stop when its time came, possibly a second later; the stop therefore lasts
-    ///      until an approver scheduled after it takes effect, at least APPROVER_DELAY later. Emits ApproverHalted,
-    ///      then ApproverChangeCancelled when a change was waiting.
+    ///      first, so the stop holds the approver actually in effect. Adds one to approvalEpoch(), which every
+    ///      approval signs, so lifting the stop never revives an approval signed before it. A change still waiting
+    ///      is withdrawn, because it would otherwise lift the stop when its time came, possibly a second later; the
+    ///      stop therefore lasts until an approver scheduled after it takes effect, at least APPROVER_DELAY later.
+    ///      Emits ApproverHalted, then ApproverChangeCancelled when a change was waiting.
     function stopApprover() external nonReentrant onlyOwner {
         _settleApprover();
         if (_approverStopped) revert ApproverAlreadyStopped();
         _approverStopped = true;
+        ++_approvalEpoch;
         emit ApproverHalted(_approver);
         address cancelled = _pendingApprover;
         if (cancelled != address(0)) {
@@ -476,18 +498,24 @@ abstract contract GiftEscrow is Ownable2Step, Pausable, ReentrancyGuardTransient
     /// @param to Where the surplus goes.
     /// @dev Only the owner. Pays at most balanceOf(token) minus liabilities[token], and may not lower the balance of
     ///      any other token that gifts are owed (V3-C8). A token already short, for example after an issuer seized
-    ///      from the vault, blocks only its own rescue, never native coin or another token's. Reverts ZeroAddress for
+    ///      from the vault, blocks only its own rescue, never native coin or another token's. So does an owed token
+    ///      whose balance cannot be read before the rescue pays: that check skips it, because no gift in it can pay
+    ///      out anyway (every payout reads that balance) and GiftEscrow grants no allowances. Reverts ZeroAddress for
     ///      a zero `to`; NothingToRescue when the native balance is zero, or when the token balance is at or below
-    ///      liabilities; the transfer's own error; or Insolvent(t) when, after paying, `token` is held below its
-    ///      liabilities or another owed token `t` is held below its balance before the rescue. That last check is
-    ///      what stops a token reachable under two addresses being drained through its alias. Emits SurplusRescued.
+    ///      liabilities; BalanceReadGasTooLow when too little gas is left to read another owed token's balance with
+    ///      its full BALANCE_READ_GAS; the transfer's own error; or Insolvent(t) when, after paying, `token` is held
+    ///      below its liabilities, or another owed token `t` that could be read before is now held below that
+    ///      balance or can no longer be read. That last check is what stops a token reachable under two addresses
+    ///      being drained through its alias. Emits SurplusRescued.
     function rescueSurplus(address token, address to) external nonReentrant onlyOwner {
         _settleApprover();
         if (to == address(0)) revert ZeroAddress();
-        uint256[] memory othersBefore = _otherOwedBalances(token);
+        (uint256[] memory othersBefore, bool[] memory watched) = _otherOwedBalances(token);
+        // The only calls before either event are static balance reads, which cannot change state.
         if (token == address(0)) {
             uint256 native = address(this).balance;
             if (native == 0) revert NothingToRescue();
+            // forge-lint: disable-next-line(reentrancy-events)
             emit SurplusRescued(address(0), to, native);
             Address.sendValue(payable(to), native);
         } else {
@@ -495,11 +523,12 @@ abstract contract GiftEscrow is Ownable2Step, Pausable, ReentrancyGuardTransient
             uint256 owed = liabilities[token];
             if (balance <= owed) revert NothingToRescue();
             uint256 surplus = balance - owed;
+            // forge-lint: disable-next-line(reentrancy-events)
             emit SurplusRescued(token, to, surplus);
             IERC20(token).safeTransfer(to, surplus);
             if (IERC20(token).balanceOf(address(this)) < owed) revert Insolvent(token);
         }
-        _requireOthersNotLowered(token, othersBefore);
+        _requireOthersNotLowered(othersBefore, watched);
     }
 
     /// @notice Starts a two-step ownership transfer; `newOwner` must call acceptOwnership (V3-C8).
@@ -548,13 +577,18 @@ abstract contract GiftEscrow is Ownable2Step, Pausable, ReentrancyGuardTransient
     }
 
     /// @notice The EIP-712 digest the approver signs to let `recipient` claim one slot of `giftId` until
-    ///         `deadline` (V3-C13).
+    ///         `deadline`, valid only while approvalEpoch() is `epoch` (V3-C13, V3-C80).
     /// @param giftId The gift being claimed.
     /// @param recipient The address that will receive the slot.
     /// @param deadline Unix time in seconds the approval is good until, inclusive.
+    /// @param epoch The approval epoch at signing; claim checks against approvalEpoch() at the claim block.
     /// @return The digest to sign with the approver key.
-    function approvalDigest(uint256 giftId, address recipient, uint64 deadline) public view returns (bytes32) {
-        return _hashTypedDataV4(keccak256(abi.encode(APPROVAL_TYPEHASH, giftId, recipient, deadline)));
+    function approvalDigest(uint256 giftId, address recipient, uint64 deadline, uint64 epoch)
+        public
+        view
+        returns (bytes32)
+    {
+        return _hashTypedDataV4(keccak256(abi.encode(APPROVAL_TYPEHASH, giftId, recipient, deadline, epoch)));
     }
 
     /// @notice The EIP-712 struct hash of a gift's terms, with noteHash = keccak256(note) (V3-C12).
@@ -643,6 +677,12 @@ abstract contract GiftEscrow is Ownable2Step, Pausable, ReentrancyGuardTransient
         return (_pendingApprover, _approverEffectiveAt);
     }
 
+    /// @notice The approval epoch every claim approval must be signed for (V3-C80).
+    /// @return Zero at deployment, plus one for every stopApprover. Nothing else changes it.
+    function approvalEpoch() external view returns (uint64) {
+        return _approvalEpoch;
+    }
+
     /// @notice Whether claims are stopped at this block (V3-C80).
     /// @return True from stopApprover until a scheduled approver takes effect.
     function approverStopped() external view returns (bool) {
@@ -652,7 +692,7 @@ abstract contract GiftEscrow is Ownable2Step, Pausable, ReentrancyGuardTransient
 
     /// @dev Every creation check that does not need the amount (V3-C9, V3-C10, V3-C15, V3-C36, V3-C37). Callers
     ///      run it before any external call that moves value, and then _record in the same call with the same
-    ///      terms and sender. Reverts TokenNotListed, NotStockToken, BadSlotCount, ZeroClaimKey,
+    ///      terms and sender. Reverts BadSender, TokenNotListed, NotStockToken, BadSlotCount, ZeroClaimKey,
     ///      ClaimKeyAlreadyUsed, OpensAtNotBeforeExpiry, ClaimWindowTooShort, LifetimeTooLong (which also catches
     ///      a time in milliseconds), ExpiryAfterServiceEnd, NoteTooLong, BadGate, BadKeyProof,
     ///      VaultCannotHoldAndSend, SenderNotAllowed or SenderCannotReceive. Pause is the caller's whenNotPaused.
@@ -660,6 +700,9 @@ abstract contract GiftEscrow is Ownable2Step, Pausable, ReentrancyGuardTransient
         internal
         view
     {
+        // Every way back pays the sender, and a payout from this vault to itself moves nothing, so such a gift's
+        // stock could never go back.
+        if (sender == address(this)) revert BadSender();
         if (!isListed[t.token]) revert TokenNotListed();
         if (!_isStockToken(t.token)) revert NotStockToken();
         if (t.slots == 0 || t.slots > MAX_SLOTS) revert BadSlotCount();
@@ -807,7 +850,33 @@ abstract contract GiftEscrow is Ownable2Step, Pausable, ReentrancyGuardTransient
         }
     }
 
-    /// @dev Pays `amount` of `token` to `to` for gift `giftId`, reverting on any failure (V3-C6, V3-C40).
+    /// @dev This vault's balance of `token`, read by _readWord under BALANCE_READ_GAS. `ok` is false when the token
+    ///      reverts, runs out of that gas or answers anything but 32 bytes. Reverts BalanceReadGasTooLow when the
+    ///      caller cannot hand the read its full BALANCE_READ_GAS, so `ok` false always means the token failed, never
+    ///      that the caller starved it (V3-C8). Chain vaults reuse it wherever an owed balance must not block them.
+    function _readBalance(address token) internal view returns (bool ok, uint256 balance) {
+        bytes memory query = abi.encodeCall(IERC20.balanceOf, (address(this)));
+        // Stopping the whole caller is the point: inside a loop, a starved read must not be skipped as a failure.
+        // forge-lint: disable-next-line(require-revert-in-loop)
+        if (gasleft() < BALANCE_READ_GAS_FLOOR) revert BalanceReadGasTooLow();
+        (ok, balance) = _readWord(token, query, BALANCE_READ_GAS);
+    }
+
+    /// @dev Pays through _pay and reverts PayoutMismatch(token) unless this vault's balance of `token` fell by exactly
+    ///      `amount`: the outbound twin of createGift's AmountMismatch (V3-C1, V3-C3). Liabilities fall by what was
+    ///      asked, so a token that takes more than it delivers (an issuer upgrade, say) would otherwise let each
+    ///      payout spend stock owed to other gifts. A balance that grows or that cannot be read also reverts, so a
+    ///      misbehaving token fails closed. Every exit here pays through it, and chain vaults should too.
+    function _payExact(address token, address to, uint256 amount, uint256 giftId) internal {
+        uint256 balanceBefore = IERC20(token).balanceOf(address(this));
+        _pay(token, to, amount, giftId);
+        uint256 balanceAfter = IERC20(token).balanceOf(address(this));
+        // Ordered so neither side can underflow: a balance that grew reverts before the subtraction.
+        if (balanceAfter > balanceBefore || balanceBefore - balanceAfter != amount) revert PayoutMismatch(token);
+    }
+
+    /// @dev Pays `amount` of `token` to `to` for gift `giftId`, reverting on any failure (V3-C6, V3-C40). GiftEscrow
+    ///      calls it only through _payExact, which checks what actually left the vault.
     function _pay(address token, address to, uint256 amount, uint256 giftId) internal virtual;
 
     /// @dev Whether the token's live rules still allow `sender` to send. A read that fails is false (V3-C35).
@@ -855,7 +924,7 @@ abstract contract GiftEscrow is Ownable2Step, Pausable, ReentrancyGuardTransient
         if (!_signedBy(claimDigest(giftId, recipient), keySignature, gift.claimKey)) revert BadKeySignature();
         if (deadline < block.timestamp) revert ApprovalExpired();
         if (deadline > block.timestamp + MAX_APPROVAL_WINDOW) revert ApprovalWindowTooLong();
-        if (!_signedBy(approvalDigest(giftId, recipient, deadline), approverSignature, _approver)) {
+        if (!_signedBy(approvalDigest(giftId, recipient, deadline, _approvalEpoch), approverSignature, _approver)) {
             revert BadApproval();
         }
         address gateToken = gift.gateToken;
@@ -886,33 +955,41 @@ abstract contract GiftEscrow is Ownable2Step, Pausable, ReentrancyGuardTransient
         return ok && balance >= minimum;
     }
 
-    /// @dev V3-C8. The vault's balance of every token gifts are owed, other than `token`, read before a rescue pays;
-    ///      zero for the rest. Entries come only from _record, which needs a listed token, so the list grows only as
-    ///      the owner lists new stocks (at most 32 at once). The two passes cost about 11,000 gas per entry at most
-    ///      (cold reads and a balanceOf, then warm ones), so even 1,000 tokens over the vault's life stay near a
-    ///      quarter of a 40,000,000 gas block. Only rescueSurplus loops.
-    function _otherOwedBalances(address token) private view returns (uint256[] memory balances) {
+    /// @dev V3-C8. For every token gifts are owed, other than `token`, the vault's balance read before a rescue pays
+    ///      and whether that read worked (`watched`); zero and false for the rest. A token whose read fails here is
+    ///      left unwatched, for the reason rescueSurplus gives. Entries come only from _record, which needs a listed
+    ///      token, so the list grows only as the owner lists new stocks (at most 32 at once). An honest balanceOf
+    ///      keeps the two passes near 11,000 gas per owed token, so even 1,000 tokens over the vault's life stay near
+    ///      a quarter of a 40,000,000 gas block. The worst is a token that spends nearly all of BALANCE_READ_GAS on
+    ///      both reads and still answers, about 205,000 (one that fails is read once), so 32 such tokens at once
+    ///      cost about 6,600,000, a sixth of that block. Only rescueSurplus loops.
+    function _otherOwedBalances(address token)
+        private
+        view
+        returns (uint256[] memory balances, bool[] memory watched)
+    {
         uint256 count = _giftedTokens.length;
         balances = new uint256[](count);
+        watched = new bool[](count);
         for (uint256 i = 0; i < count; ++i) {
             address owedToken = _giftedTokens[i];
             if (owedToken != token && liabilities[owedToken] != 0) {
-                // forge-lint: disable-next-line(calls-loop)
-                balances[i] = IERC20(owedToken).balanceOf(address(this));
+                (watched[i], balances[i]) = _readBalance(owedToken);
             }
         }
     }
 
-    /// @dev V3-C8. Reverts Insolvent(t) when a rescue of `token` lowered the balance of another owed token `t`.
-    ///      Liabilities cannot change during a rescue, because the shared guard keeps every gift function out, so
-    ///      this pass checks exactly the tokens _otherOwedBalances read.
-    function _requireOthersNotLowered(address token, uint256[] memory before) private view {
+    /// @dev V3-C8. Reverts Insolvent(t) when a rescue lowered the balance of a watched owed token `t`, or left it
+    ///      unreadable. Liabilities cannot change during a rescue, because the shared guard keeps every gift function
+    ///      out, so the tokens watched before are exactly the ones that still need checking.
+    function _requireOthersNotLowered(uint256[] memory before, bool[] memory watched) private view {
         uint256 count = before.length;
         for (uint256 i = 0; i < count; ++i) {
+            if (!watched[i]) continue;
             address owedToken = _giftedTokens[i];
-            if (owedToken == token || liabilities[owedToken] == 0) continue;
-            // forge-lint: disable-next-line(calls-loop, require-revert-in-loop)
-            if (IERC20(owedToken).balanceOf(address(this)) < before[i]) revert Insolvent(owedToken);
+            (bool ok, uint256 balance) = _readBalance(owedToken);
+            // forge-lint: disable-next-line(require-revert-in-loop)
+            if (!ok || balance < before[i]) revert Insolvent(owedToken);
         }
     }
 

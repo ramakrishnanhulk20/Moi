@@ -17,7 +17,7 @@ import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
 import {GiftEscrow} from "../src/GiftEscrow.sol";
 import {EscrowSetup} from "./support/EscrowSetup.sol";
 import {TestEscrow} from "./support/TestEscrow.sol";
-import {PlainToken, SurchargeToken, TwinToken} from "./support/Tokens.sol";
+import {FragileReadToken, PlainToken, ReentrantToken, SurchargeToken, TwinToken} from "./support/Tokens.sol";
 
 contract GiftEscrowTest is EscrowSetup {
     string internal constant DOMAIN_TYPE =
@@ -25,7 +25,7 @@ contract GiftEscrowTest is EscrowSetup {
     string internal constant KEY_PROOF_TYPE = "KeyProof(address sender)";
     string internal constant CLAIM_TYPE = "Claim(uint256 giftId,address recipient)";
     string internal constant DECLINE_TYPE = "Decline(uint256 giftId)";
-    string internal constant APPROVAL_TYPE = "Approval(uint256 giftId,address recipient,uint64 deadline)";
+    string internal constant APPROVAL_TYPE = "Approval(uint256 giftId,address recipient,uint64 deadline,uint64 epoch)";
     string internal constant GIFT_TERMS_TYPE =
         "GiftTerms(address token,uint32 slots,uint64 opensAt,uint64 expiry,address gateToken,uint256 gateMin,bytes32 noteHash,address claimKey)";
     string internal constant SERVER_OK_TYPE =
@@ -175,6 +175,16 @@ contract GiftEscrowTest is EscrowSetup {
         escrow.pause();
         uint256 keyPk = _nextKey();
         _createExpectRevert(_terms(1, vm.addr(keyPk)), "", keyPk, AMOUNT, Pausable.EnforcedPause.selector);
+    }
+
+    function test_createGift_revertsWhenTheVaultItselfIsTheSender() public {
+        uint256 keyPk = _nextKey();
+        bytes memory proof = _sign(keyPk, escrow.keyProofDigest(address(escrow)));
+        stock.mint(address(escrow), AMOUNT);
+        vm.expectRevert(GiftEscrow.BadSender.selector);
+        vm.prank(address(escrow));
+        escrow.createGift(_terms(1, vm.addr(keyPk)), "", proof, AMOUNT);
+        assertEq(escrow.nextGiftId(), 1);
     }
 
     function test_createGift_revertsOnUnlistedToken() public {
@@ -539,13 +549,14 @@ contract GiftEscrowTest is EscrowSetup {
         (uint256 giftId, uint256 keyPk) = _drop(3);
         uint64 deadline = _deadline();
         bytes memory keySig = _keySig(keyPk, giftId, friend);
-        bytes[] memory bad = new bytes[](6);
+        bytes[] memory bad = new bytes[](7);
         bad[0] = _approval(STRANGER_PK, giftId, friend, deadline);
         bad[1] = _approval(APPROVER_PK, giftId, stranger, deadline);
         bad[2] = _approval(APPROVER_PK, giftId, friend, deadline + 1);
         bad[3] = _approval(keyPk, giftId, friend, deadline);
         bad[4] = _highS(_approval(APPROVER_PK, giftId, friend, deadline));
         bad[5] = _sign(APPROVER_PK, escrow.claimDigest(giftId, friend));
+        bad[6] = _sign(APPROVER_PK, escrow.approvalDigest(giftId, friend, deadline, escrow.approvalEpoch() + 1));
         for (uint256 i = 0; i < bad.length; ++i) {
             vm.expectRevert(GiftEscrow.BadApproval.selector);
             escrow.claim(giftId, friend, keySig, bad[i], deadline);
@@ -908,6 +919,28 @@ contract GiftEscrowTest is EscrowSetup {
         assertTrue(escrow.approverStopped());
     }
 
+    function test_approvalEpoch_movesByOneOnEachStop_andOnNothingElse() public {
+        assertEq(escrow.approvalEpoch(), 0);
+        vm.startPrank(owner);
+        escrow.scheduleApprover(nextApprover);
+        vm.warp(block.timestamp + escrow.APPROVER_DELAY());
+        escrow.pause();
+        assertEq(escrow.approver(), nextApprover);
+        assertEq(escrow.approvalEpoch(), 0, "a routine rotation moved the epoch");
+
+        escrow.stopApprover();
+        assertEq(escrow.approvalEpoch(), 1);
+        escrow.scheduleApprover(nextApprover);
+        vm.warp(block.timestamp + escrow.APPROVER_DELAY());
+        escrow.unpause();
+        assertFalse(escrow.approverStopped());
+        assertEq(escrow.approvalEpoch(), 1, "lifting the stop moved the epoch");
+
+        escrow.stopApprover();
+        vm.stopPrank();
+        assertEq(escrow.approvalEpoch(), 2);
+    }
+
     function test_approverChanged_firesOnceAtSettlement_withTheStopFlag() public {
         (uint256 drop, uint256 keyPk) = _drop(3);
         vm.prank(owner);
@@ -964,7 +997,7 @@ contract GiftEscrowTest is EscrowSetup {
         bytes[] memory bad = new bytes[](3);
         bad[0] = _sign(STRANGER_PK, escrow.serverOkDigest(sender, terms, 100, 90, route, deadline));
         bad[1] = _highS(ok);
-        bad[2] = _sign(APPROVER_PK, escrow.approvalDigest(1, sender, deadline));
+        bad[2] = _sign(APPROVER_PK, escrow.approvalDigest(1, sender, deadline, 0));
         for (uint256 i = 0; i < bad.length; ++i) {
             vm.expectRevert(GiftEscrow.BadServerOk.selector);
             escrow.checkServerOk(sender, terms, 100, 90, route, deadline, bad[i]);
@@ -980,6 +1013,21 @@ contract GiftEscrowTest is EscrowSetup {
         escrow.checkServerOk(sender, terms, 100, 1, route, deadline, ok);
         vm.expectRevert(GiftEscrow.BadServerOk.selector);
         escrow.checkServerOk(sender, terms, 100, 90, bytes32(0), deadline, ok);
+    }
+
+    /// @dev The audit's F3. A change that is due but not yet in storage has already handed purchase approvals to
+    ///      the new approver, so the first purchase after effectiveAt settles before it checks the signature.
+    function test_checkServerOk_usesTheApproverInEffect_evenBeforeAnyoneSettles() public {
+        vm.prank(owner);
+        escrow.scheduleApprover(nextApprover);
+        vm.warp(block.timestamp + escrow.APPROVER_DELAY());
+        bytes32 terms = keccak256("terms");
+        uint64 deadline = _deadline();
+        bytes memory oldOk = _sign(APPROVER_PK, escrow.serverOkDigest(sender, terms, 1, 1, bytes32(0), deadline));
+        bytes memory newOk = _sign(NEXT_APPROVER_PK, escrow.serverOkDigest(sender, terms, 1, 1, bytes32(0), deadline));
+        vm.expectRevert(GiftEscrow.BadServerOk.selector);
+        escrow.checkServerOk(sender, terms, 1, 1, bytes32(0), deadline, oldOk);
+        escrow.checkServerOk(sender, terms, 1, 1, bytes32(0), deadline, newOk);
     }
 
     // ---------------------------------------------------------------- pause
@@ -1220,6 +1268,75 @@ contract GiftEscrowTest is EscrowSetup {
         assertEq(surcharge.balanceOf(address(escrow)), 2 * AMOUNT + 5);
     }
 
+    /// @dev The audit's accepted item 3, decided again. An owed token whose balanceOf fails used to block every
+    ///      rescue. No gift in it can pay out either, because every payout reads that balance, so the check
+    ///      before paying now leaves it out, whether it reverts or burns all the gas it is handed.
+    function test_rescueSurplus_anUnreadableOwedTokenNoLongerBlocksOtherRescues() public {
+        (FragileReadToken fragile, uint256 giftId) = _fragileGift();
+        FragileReadToken.Mode[2] memory modes = [FragileReadToken.Mode.Revert, FragileReadToken.Mode.BurnGas];
+        for (uint256 i = 0; i < modes.length; ++i) {
+            fragile.setMode(modes[i]);
+            vm.deal(address(escrow), 1 ether);
+            otherStock.mint(address(escrow), 9);
+            vm.startPrank(owner);
+            escrow.rescueSurplus(address(0), stranger);
+            escrow.rescueSurplus(address(otherStock), stranger);
+            vm.stopPrank();
+        }
+        assertEq(stranger.balance, 2 ether);
+        assertEq(otherStock.balanceOf(stranger), 18);
+
+        fragile.setMode(FragileReadToken.Mode.Revert);
+        vm.prank(owner);
+        vm.expectRevert(FragileReadToken.ReadRefused.selector);
+        escrow.rescueSurplus(address(fragile), stranger);
+        vm.prank(sender);
+        vm.expectRevert(FragileReadToken.ReadRefused.selector);
+        escrow.takeBack(giftId);
+        assertEq(escrow.liabilities(address(fragile)), AMOUNT);
+    }
+
+    function test_rescueSurplus_revertsWhenAnOwedTokenTurnsUnreadableDuringIt() public {
+        (FragileReadToken fragile,) = _fragileGift();
+        ReentrantToken flipper = new ReentrantToken();
+        flipper.mint(address(escrow), 5);
+        flipper.arm(address(fragile), abi.encodeCall(FragileReadToken.setMode, (FragileReadToken.Mode.Revert)));
+        vm.prank(owner);
+        vm.expectRevert(abi.encodeWithSelector(GiftEscrow.Insolvent.selector, address(fragile)));
+        escrow.rescueSurplus(address(flipper), stranger);
+        assertEq(flipper.balanceOf(address(escrow)), 5);
+        assertEq(uint8(fragile.mode()), uint8(FragileReadToken.Mode.Honest));
+    }
+
+    /// @dev Sweeps the rescue's gas limit one step at a time past both balance reads. The owed token runs out of gas
+    ///      unless handed nearly all of BALANCE_READ_GAS, so a read the caller starved after paying would make an
+    ///      honest token look unreadable and the rescue would revert Insolvent. The floor refuses every such limit
+    ///      with its own error instead.
+    function test_rescueSurplus_aStarvedReadGetsItsOwnErrorAndNeverMakesAnHonestTokenLookShort() public {
+        (FragileReadToken fragile,) = _fragileGift();
+        // The token spends 342 gas before gasleft(), 489 with the optimizer off as coverage builds it.
+        fragile.setMinGas(escrow.BALANCE_READ_GAS() - 1_000);
+        fragile.setMode(FragileReadToken.Mode.NeedsGas);
+        vm.deal(address(escrow), 1 ether);
+        bool sawGasTooLow;
+        bool paid;
+        for (uint256 g = 100_000; g <= 300_000; g += 100) {
+            vm.prank(owner);
+            try escrow.rescueSurplus{gas: g}(address(0), stranger) {
+                paid = true;
+                break;
+            } catch (bytes memory reason) {
+                if (reason.length < 4) continue;
+                bytes4 selector = bytes4(reason);
+                assertTrue(selector != GiftEscrow.Insolvent.selector, "a starved read made an honest token look short");
+                if (selector == GiftEscrow.BalanceReadGasTooLow.selector) sawGasTooLow = true;
+            }
+        }
+        assertTrue(sawGasTooLow, "no starved rescue was refused with BalanceReadGasTooLow");
+        assertTrue(paid, "the rescue never succeeded with enough gas");
+        assertEq(stranger.balance, 1 ether);
+    }
+
     // ---------------------------------------------------------------- ownership
 
     function test_ownership_movesInTwoSteps() public {
@@ -1315,6 +1432,8 @@ contract GiftEscrowTest is EscrowSetup {
     address internal constant V_KEY = 0x5555555555555555555555555555555555555555;
     uint256 internal constant V_GIFT_ID = 42;
     uint64 internal constant V_DEADLINE = 1_794_700_300;
+    /// @dev Not zero, so an encoder that always signs epoch zero fails against this vector.
+    uint64 internal constant V_EPOCH = 3;
 
     /// @dev Proves every digest against an encoding built here from the type strings, then writes the vectors
     ///      the server and browser tests check their own encoders against (V3-C12).
@@ -1372,13 +1491,15 @@ contract GiftEscrowTest is EscrowSetup {
         entry = vm.serializeBytes32(entry, "digest", _typed(separator, structHash));
         vm.serializeString(root, "Decline", entry);
 
-        structHash = keccak256(abi.encode(keccak256(bytes(APPROVAL_TYPE)), V_GIFT_ID, V_RECIPIENT, V_DEADLINE));
-        assertEq(v.approvalDigest(V_GIFT_ID, V_RECIPIENT, V_DEADLINE), _typed(separator, structHash));
+        structHash =
+            keccak256(abi.encode(keccak256(bytes(APPROVAL_TYPE)), V_GIFT_ID, V_RECIPIENT, V_DEADLINE, V_EPOCH));
+        assertEq(v.approvalDigest(V_GIFT_ID, V_RECIPIENT, V_DEADLINE, V_EPOCH), _typed(separator, structHash));
         entry = "Approval";
         vm.serializeString(entry, "type", APPROVAL_TYPE);
         vm.serializeString(entry, "giftId", vm.toString(V_GIFT_ID));
         vm.serializeAddress(entry, "recipient", V_RECIPIENT);
         vm.serializeString(entry, "deadline", vm.toString(V_DEADLINE));
+        vm.serializeString(entry, "epoch", vm.toString(V_EPOCH));
         vm.serializeBytes32(entry, "structHash", structHash);
         entry = vm.serializeBytes32(entry, "digest", _typed(separator, structHash));
         vm.serializeString(root, "Approval", entry);
@@ -1477,6 +1598,19 @@ contract GiftEscrowTest is EscrowSetup {
         assembly ("memory-safe") {
             mstore(found, n)
         }
+    }
+
+    function _fragileGift() internal returns (FragileReadToken fragile, uint256 giftId) {
+        fragile = new FragileReadToken();
+        vm.prank(owner);
+        escrow.listToken(address(fragile));
+        fragile.mint(sender, AMOUNT);
+        vm.prank(sender);
+        fragile.approve(address(escrow), type(uint256).max);
+        uint256 keyPk = _nextKey();
+        GiftEscrow.GiftTerms memory t = _terms(1, vm.addr(keyPk));
+        t.token = address(fragile);
+        giftId = _create(sender, t, "", keyPk, AMOUNT);
     }
 
     function _createExpectRevert(

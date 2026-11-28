@@ -139,8 +139,9 @@ contract EscrowHandler is CommonBase, StdCheats, StdUtils {
         address recipient = _recipients[recipientSeed % 6];
         uint64 deadline = uint64(block.timestamp + bound(deadlineSeed, 0, 10 minutes));
         bytes memory keySig = _sign(g.keyPk, escrow.claimDigest(giftId, recipient));
-        bytes memory approval =
-            _sign(_pkOf[escrow.approver()], escrow.approvalDigest(giftId, recipient, deadline));
+        bytes memory approval = _sign(
+            _pkOf[escrow.approver()], escrow.approvalDigest(giftId, recipient, deadline, escrow.approvalEpoch())
+        );
         bool stoppedBefore = escrow.approverStopped();
         PlainToken token = PlainToken(g.token);
         uint256 vaultBefore = token.balanceOf(address(escrow));

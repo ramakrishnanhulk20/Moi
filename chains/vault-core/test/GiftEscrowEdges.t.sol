@@ -3,8 +3,9 @@ pragma solidity ^0.8.28;
 
 // GiftEscrow edge cases: exact time boundaries, races between a claim and every exit, the approver stop and its
 // lifting (with a change waiting or scheduled after it), a blocked sender, a sender who can no longer receive,
-// tokens that take a fee or over-deliver, hostile gate tokens, Moi's 29-byte Builder
-// Code suffix, re-entry from a token, signature replay across vaults and chains, and fuzzed money math.
+// tokens that take a fee or over-deliver on the way in or move the wrong amount on the way out, hostile gate
+// tokens, Moi's 29-byte Builder Code suffix, re-entry from a token, signature replay across vaults and chains, and
+// fuzzed money math.
 // Does NOT cover: either chain's real token rules or real tokens (the chain projects' fork suites); buyAndGift;
 // a gate token that answers with a large but false balance, which passes by design (V3-C23: the server shows a
 // drop as holders-only only for gate tokens on Moi's own list); gas on a real chain; anything off chain.
@@ -14,7 +15,16 @@ import {ReentrancyGuardTransient} from "@openzeppelin/contracts/utils/Reentrancy
 import {GiftEscrow} from "../src/GiftEscrow.sol";
 import {EscrowSetup} from "./support/EscrowSetup.sol";
 import {TestEscrow} from "./support/TestEscrow.sol";
-import {BonusToken, FeeToken, HostileGate, ReentrantToken} from "./support/Tokens.sol";
+import {
+    BonusToken,
+    FeeToken,
+    GasReporterGate,
+    HostileGate,
+    PlainToken,
+    RebateToken,
+    ReentrantToken,
+    SurchargeToken
+} from "./support/Tokens.sol";
 
 contract GiftEscrowEdgesTest is EscrowSetup {
     /// @dev Moi's Builder Code suffix, appended to every Base transaction Moi sends or hands out (V3-C33).
@@ -311,6 +321,57 @@ contract GiftEscrowEdgesTest is EscrowSetup {
         escrow.claim(drop, friend, keySig, byOld, deadline);
     }
 
+    /// @dev The audit's second F4 case. Lifting a stop by scheduling the same key again, as scheduleApprover's
+    ///      NatSpec describes, used to revive every approval signed before the stop. The stop moved the epoch, so
+    ///      they stay dead, while an approval signed after the lift pays.
+    function test_aPreStopApprovalStaysDeadWhenTheSameKeyLiftsTheStop() public {
+        (uint256 drop, uint256 keyPk) = _drop(3);
+        uint64 deadline = uint64(block.timestamp) + 4 days;
+        bytes memory keySig = _keySig(keyPk, drop, friend);
+        bytes memory preStop = _approval(APPROVER_PK, drop, friend, deadline);
+        vm.startPrank(owner);
+        escrow.stopApprover();
+        escrow.scheduleApprover(approverAddr);
+        vm.stopPrank();
+
+        vm.warp(deadline - 5 minutes);
+        assertFalse(escrow.approverStopped());
+        assertEq(escrow.approver(), approverAddr);
+        vm.expectRevert(GiftEscrow.BadApproval.selector);
+        escrow.claim(drop, friend, keySig, preStop, deadline);
+
+        escrow.claim(drop, friend, keySig, _approval(APPROVER_PK, drop, friend, deadline), deadline);
+        assertEq(stock.balanceOf(friend), AMOUNT);
+    }
+
+    /// @dev The audit's first F4 case. The chain sees an approval's deadline, never the moment it was signed, so
+    ///      one signed days ahead still pays inside its last MAX_APPROVAL_WINDOW when nothing has been stopped.
+    ///      That half is a named non-goal here: the server never signs a deadline more than MAX_APPROVAL_WINDOW past
+    ///      its own clock (V3-C25). Abuse of the signing service is handled as key theft, and the stop that calls
+    ///      for kills such an approval for good, whichever key comes back.
+    function test_anApprovalSignedDaysAhead_paysOnlyUntilTheStopItsAbuseCallsFor() public {
+        (uint256 drop, uint256 keyPk) = _drop(3);
+        uint64 deadline = uint64(block.timestamp) + 6 days;
+        bytes memory keySig = _keySig(keyPk, drop, friend);
+        bytes memory early = _approval(APPROVER_PK, drop, friend, deadline);
+
+        uint256 snap = vm.snapshotState();
+        vm.warp(deadline - 5 minutes);
+        escrow.claim(drop, friend, keySig, early, deadline);
+        assertEq(stock.balanceOf(friend), AMOUNT, "the non-goal changed: update V3-C25 and this test");
+        vm.revertToState(snap);
+
+        vm.startPrank(owner);
+        escrow.stopApprover();
+        escrow.scheduleApprover(approverAddr);
+        vm.stopPrank();
+        vm.warp(deadline - 5 minutes);
+        assertFalse(escrow.approverStopped());
+        vm.expectRevert(GiftEscrow.BadApproval.selector);
+        escrow.claim(drop, friend, keySig, early, deadline);
+        assertEq(stock.balanceOf(friend), 0);
+    }
+
     // ---------------------------------------------------------------- the token's rules (V3-C35, V3-C36, V3-C7)
 
     function test_blockedSender_claimRevertsWhileEveryExitStillPays() public {
@@ -409,6 +470,86 @@ contract GiftEscrowEdgesTest is EscrowSetup {
         assertEq(escrow.getGift(giftId).amountPerSlot, amount);
     }
 
+    // ---------------------------------------------------------------- pay out only what was owed (V3-C1)
+
+    /// @dev The audit's F1: the token takes one extra unit from the vault on every payout. Before the fix the claim
+    ///      paid and left the vault one unit short of the other gift, which then had no exit that could pay.
+    function test_aTokenThatTakesMoreThanItSends_failsTheClaimClosed() public {
+        SurchargeToken sur = new SurchargeToken();
+        _listAndFund(sur);
+        uint256 k1 = _nextKey();
+        GiftEscrow.GiftTerms memory t = _terms(1, vm.addr(k1));
+        t.token = address(sur);
+        uint256 g1 = _create(sender, t, "", k1, AMOUNT);
+        uint256 k2 = _nextKey();
+        t.claimKey = vm.addr(k2);
+        _create(sender, t, "", k2, AMOUNT);
+        assertEq(sur.balanceOf(address(escrow)), 2 * AMOUNT, "both creations passed the inbound check");
+
+        vm.expectRevert(abi.encodeWithSelector(GiftEscrow.PayoutMismatch.selector, address(sur)));
+        this.claimFor(g1, k1, friend);
+        assertEq(sur.balanceOf(address(escrow)), escrow.liabilities(address(sur)));
+        assertEq(uint8(escrow.getGift(g1).state), uint8(GiftEscrow.State.Open));
+        assertEq(sur.balanceOf(friend), 0);
+    }
+
+    function test_aTokenThatTakesMoreThanItSends_failsEveryExitClosed() public {
+        SurchargeToken sur = new SurchargeToken();
+        _listAndFund(sur);
+        uint256 declineKey = _nextKey();
+        GiftEscrow.GiftTerms memory t = _terms(1, vm.addr(declineKey));
+        t.token = address(sur);
+        uint256 declined = _create(sender, t, "", declineKey, AMOUNT);
+        uint256 takeKey = _nextKey();
+        t.claimKey = vm.addr(takeKey);
+        uint256 takenBack = _create(sender, t, "", takeKey, AMOUNT);
+        uint256 dropKey = _nextKey();
+        t = _terms(3, vm.addr(dropKey));
+        t.token = address(sur);
+        uint256 drop = _create(sender, t, "", dropKey, AMOUNT);
+        bytes memory mismatch = abi.encodeWithSelector(GiftEscrow.PayoutMismatch.selector, address(sur));
+
+        bytes memory declineSig = _declineSig(declineKey, declined);
+        vm.expectRevert(mismatch);
+        escrow.decline(declined, declineSig);
+        vm.startPrank(sender);
+        vm.expectRevert(mismatch);
+        escrow.takeBack(takenBack);
+        vm.expectRevert(mismatch);
+        escrow.close(drop);
+        vm.stopPrank();
+        vm.warp(escrow.getGift(drop).expiry);
+        vm.expectRevert(mismatch);
+        escrow.refund(drop);
+
+        assertEq(sur.balanceOf(address(escrow)), 5 * AMOUNT);
+        assertEq(escrow.liabilities(address(sur)), 5 * AMOUNT);
+    }
+
+    /// @dev A payout that leaves more behind than it should is refused too: the vault's ledger would no longer
+    ///      match what left it, and a balance that grows on the way out is not a token the vault understands.
+    function test_aPayoutThatLeavesTheVaultTooFullAlsoFailsClosed() public {
+        RebateToken reb = new RebateToken();
+        _listAndFund(reb);
+        uint256 keyPk = _nextKey();
+        GiftEscrow.GiftTerms memory t = _terms(3, vm.addr(keyPk));
+        t.token = address(reb);
+        uint256 drop = _create(sender, t, "", keyPk, AMOUNT);
+        bytes memory mismatch = abi.encodeWithSelector(GiftEscrow.PayoutMismatch.selector, address(reb));
+
+        reb.setRebate(1);
+        vm.expectRevert(mismatch);
+        this.claimFor(drop, keyPk, friend);
+        reb.setRebate(AMOUNT + 1);
+        vm.expectRevert(mismatch);
+        this.claimFor(drop, keyPk, friend);
+
+        reb.setRebate(0);
+        _claim(drop, keyPk, friend);
+        assertEq(reb.balanceOf(friend), AMOUNT);
+        assertEq(reb.balanceOf(address(escrow)), escrow.liabilities(address(reb)));
+    }
+
     // ---------------------------------------------------------------- conservation (V3-C2)
 
     function testFuzz_aDropPaysOutExactlyItsTotal(
@@ -505,25 +646,33 @@ contract GiftEscrowEdgesTest is EscrowSetup {
         assertEq(stock.balanceOf(friend), AMOUNT);
     }
 
-    function test_starvedGate_isRefusedWithItsOwnErrorNeverAsNotHolding() public {
-        HostileGate gate = new HostileGate();
-        gate.setMode(HostileGate.Mode.Greedy);
-        gate.setGreedyWork(40_000);
-        (uint256 drop, uint256 keyPk) = _gatedDrop(address(gate));
+    /// @dev The audit's F5. The gate answers with the gas it was handed and the minimum sits just under GATE_GAS,
+    ///      so the gate holds only when it really got its full GATE_GAS (V3-C23). Sweeping the claim's gas limit
+    ///      through the floor one step at a time, a claim that gets past the floor must never read as "does not
+    ///      hold", and one that does not must be refused with GateGasTooLow.
+    function test_starvedGate_getsItsFullGateGasWheneverTheFloorPasses_elseItsOwnError() public {
+        GasReporterGate gate = new GasReporterGate();
+        uint256 keyPk = _nextKey();
+        GiftEscrow.GiftTerms memory t = _terms(3, vm.addr(keyPk));
+        t.gateToken = address(gate);
+        // The gate spends 238 gas of its own before gasleft(), 420 with the optimizer off as coverage builds it,
+        // while a floor of bare GATE_GAS would hand it as little as about 46,300.
+        t.gateMin = escrow.GATE_GAS() - 1_000;
+        uint256 drop = _create(sender, t, "", keyPk, AMOUNT);
         uint64 deadline = _deadline();
         bytes memory keySig = _keySig(keyPk, drop, friend);
         bytes memory approval = _approval(APPROVER_PK, drop, friend, deadline);
 
         bool sawGasTooLow;
         bool paid;
-        for (uint256 gasLimit = 40_000; gasLimit <= 400_000; gasLimit += 250) {
+        for (uint256 gasLimit = 60_000; gasLimit <= 200_000; gasLimit += 25) {
             try escrow.claim{gas: gasLimit}(drop, friend, keySig, approval, deadline) {
                 paid = true;
                 break;
             } catch (bytes memory reason) {
                 if (reason.length < 4) continue;
                 bytes4 selector = bytes4(reason);
-                assertTrue(selector != GiftEscrow.GateNotMet.selector, "a gas-starved gate read as does not hold");
+                assertTrue(selector != GiftEscrow.GateNotMet.selector, "the gate got less than its full GATE_GAS");
                 if (selector == GiftEscrow.GateGasTooLow.selector) sawGasTooLow = true;
             }
         }
@@ -591,18 +740,16 @@ contract GiftEscrowEdgesTest is EscrowSetup {
 
     // ---------------------------------------------------------------- one door at a time (V3-C4)
 
+    /// @dev Every state-changing entry point, the owner's included, is tried from inside a payout. Each must stop at
+    ///      the shared guard: without it the call would fail its own checks or go through, and either way the
+    ///      claim would end with some other result than ReentrancyGuardReentrantCall.
     function test_reentry_aPayoutCannotCallBackIntoAnyFunction() public {
         (ReentrantToken token, uint256 drop, uint256 keyPk) = _reentrantDrop();
         uint64 deadline = _deadline();
         bytes memory keySig = _keySig(keyPk, drop, friend);
         bytes memory approval = _approval(APPROVER_PK, drop, friend, deadline);
 
-        bytes[] memory payloads = new bytes[](5);
-        payloads[0] = abi.encodeCall(escrow.claim, (drop, stranger, keySig, approval, deadline));
-        payloads[1] = abi.encodeCall(escrow.refund, (drop));
-        payloads[2] = abi.encodeCall(escrow.close, (drop));
-        payloads[3] = abi.encodeCall(escrow.pause, ());
-        payloads[4] = abi.encodeCall(escrow.rescueSurplus, (address(token), address(token)));
+        bytes[] memory payloads = _everyStateChangingCall(address(token), drop, keyPk, deadline);
         for (uint256 i = 0; i < payloads.length; ++i) {
             token.arm(address(escrow), payloads[i]);
             vm.expectRevert(ReentrancyGuardTransient.ReentrancyGuardReentrantCall.selector);
@@ -610,6 +757,9 @@ contract GiftEscrowEdgesTest is EscrowSetup {
         }
         assertEq(escrow.getGift(drop).claimed, 0);
         assertEq(token.balanceOf(address(escrow)), 3 * AMOUNT);
+        assertEq(escrow.owner(), owner);
+        assertFalse(escrow.paused());
+        assertFalse(escrow.approverStopped());
     }
 
     function test_reentry_aPullCannotCallBackIn() public {
@@ -775,6 +925,58 @@ contract GiftEscrowEdgesTest is EscrowSetup {
         GiftEscrow.GiftTerms memory t = _terms(3, vm.addr(keyPk));
         t.token = address(token);
         drop = _create(sender, t, "", keyPk, AMOUNT);
+    }
+
+    /// @dev One call to each of GiftEscrow's 14 state-changing functions and to the three chain stand-ins TestEscrow
+    ///      adds (listToken, delistToken, checkServerOk). renounceOwnership writes nothing, and the test switches
+    ///      are not vault functions. Arguments are well formed where that is cheap, so a door left unguarded would
+    ///      mostly go through.
+    function _everyStateChangingCall(address caller, uint256 drop, uint256 dropKey, uint64 deadline)
+        internal
+        returns (bytes[] memory calls)
+    {
+        (uint256 personal, uint256 personalKey) = _personal();
+        calls = new bytes[](17);
+        calls[0] = abi.encodeCall(
+            escrow.claim,
+            (drop, stranger, _keySig(dropKey, drop, stranger), _approval(APPROVER_PK, drop, stranger, deadline), deadline)
+        );
+        calls[1] = _createGiftCall(caller);
+        calls[2] = abi.encodeCall(escrow.decline, (personal, _declineSig(personalKey, personal)));
+        calls[3] = abi.encodeCall(escrow.takeBack, (personal));
+        calls[4] = abi.encodeCall(escrow.close, (drop));
+        calls[5] = abi.encodeCall(escrow.refund, (drop));
+        calls[6] = abi.encodeCall(escrow.scheduleApprover, (nextApprover));
+        calls[7] = abi.encodeCall(escrow.cancelApproverChange, ());
+        calls[8] = abi.encodeCall(escrow.stopApprover, ());
+        calls[9] = abi.encodeCall(escrow.pause, ());
+        calls[10] = abi.encodeCall(escrow.unpause, ());
+        calls[11] = abi.encodeCall(escrow.rescueSurplus, (caller, caller));
+        calls[12] = abi.encodeCall(escrow.transferOwnership, (caller));
+        calls[13] = abi.encodeCall(escrow.acceptOwnership, ());
+        calls[14] = abi.encodeCall(escrow.listToken, (address(new PlainToken("Fresh", "FRS"))));
+        calls[15] = abi.encodeCall(escrow.delistToken, (address(otherStock)));
+        calls[16] = _serverOkCall(caller, deadline);
+    }
+
+    function _createGiftCall(address caller) internal returns (bytes memory) {
+        uint256 freshKey = _nextKey();
+        bytes memory proof = _sign(freshKey, escrow.keyProofDigest(caller));
+        return abi.encodeCall(escrow.createGift, (_terms(1, vm.addr(freshKey)), "", proof, 1));
+    }
+
+    function _serverOkCall(address caller, uint64 deadline) internal view returns (bytes memory) {
+        bytes32 terms = keccak256("terms");
+        bytes memory ok = _sign(APPROVER_PK, escrow.serverOkDigest(caller, terms, 1, 1, bytes32(0), deadline));
+        return abi.encodeCall(escrow.checkServerOk, (caller, terms, 1, 1, bytes32(0), deadline, ok));
+    }
+
+    function _listAndFund(PlainToken token) internal {
+        vm.prank(owner);
+        escrow.listToken(address(token));
+        token.mint(sender, 10 * AMOUNT);
+        vm.prank(sender);
+        token.approve(address(escrow), type(uint256).max);
     }
 
     function _assertCreateRefusedWithMismatch(address token) internal {

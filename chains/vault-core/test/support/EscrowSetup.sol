@@ -107,12 +107,13 @@ abstract contract EscrowSetup is Test {
         return _sign(keyPk, escrow.claimDigest(giftId, recipient));
     }
 
+    /// @dev Signed for the epoch in force now, as the server does at signing time.
     function _approval(uint256 approverPk, uint256 giftId, address recipient, uint64 deadline)
         internal
         view
         returns (bytes memory)
     {
-        return _sign(approverPk, escrow.approvalDigest(giftId, recipient, deadline));
+        return _sign(approverPk, escrow.approvalDigest(giftId, recipient, deadline, escrow.approvalEpoch()));
     }
 
     function _claim(uint256 giftId, uint256 keyPk, address recipient) internal {

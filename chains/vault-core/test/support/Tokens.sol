@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-// Stand-in tokens for the GiftEscrow tests: well-behaved, fee-taking, over-delivering, over-charging, re-entering,
-// reachable under two addresses, and a gate token that misbehaves on purpose. None of them models a real stock token.
+// Stand-in tokens for the GiftEscrow tests: well-behaved, fee-taking, over-delivering, over-charging, rebating,
+// hard to read, re-entering, reachable under two addresses, a gate token that misbehaves on purpose and one that
+// reports the gas it was handed. None of them models a real stock token.
 
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {Address} from "@openzeppelin/contracts/utils/Address.sol";
@@ -49,6 +50,60 @@ contract SurchargeToken is PlainToken {
     function _update(address from, address to, uint256 value) internal override {
         super._update(from, to, value);
         if (from != address(0) && to != address(0)) super._update(from, address(0), 1);
+    }
+}
+
+/// @dev Mints the sender of every transfer between two accounts `rebate` units back, so a sender loses less than
+///      it sent, or ends up with more than before when the rebate exceeds the amount.
+contract RebateToken is PlainToken {
+    uint256 public rebate;
+
+    constructor() PlainToken("Rebate Token", "REB") {}
+
+    function setRebate(uint256 rebate_) external {
+        rebate = rebate_;
+    }
+
+    function _update(address from, address to, uint256 value) internal override {
+        super._update(from, to, value);
+        if (from != address(0) && to != address(0) && rebate != 0) super._update(address(0), from, rebate);
+    }
+}
+
+/// @dev An ERC-20 whose balanceOf can be switched to fail while transfers keep working: revert, burn every unit of
+///      gas it is handed, or run out of gas unless handed at least `minGas`, the way an honest token that is costly
+///      to read does. Anyone may flip it, so a payout of another token can flip it mid-rescue.
+contract FragileReadToken is PlainToken {
+    enum Mode {
+        Honest,
+        Revert,
+        BurnGas,
+        NeedsGas
+    }
+
+    Mode public mode;
+    uint256 public minGas;
+
+    error ReadRefused();
+
+    constructor() PlainToken("Fragile Read Token", "FRG") {}
+
+    function setMode(Mode mode_) external {
+        mode = mode_;
+    }
+
+    function setMinGas(uint256 minGas_) external {
+        minGas = minGas_;
+    }
+
+    function balanceOf(address account) public view override returns (uint256) {
+        uint256 handed = gasleft();
+        Mode m = mode;
+        if (m == Mode.Revert) revert ReadRefused();
+        if (m == Mode.BurnGas || (m == Mode.NeedsGas && handed < minGas)) {
+            while (true) {}
+        }
+        return super.balanceOf(account);
     }
 }
 
@@ -120,13 +175,11 @@ contract HostileGate {
         HugeAnswer,
         MaxAnswer,
         TryWrite,
-        Reenter,
-        Greedy
+        Reenter
     }
 
     Mode public mode;
     uint256 public writes;
-    uint256 public greedyWork;
     address public reentryTarget;
     bytes public reentryPayload;
     mapping(address account => uint256) public held;
@@ -139,10 +192,6 @@ contract HostileGate {
 
     function setHeld(address account, uint256 amount) external {
         held[account] = amount;
-    }
-
-    function setGreedyWork(uint256 work) external {
-        greedyWork = work;
     }
 
     function arm(address target, bytes calldata payload) external {
@@ -185,10 +234,14 @@ contract HostileGate {
             if (!ok) revert GateRefused();
             return type(uint256).max;
         }
-        if (m == Mode.Greedy) {
-            uint256 start = gasleft();
-            while (start - gasleft() < greedyWork) {}
-        }
         return type(uint256).max;
+    }
+}
+
+/// @dev A gate token that answers balanceOf with the gas it was handed, so a minimum just under GATE_GAS holds only
+///      when the gate really got (almost) all of GATE_GAS.
+contract GasReporterGate {
+    function balanceOf(address) external view returns (uint256) {
+        return gasleft();
     }
 }

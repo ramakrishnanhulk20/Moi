@@ -1,11 +1,12 @@
 {
   "Approval": {
     "deadline": "1794700300",
-    "digest": "0x1143a344c4fbade9bc999c32e3cdb07e12208cb5c03f7bbccb152c49091a5aac",
+    "digest": "0x1176f17dc5078f7cb39b78024eb115eea21746385ab9705c67e067f2938addac",
+    "epoch": "3",
     "giftId": "42",
     "recipient": "0x2222222222222222222222222222222222222222",
-    "structHash": "0x445ef22e01ae6de2c610fb7353884226e56f468dc2fb47e717d5144778df7210",
-    "type": "Approval(uint256 giftId,address recipient,uint64 deadline)"
+    "structHash": "0xa864b72dcf50909a18a225438a83c0f259d9749ea69c2d2dbc99c1e39d62f911",
+    "type": "Approval(uint256 giftId,address recipient,uint64 deadline,uint64 epoch)"
   },
   "Claim": {
     "digest": "0xb1126f1f79bfc0525e38fdeea4e0b3111d832d08975dd23c145c5de8d152d6e6",
