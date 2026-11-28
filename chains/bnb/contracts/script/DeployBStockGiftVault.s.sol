@@ -121,7 +121,7 @@ contract DeployBStockGiftVault is Script {
 
     /// @notice Reverts unless the configuration is safe to deploy on this chain.
     /// @param c The configuration to check.
-    /// @dev Reverts UnsupportedChain off BSC mainnet (56) and a local anvil chain (31337); OwnerNotExpected unless
+    /// @dev Reverts UnsupportedChain off BSC mainnet (56), forks of it included; OwnerNotExpected unless
     ///      the owner is EXPECTED_OWNER; ApproverIsZero; ApproverIsOwner, because the approver key lives on Moi's
     ///      server and must never hold the owner's powers; ServiceEndTooSoon when the service end is less than
     ///      MIN_SERVICE_SPAN after this block; ServiceEndTooFar; StockCodehashNotPinned unless the code hash is
@@ -248,7 +248,8 @@ contract DeployBStockGiftVault is Script {
     }
 
     function _checkChain() private view {
-        if (block.chainid != 56 && block.chainid != 31337) revert UnsupportedChain(block.chainid);
+        // checkDeployed pins the EIP-712 domain to chain 56, so any other chain could never finish a run.
+        if (block.chainid != 56) revert UnsupportedChain(block.chainid);
     }
 
     function _isPinned(address token) private pure returns (bool) {
