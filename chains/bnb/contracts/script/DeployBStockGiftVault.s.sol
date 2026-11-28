@@ -17,6 +17,7 @@ pragma solidity 0.8.28;
 //                          carry the bStock proxy's code hash and name Binance's bStock compliance and pause
 //                          contracts.
 // The prefix keeps these from colliding with another deploy's names in a shared shell or .env file.
+// The code hash the vault pins for every listing is BSTOCK_PROXY_CODEHASH below, never read from the environment.
 // The deploying key comes from forge's own flags, so this script never sees it and cannot log it.
 //
 // Run from chains/bnb/contracts. Simulation against live BNB Chain, sends nothing:
@@ -47,6 +48,7 @@ contract DeployBStockGiftVault is Script {
         address owner;
         address approver;
         uint64 serviceEnd;
+        bytes32 stockCodehash;
         address[] tokens;
     }
 
@@ -78,6 +80,7 @@ contract DeployBStockGiftVault is Script {
     error TokenNotPinned(address token);
     error TokenCodehashMismatch(address token, bytes32 codehash);
     error TokenRulesMismatch(address token);
+    error StockCodehashNotPinned(bytes32 stockCodehash);
     error NoVaultCode(address vault);
     error DeployedVaultMismatch(string field);
 
@@ -100,7 +103,7 @@ contract DeployBStockGiftVault is Script {
     }
 
     /// @notice Reads BNB_VAULT_OWNER, BNB_VAULT_APPROVER, BNB_VAULT_SERVICE_END and BNB_VAULT_TOKENS from the
-    ///         environment.
+    ///         environment, and sets the code hash to BSTOCK_PROXY_CODEHASH.
     /// @return c The configuration as read, unchecked.
     /// @dev Reverts inside forge's env cheatcodes when a name is missing or malformed, and ServiceEndTooFar when
     ///      BNB_VAULT_SERVICE_END does not fit in 64 bits.
@@ -112,6 +115,7 @@ contract DeployBStockGiftVault is Script {
         // The cast cannot truncate: checked against type(uint64).max just above.
         // forge-lint: disable-next-line(unsafe-typecast)
         c.serviceEnd = uint64(serviceEnd);
+        c.stockCodehash = BSTOCK_PROXY_CODEHASH;
         c.tokens = vm.envAddress("BNB_VAULT_TOKENS", ",");
     }
 
@@ -120,8 +124,9 @@ contract DeployBStockGiftVault is Script {
     /// @dev Reverts UnsupportedChain off BSC mainnet (56) and a local anvil chain (31337); OwnerNotExpected unless
     ///      the owner is EXPECTED_OWNER; ApproverIsZero; ApproverIsOwner, because the approver key lives on Moi's
     ///      server and must never hold the owner's powers; ServiceEndTooSoon when the service end is less than
-    ///      MIN_SERVICE_SPAN after this block; ServiceEndTooFar; NoTokens; or any checkToken error. The vault's
-    ///      constructor still refuses duplicates and more than 32 tokens itself.
+    ///      MIN_SERVICE_SPAN after this block; ServiceEndTooFar; StockCodehashNotPinned unless the code hash is
+    ///      BSTOCK_PROXY_CODEHASH; NoTokens; or any checkToken error. The vault's constructor still refuses
+    ///      duplicates and more than 32 tokens itself.
     function checkConfig(Config memory c) public view {
         _checkChain();
         if (c.owner != EXPECTED_OWNER) revert OwnerNotExpected(c.owner);
@@ -129,6 +134,7 @@ contract DeployBStockGiftVault is Script {
         if (c.approver == c.owner) revert ApproverIsOwner();
         if (c.serviceEnd < block.timestamp + MIN_SERVICE_SPAN) revert ServiceEndTooSoon(c.serviceEnd);
         if (c.serviceEnd > block.timestamp + MAX_SERVICE_HORIZON) revert ServiceEndTooFar(c.serviceEnd);
+        if (c.stockCodehash != BSTOCK_PROXY_CODEHASH) revert StockCodehashNotPinned(c.stockCodehash);
         if (c.tokens.length == 0) revert NoTokens();
         // Runs once per BNB_VAULT_TOKENS entry inside forge's local simulation, never on chain, so its length
         // costs no gas.
@@ -159,7 +165,7 @@ contract DeployBStockGiftVault is Script {
         checkConfig(c);
 
         vm.startBroadcast();
-        vault = new BStockGiftVault(c.owner, c.approver, c.serviceEnd, c.tokens);
+        vault = new BStockGiftVault(c.owner, c.approver, c.serviceEnd, c.stockCodehash, c.tokens);
         vm.stopBroadcast();
 
         checkDeployed(vault, c);
@@ -168,6 +174,7 @@ contract DeployBStockGiftVault is Script {
         console.log("owner:", vault.owner());
         console.log("approver:", vault.approver());
         console.log("serviceEnd:", uint256(vault.serviceEnd()));
+        console.log("stockCodehash:", vm.toString(vault.stockCodehash()));
         address[] memory listed = vault.listedTokens();
         console.log("listedTokens:", listed.length);
         for (uint256 i = 0; i < listed.length; ++i) {
@@ -186,17 +193,21 @@ contract DeployBStockGiftVault is Script {
         _printCastCalls(address(vault), c);
     }
 
-    /// @notice Reads the vault mined at `vault` back from the chain and reverts unless it holds exactly the
-    ///         configuration in the environment and lists only pinned bStocks, then prints one cast call per field.
+    /// @notice Reads the vault mined at `vault` back from the chain and reverts unless it is owned by EXPECTED_OWNER,
+    ///         holds exactly the configuration in the environment and lists only pinned bStocks, then prints one
+    ///         cast call per field.
     /// @param vault The address forge reported for the broadcast deploy.
-    /// @dev Run after the broadcast, without --broadcast. Reverts UnsupportedChain, NoVaultCode when nothing is
-    ///      deployed at `vault`, any checkToken error for a listed token, or any checkDeployed error. It does not
-    ///      check the service end against the current block, which has moved on since the deploy.
+    /// @dev Run after the broadcast, without --broadcast. Reverts UnsupportedChain; NoVaultCode when nothing is
+    ///      deployed at `vault`; OwnerNotExpected unless its owner is EXPECTED_OWNER, whatever BNB_VAULT_OWNER says;
+    ///      any checkDeployed error, the EIP-712 domain and the pinned code hash included; or any checkToken error for
+    ///      a listed token. It does not check the service end against the current block, which has moved on since
+    ///      the deploy.
     function readBack(address vault) external view {
         _checkChain();
         if (vault.code.length == 0) revert NoVaultCode(vault);
         Config memory c = readConfig();
         BStockGiftVault mined = BStockGiftVault(payable(vault));
+        if (mined.owner() != EXPECTED_OWNER) revert OwnerNotExpected(mined.owner());
         checkDeployed(mined, c);
         address[] memory listed = mined.listedTokens();
         for (uint256 i = 0; i < listed.length; ++i) {
@@ -206,11 +217,19 @@ contract DeployBStockGiftVault is Script {
         _printCastCalls(vault, c);
     }
 
-    /// @notice Reverts DeployedVaultMismatch(field) unless `vault` holds exactly the configuration it was given, with
-    ///         no ownership or approver change waiting, no stop, epoch zero and no pause.
+    /// @notice Reverts DeployedVaultMismatch(field) unless `vault` signs under the EIP-712 domain Moi's server and
+    ///         site use and holds exactly the configuration it was given, with no ownership or approver change
+    ///         waiting, no stop, epoch zero and no pause.
     /// @param vault The vault to read.
     /// @param c The configuration it was deployed with.
+    /// @dev The domain must be name "Moi", version "3", chain 56 and the vault itself, the values every signature
+    ///      the server and the site make is bound to (V3-C12).
     function checkDeployed(BStockGiftVault vault, Config memory c) public view {
+        (, string memory name, string memory version, uint256 chainId, address verifying,,) = vault.eip712Domain();
+        if (
+            keccak256(bytes(name)) != keccak256("Moi") || keccak256(bytes(version)) != keccak256("3") || chainId != 56
+                || verifying != address(vault)
+        ) revert DeployedVaultMismatch("eip712Domain");
         if (vault.owner() != c.owner) revert DeployedVaultMismatch("owner");
         if (vault.pendingOwner() != address(0)) revert DeployedVaultMismatch("pendingOwner");
         if (vault.approver() != c.approver) revert DeployedVaultMismatch("approver");
@@ -220,6 +239,7 @@ contract DeployBStockGiftVault is Script {
         if (vault.approvalEpoch() != 0) revert DeployedVaultMismatch("approvalEpoch");
         if (vault.serviceEnd() != c.serviceEnd) revert DeployedVaultMismatch("serviceEnd");
         if (vault.paused()) revert DeployedVaultMismatch("paused");
+        if (vault.stockCodehash() != c.stockCodehash) revert DeployedVaultMismatch("stockCodehash");
         address[] memory listed = vault.listedTokens();
         if (listed.length != c.tokens.length) revert DeployedVaultMismatch("listedTokens");
         for (uint256 i = 0; i < listed.length; ++i) {
@@ -257,6 +277,19 @@ contract DeployBStockGiftVault is Script {
         console.log(string.concat(head, "\"approvalEpoch()(uint64)\"", tail, "0"));
         console.log(string.concat(head, "\"serviceEnd()(uint64)\"", tail, vm.toString(uint256(c.serviceEnd))));
         console.log(string.concat(head, "\"paused()(bool)\"", tail, "false"));
+        console.log(string.concat(head, "\"stockCodehash()(bytes32)\"", tail, vm.toString(c.stockCodehash)));
+        console.log(
+            string.concat(
+                head,
+                "\"eip712Domain()(bytes1,string,string,uint256,address,bytes32,uint256[])\"",
+                tail,
+                "0x0f, \"Moi\", \"3\", 56, ",
+                vm.toString(vault),
+                ", ",
+                vm.toString(bytes32(0)),
+                ", []"
+            )
+        );
         console.log(string.concat(head, "\"listedTokens()(address[])\"", tail, tokens, "]"));
     }
 

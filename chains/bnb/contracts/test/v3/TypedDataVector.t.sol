@@ -6,7 +6,8 @@ pragma solidity 0.8.28;
 // address on chain id 56. Every hash is rebuilt here from the type strings, independently of the vault, and must
 // equal the vault's own view for it. Each digest is signed by the fixed test key of the role that signs it in
 // production (payer, claim key, approver); a key is keccak256 of its label in the file and must never hold funds.
-// The approval is signed for the vault's approvalEpoch() after three stops, so it is not zero.
+// The approval is signed for the vault's approvalEpoch() after three stops and the two approver changes that lifted
+// the first two, so it is 5, not zero.
 // scratchpad/bnb-vault-v3-live/vectors-check.mjs recomputes every value with viem.
 // Does NOT cover: the vault accepting these signatures inside buyAndGift, claim or decline (the unit and fork suites
 // do), real Permit2 checking its digest (the fork suite and the live simulation do), other chain ids or vault
@@ -61,6 +62,9 @@ contract TypedDataVectorTest is Test {
     address internal constant NVDAB = 0x02Fca66C1D1aFB4E2A7884261eB00F63598a7436;
     address internal constant AAPLB = 0x431a3BEE82E2ca41e49895CbECE5bB0F76A89b7A;
     bytes4 internal constant TRADE_SELECTOR = 0xad43f73d;
+    /// @dev The pin the mainnet vault is deployed with. It is in no hash here, so the vector does not depend on it.
+    bytes32 internal constant BSTOCK_PROXY_CODEHASH =
+        0xdf946913977a2ed76735b4b2e66f2272d1a76af911c4e520655888c9e32269f9;
 
     bytes32 internal constant DOMAIN_TYPEHASH =
         keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
@@ -96,13 +100,17 @@ contract TypedDataVectorTest is Test {
         address deployer = makeAddr("moi v3 bnb vector deployer");
         vm.prank(deployer);
         BStockGiftVault vault = new BStockGiftVault(
-            makeAddr("moi v3 bnb vector owner"), vm.addr(approverPk), SERVICE_END, new address[](0)
+            makeAddr("moi v3 bnb vector owner"),
+            vm.addr(approverPk),
+            SERVICE_END,
+            BSTOCK_PROXY_CODEHASH,
+            new address[](0)
         );
         assertEq(address(vault), vm.computeCreateAddress(deployer, 0));
         v.vault = address(vault);
         _stopThreeTimes(vault, makeAddr("moi v3 bnb vector owner"));
         v.approvalEpoch = vault.approvalEpoch();
-        assertEq(v.approvalEpoch, 3, "three stops moved the epoch three times");
+        assertEq(v.approvalEpoch, 5, "three stops and the two changes that lifted a stop each moved the epoch");
 
         v.moiDomainSeparator =
             keccak256(abi.encode(DOMAIN_TYPEHASH, keccak256("Moi"), keccak256("3"), uint256(56), v.vault));
@@ -117,8 +125,9 @@ contract TypedDataVectorTest is Test {
     }
 
     /// @dev Not zero, so an encoder that always signs epoch zero fails against this vector. Each stop after the first
-    ///      needs a change scheduled after the one before to have lifted it, a full APPROVER_DELAY later (V3-C80).
-    ///      The clock goes back to START afterwards, so every other value is as before.
+    ///      needs a change scheduled after the one before to have lifted it, a full APPROVER_DELAY later (V3-C80),
+    ///      and each such change starts a new epoch too, so the three stops leave the epoch at 5. The clock goes back
+    ///      to START afterwards, so every other value is as before.
     function _stopThreeTimes(BStockGiftVault vault, address owner) internal {
         address approver = vault.approver();
         for (uint256 i = 0; i < 3; ++i) {

@@ -87,6 +87,7 @@ contract DeployBStockGiftVaultForkTest is Test {
         address[] memory listed = vault.listedTokens();
         assertEq(listed.length, 9);
         assertEq(script.BSTOCK_PROXY_CODEHASH(), BSTOCK_PROXY_CODEHASH);
+        assertEq(vault.stockCodehash(), BSTOCK_PROXY_CODEHASH, "the vault pins the bStock proxy code for every listing");
         for (uint256 i = 0; i < 9; ++i) {
             assertEq(listed[i], nine[i], "listed in the order given");
             assertEq(pinned[i], nine[i], "the script pins the nine this file proves");
@@ -160,6 +161,17 @@ contract DeployBStockGiftVaultForkTest is Test {
         c.serviceEnd = uint64(block.timestamp + script.MIN_SERVICE_SPAN());
         script.checkConfig(c);
 
+        bytes32[2] memory otherHashes = [bytes32(0), WBNB.codehash];
+        for (uint256 i = 0; i < otherHashes.length; ++i) {
+            c = _config();
+            assertEq(c.stockCodehash, BSTOCK_PROXY_CODEHASH, "readConfig always sets the pinned hash");
+            c.stockCodehash = otherHashes[i];
+            vm.expectRevert(
+                abi.encodeWithSelector(DeployBStockGiftVault.StockCodehashNotPinned.selector, otherHashes[i])
+            );
+            script.checkConfig(c);
+        }
+
         c = _config();
         c.tokens = new address[](0);
         vm.expectRevert(DeployBStockGiftVault.NoTokens.selector);
@@ -201,11 +213,11 @@ contract DeployBStockGiftVaultForkTest is Test {
         script.checkConfig(c);
     }
 
-    /// @dev The auditor's lookalike, now refused (audit F1). Anyone can deploy a token that names Binance's real
-    ///      compliance and pause contracts and has a bStock's name and symbol, and the vault's own stock test lets
-    ///      the owner list it, by ruling. The script lists only the nine pinned bStocks, so it refuses the lookalike
-    ///      before anything is broadcast.
-    function test_scriptRefusesALookalikeTheVaultsOwnStockTestWouldList() public {
+    /// @dev The auditor's lookalike, refused twice (audit F1, ruling 4). Anyone can deploy a token that names
+    ///      Binance's real compliance and pause contracts and has a bStock's name and symbol. The script lists only
+    ///      the nine pinned bStocks, so it refuses the lookalike before anything is broadcast, and the deployed vault
+    ///      refuses it too, because its code is not the bStock proxy's.
+    function test_scriptAndDeployedVaultRefuseALookalike() public {
         LookalikeStock fake =
             new LookalikeStock("NVIDIA xStock", "NVDAB", script.BSTOCK_COMPLIANCE(), script.BSTOCK_PAUSE_MANAGER());
         DeployBStockGiftVault.Config memory c = _config();
@@ -216,18 +228,18 @@ contract DeployBStockGiftVaultForkTest is Test {
         script.checkConfig(c);
 
         vm.prank(owner);
+        vm.expectRevert(GiftEscrow.NotStockToken.selector);
         vault.listToken(address(fake));
-        assertTrue(vault.isListed(address(fake)), "the vault's own stock test passes the lookalike");
+        assertFalse(vault.isListed(address(fake)), "the deployed vault refuses the lookalike by its code hash");
     }
 
     /// @dev readBack reads a vault from the chain, as after the broadcast: the one run() made passes, and one that
-    ///      differs from the environment, an address with no code, or a vault that lists a token outside the pinned
-    ///      nine is refused.
+    ///      differs from the environment, an address with no code, or a vault in some other state is refused.
     function test_readBackChecksTheMinedVault() public {
         script.readBack(address(vault));
 
         address someoneElse = makeAddr("moi v3 deploy someone else");
-        BStockGiftVault other = new BStockGiftVault(owner, someoneElse, SERVICE_END, _nine());
+        BStockGiftVault other = new BStockGiftVault(owner, someoneElse, SERVICE_END, BSTOCK_PROXY_CODEHASH, _nine());
         vm.expectRevert(abi.encodeWithSelector(DeployBStockGiftVault.DeployedVaultMismatch.selector, "approver"));
         script.readBack(address(other));
 
@@ -238,6 +250,47 @@ contract DeployBStockGiftVaultForkTest is Test {
         vault.stopApprover();
         vm.expectRevert(abi.encodeWithSelector(DeployBStockGiftVault.DeployedVaultMismatch.selector, "approverStopped"));
         script.readBack(address(vault));
+    }
+
+    /// @dev NIT 1: readBack holds the mined owner to EXPECTED_OWNER itself. A vault owned by someone else is
+    ///      refused with OwnerNotExpected before the environment is compared, so a BNB_VAULT_OWNER edited to match
+    ///      it could not pass it either.
+    function test_readBackRefusesAVaultNotOwnedByTheExpectedOwner() public {
+        address someoneElse = makeAddr("moi v3 deploy someone else");
+        BStockGiftVault other = new BStockGiftVault(someoneElse, approver, SERVICE_END, BSTOCK_PROXY_CODEHASH, _nine());
+        vm.expectRevert(abi.encodeWithSelector(DeployBStockGiftVault.OwnerNotExpected.selector, someoneElse));
+        script.readBack(address(other));
+    }
+
+    /// @dev Ruling 4 and NIT 1: readBack refuses a vault pinned to any other code hash, and one whose EIP-712 domain
+    ///      is not name "Moi", version "3", chain 56 and the vault itself. The other-hash vault lists nothing, since
+    ///      it could not list the nine; the hash is checked before the list. The domain is faked with vm.mockCall
+    ///      and vm.chainId in this fork only.
+    function test_readBackRefusesAnotherCodehashOrAnotherDomain() public {
+        DeployBStockGiftVault.Config memory c = _config();
+        BStockGiftVault otherPin =
+            new BStockGiftVault(owner, approver, SERVICE_END, WBNB.codehash, new address[](0));
+        vm.expectRevert(abi.encodeWithSelector(DeployBStockGiftVault.DeployedVaultMismatch.selector, "stockCodehash"));
+        script.readBack(address(otherPin));
+
+        (bytes1 fields,,, uint256 chainId, address verifying, bytes32 salt, uint256[] memory ext) =
+            vault.eip712Domain();
+        bytes[3] memory wrongDomains = [
+            abi.encode(fields, "Mo", "3", chainId, verifying, salt, ext),
+            abi.encode(fields, "Moi", "2", chainId, verifying, salt, ext),
+            abi.encode(fields, "Moi", "3", chainId, address(otherPin), salt, ext)
+        ];
+        for (uint256 i = 0; i < wrongDomains.length; ++i) {
+            vm.mockCall(address(vault), abi.encodeWithSignature("eip712Domain()"), wrongDomains[i]);
+            vm.expectRevert(abi.encodeWithSelector(DeployBStockGiftVault.DeployedVaultMismatch.selector, "eip712Domain"));
+            script.readBack(address(vault));
+            vm.clearMockedCalls();
+        }
+        script.readBack(address(vault));
+
+        vm.chainId(97);
+        vm.expectRevert(abi.encodeWithSelector(DeployBStockGiftVault.DeployedVaultMismatch.selector, "eip712Domain"));
+        script.checkDeployed(vault, c);
     }
 
     /// @dev The line for the deploy packet: the nine bStocks this file proves and Ram's wallet, with placeholders for

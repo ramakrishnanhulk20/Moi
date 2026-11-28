@@ -4,7 +4,9 @@ pragma solidity 0.8.28;
 // Stand-ins for everything BStockGiftVault touches on BNB Chain, for the v3 unit suites. Three are etched over the
 // fixed addresses the vault calls: a USDT-like coin, a trading contract that can turn hostile, and a Permit2 that
 // only records what it was asked. A second trading contract makes one armed call into the vault in the middle of an
-// honest trade, and a lookalike token names whatever rule contracts it is given and can break its own balance reads.
+// honest trade. Two lookalike tokens can break their own balance reads, one at will and one only while the vault's
+// BSC-USD sits at a set value. The vault's code hash pin refuses both at listing, so the tests etch them over a
+// bStock stand-in that is already listed and owed, as a code swap behind the bStock beacon would arrive.
 // None of them is the real contract: the real trading contract, Permit2 and bStocks are exercised in the fork suite.
 
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
@@ -211,7 +213,7 @@ contract BStockStandIn is ERC20 {
         return target;
     }
 
-    function _update(address from, address to, uint256 value) internal override {
+    function _update(address from, address to, uint256 value) internal virtual override {
         if (BStockPause(pauseTarget).isTokenPaused(address(this))) revert TokenPaused();
         BStockCompliance rules = BStockCompliance(complianceTarget);
         if (from != msg.sender && to != msg.sender) rules.checkIsCompliant(address(this), msg.sender);
@@ -224,31 +226,17 @@ contract BStockStandIn is ERC20 {
 }
 
 /// @dev Anyone could deploy this. It names whichever compliance and pause contracts it is given, as a lookalike
-///      naming Binance's real ones does, so it passes the vault's own stock test, and its maker can make every
-///      balance read and transfer of it revert at will.
-contract LookalikeStock is ERC20 {
+///      naming Binance's real ones does, so only the vault's code hash pin refuses it. Its maker can make every
+///      balance read and transfer of it revert at will. It keeps BStockStandIn's storage, so etched over a listed
+///      stand-in it is that stock after an upgrade that hands its issuer this switch.
+contract LookalikeStock is BStockStandIn {
     error Broken();
 
-    address private immutable _compliance;
-    address private immutable _pauseManager;
     bool public broken;
 
-    constructor(string memory name_, string memory symbol_, address compliance_, address pause_) ERC20(name_, symbol_) {
-        _compliance = compliance_;
-        _pauseManager = pause_;
-    }
-
-    function compliance() external view returns (address) {
-        return _compliance;
-    }
-
-    function pauseManager() external view returns (address) {
-        return _pauseManager;
-    }
-
-    function mint(address to, uint256 amount) external {
-        _mint(to, amount);
-    }
+    constructor(string memory name_, string memory symbol_, address compliance_, address pause_)
+        BStockStandIn(name_, symbol_, compliance_, pause_)
+    {}
 
     function setBroken(bool on) external {
         broken = on;
@@ -262,6 +250,37 @@ contract LookalikeStock is ERC20 {
     function _update(address from, address to, uint256 value) internal override {
         if (broken) revert Broken();
         super._update(from, to, value);
+    }
+}
+
+/// @dev The reviewer's lookalike. Once armed, balanceOf(watched) reverts while watched's BSC-USD balance is `rest`
+///      and answers honestly otherwise. Armed on the vault at its resting BSC-USD, it reads fine before a trade,
+///      while the vault holds the payer's coin, and fails after it, once the vault's coin is back where it began.
+///      It keeps BStockStandIn's storage, so etched over a listed stand-in it is that stock after such an upgrade.
+contract RestingLookalike is BStockStandIn {
+    address private constant USDT = 0x55d398326f99059fF775485246999027B3197955;
+
+    error AtRest();
+
+    address public watched;
+    bool public armed;
+    uint256 public rest;
+
+    constructor() BStockStandIn("Resting", "RST", address(0), address(0)) {}
+
+    function arm(address watched_, uint256 rest_) external {
+        watched = watched_;
+        rest = rest_;
+        armed = true;
+    }
+
+    function disarm() external {
+        armed = false;
+    }
+
+    function balanceOf(address account) public view override returns (uint256) {
+        if (armed && account == watched && IERC20(USDT).balanceOf(account) == rest) revert AtRest();
+        return super.balanceOf(account);
     }
 }
 

@@ -15,7 +15,8 @@ pragma solidity 0.8.28;
 // available every other stock and amount is unproven here); RFQ routes, which settle outside the transaction; Moi's
 // server deciding what to approve; a forced transfer by the issuer, which today's bStock code cannot do (the unit
 // suite proves the vault's check with a stand-in); and anything on the live chain beyond the fork block, such as a
-// beacon upgrade, a new compliance contract, new trading contract code or a new delegate version. Gas figures are
+// real beacon upgrade (one test makes a hostile one in the fork only, signed by the beacon owner's impersonated
+// key), a new compliance contract, new trading contract code or a new delegate version. Gas figures are
 // execution inside the call, measured with every touched account cold; add the 21,000 base and the call data for
 // a whole transaction.
 
@@ -64,6 +65,51 @@ interface IRealPermit2 {
     function nonceBitmap(address owner, uint256 wordPosition) external view returns (uint256);
 }
 
+/// @dev Binance's bStock beacon, the one contract every bStock proxy asks for the code it runs. Its address is part
+///      of the proxy code, so it is part of the pinned code hash.
+interface IBStockBeacon {
+    function implementation() external view returns (address);
+    function owner() external view returns (address);
+    function upgradeTo(address newImplementation) external;
+}
+
+/// @dev Code a beacon upgrade could point every bStock at. It runs the real SecuritiesToken code for every call,
+///      except that `token`'s balanceOf(`watched`) reverts while `watched` holds exactly `rest` BSC-USD: the
+///      reviewer's resting lookalike, arriving the only way a token with the pinned code can become one.
+contract RestingBStockLogic {
+    address private constant USDT = 0x55d398326f99059fF775485246999027B3197955;
+
+    address private immutable _logic;
+    address private immutable _token;
+    address private immutable _watched;
+    uint256 private immutable _rest;
+
+    error AtRest();
+
+    constructor(address logic, address token, address watched, uint256 rest) {
+        _logic = logic;
+        _token = token;
+        _watched = watched;
+        _rest = rest;
+    }
+
+    fallback() external {
+        if (
+            address(this) == _token && msg.sig == IERC20.balanceOf.selector && msg.data.length >= 36
+                && abi.decode(msg.data[4:], (address)) == _watched && IERC20(USDT).balanceOf(_watched) == _rest
+        ) revert AtRest();
+        address logic = _logic;
+        assembly {
+            calldatacopy(0, 0, calldatasize())
+            let ok := delegatecall(gas(), logic, 0, calldatasize(), 0, 0)
+            returndatacopy(0, 0, returndatasize())
+            switch ok
+            case 0 { revert(0, returndatasize()) }
+            default { return(0, returndatasize()) }
+        }
+    }
+}
+
 contract BStockGiftVaultForkTest is Test {
     /// @dev One trading call as run-fork.mjs passes it in. `minOut` is the least stock the payer accepts.
     struct Route {
@@ -101,6 +147,11 @@ contract BStockGiftVaultForkTest is Test {
     address internal constant QQQB = 0x205812CdBed920aFf76C6580abD681a46D11efc7;
     address internal constant COMPLIANCE = 0x53dBa7AaBDe774787A1F57236B235567dA8e14F4;
     address internal constant PAUSE_MANAGER = 0x9fc74Be63f3589485B2423984a7a0557e0CF700a;
+    /// @dev The runtime code hash of the one bStock beacon proxy, the pin the mainnet deploy passes.
+    bytes32 internal constant BSTOCK_PROXY_CODEHASH =
+        0xdf946913977a2ed76735b4b2e66f2272d1a76af911c4e520655888c9e32269f9;
+    /// @dev The beacon named inside that proxy code, read from NVDAB's code on 2026-11-28.
+    address internal constant BSTOCK_BEACON = 0x156D6dce9a4f6139a3406F1f021F1A4880De93a3;
     /// @dev Holds OPS_ROLE on Compliance, the role allowed to edit the blocklist.
     address internal constant BLOCKLIST_OPS = 0xA4E4975433038361eDc07D726022cb29A6aABC3e;
     /// @dev Holds OPS_ROLE on PauseManager, the role allowed to pause a token.
@@ -157,7 +208,9 @@ contract BStockGiftVaultForkTest is Test {
 
         (payer, payerPk) = makeAddrAndKey("moi v3 fork payer 2026-11-28");
         assertEq(payer.code.length, 0, "the payer is a plain key");
-        vault = new BStockGiftVault(owner, vm.addr(APPROVER_PK), uint64(block.timestamp + 180 days), nine);
+        vault = new BStockGiftVault(
+            owner, vm.addr(APPROVER_PK), uint64(block.timestamp + 180 days), BSTOCK_PROXY_CODEHASH, nine
+        );
         _loadRoutes();
 
         deal(USDT, payer, PAYER_USDT);
@@ -1054,49 +1107,107 @@ contract BStockGiftVaultForkTest is Test {
         _assertOthersSafe();
     }
 
-    /// @dev The auditor's lookalike freeze on real state, now shut (V3-C8, V3-C21). Anyone can deploy a token that
-    ///      names the real compliance and pause contracts, so the vault's own stock test lets the owner list it. Its
-    ///      maker opens a gift in it and then makes every balance read of it revert. A real purchase with real call
-    ///      data still lands, a real gift still claims, and rescues of native coin and of a real bStock still pay.
-    ///      Only the lookalike's own gift cannot leave while its maker keeps it broken. The deploy script refuses the
-    ///      lookalike outright (DeployBStockGiftVault.t.sol).
-    function test_C21_brokenOwedLookalike_realPurchasesClaimsAndRescuesKeepWorking() public {
+    /// @dev Ruling 4 on real state, the auditor's lookalike now refused by the vault itself. Anyone can deploy a token
+    ///      that names the real compliance and pause contracts and a bStock's name and symbol, and before the pin the
+    ///      vault's own stock test let the owner list it. Its code is not the bStock proxy's, so the vault refuses
+    ///      it both after deployment and in the deployment's own list. The deploy script refuses it by address too
+    ///      (DeployBStockGiftVault.t.sol).
+    function test_C37_lookalikeNamingTheRealRules_isRefusedByTheCodehashPin() public {
         LookalikeStock fake = new LookalikeStock("NVIDIA xStock", "NVDAB", COMPLIANCE, PAUSE_MANAGER);
-        vm.prank(owner);
-        vault.listToken(address(fake));
-        address maker = makeAddr("moi v3 fork lookalike maker");
-        fake.mint(maker, 1);
-        uint256 fakeKey = _nextKey();
-        GiftEscrow.GiftTerms memory t = _terms(address(fake), 1, fakeKey);
-        bytes memory proof = _sign(fakeKey, vault.keyProofDigest(maker));
-        vm.startPrank(maker);
-        fake.approve(address(vault), 1);
-        uint256 fakeGift = vault.createGift(t, "", proof, 1);
-        vm.stopPrank();
-        fake.setBroken(true);
+        assertEq(fake.compliance(), COMPLIANCE, "the lookalike names the real compliance contract");
+        assertEq(fake.pauseManager(), PAUSE_MANAGER, "and the real pause contract");
+        assertEq(vault.stockCodehash(), BSTOCK_PROXY_CODEHASH);
+        assertTrue(address(fake).codehash != BSTOCK_PROXY_CODEHASH, "its code is not the bStock proxy");
 
-        Purchase memory p = _purchase(_route(), 1);
+        vm.prank(owner);
+        vm.expectRevert(GiftEscrow.NotStockToken.selector);
+        vault.listToken(address(fake));
+        assertFalse(vault.isListed(address(fake)));
+
+        address[] memory withFake = new address[](2);
+        withFake[0] = NVDAB;
+        withFake[1] = address(fake);
+        vm.expectRevert(GiftEscrow.NotStockToken.selector);
+        this.deployVault(withFake);
+        withFake[1] = TSLAB;
+        assertEq(this.deployVault(withFake).listedTokens().length, 2, "the same list with a real bStock deploys");
+    }
+
+    /// @dev An external call, so vm.expectRevert covers this deploy alone. Forge's dynamic test linking runs a bare
+    ///      `new` in a test as a cheatcode, and an expected revert there ends the whole test at the first refusal.
+    function deployVault(address[] calldata tokens) external returns (BStockGiftVault) {
+        return new BStockGiftVault(
+            owner, vm.addr(APPROVER_PK), uint64(block.timestamp + 180 days), BSTOCK_PROXY_CODEHASH, tokens
+        );
+    }
+
+    /// @dev The first route that buys NVDAB, so a test can arm another bStock without touching the one it buys.
+    function _nvdabRoute() internal view returns (Route memory) {
+        for (uint256 i = 0; i < _routes.length; ++i) {
+            if (_routes[i].stock == NVDAB) return _routes[i];
+        }
+        revert("no NVDAB route in MOI_V3_ROUTES: run node scratchpad/bnb-vault-v3-fork/run-fork.mjs");
+    }
+
+    /// @dev Points Binance's bStock beacon at `logic`, signed in the fork only by the beacon owner's key.
+    function _upgradeBeacon(address logic) internal {
+        IBStockBeacon beacon = IBStockBeacon(BSTOCK_BEACON);
+        vm.prank(beacon.owner());
+        beacon.upgradeTo(logic);
+        assertEq(beacon.implementation(), logic, "every bStock now runs this code");
+    }
+
+    /// @dev The reviewer's resting lookalike on real state (ruling 1). With the pin, the only way a listed token can
+    ///      turn into one is new code behind Binance's bStock beacon, which one key can upgrade. In the fork only,
+    ///      that key points the beacon at code that runs the real SecuritiesToken but makes TSLAB's balanceOf(vault)
+    ///      revert while the vault holds exactly its resting BSC-USD. TSLAB is listed and owed (the gift from
+    ///      setUp). A real NVDAB purchase with real call data reads TSLAB fine before the trade and not after it,
+    ///      and lands; so does a native coin rescue with TSLAB unreadable throughout, and, at a resting value of
+    ///      zero, a BSC-USD rescue that leaves TSLAB readable before paying and not after. While TSLAB stays broken
+    ///      only its own gift is stuck, and once the beacon points back that gift pays in full.
+    function test_C21_restingBStockAfterABeaconUpgrade_realNvdabPurchaseAndRescuesStillLand() public {
+        address realLogic = IBStockBeacon(BSTOCK_BEACON).implementation();
+        _upgradeBeacon(address(new RestingBStockLogic(realLogic, TSLAB, address(vault), STRAY_USDT)));
+        assertEq(IERC20(NVDAB).balanceOf(address(vault)), HELD, "other bStocks still run the real code");
+        vm.expectRevert(RestingBStockLogic.AtRest.selector);
+        IERC20(TSLAB).balanceOf(address(vault));
+
+        Purchase memory p = _purchase(_nvdabRoute(), 1);
+        uint256 payerUsdt = usdt.balanceOf(payer);
         uint256 giftId = _buy(p);
         uint256 amount = vault.getGift(giftId).amountPerSlot;
-        assertGe(amount, p.b.minStockOut, "a real purchase landed");
-        _assertOthersSafe();
+        assertEq(vault.getGift(giftId).token, NVDAB);
+        assertGe(amount, p.b.minStockOut, "the real NVDAB purchase landed");
+        assertEq(usdt.balanceOf(payer), payerUsdt - p.b.amountIn, "the payer paid exactly amountIn");
+        assertEq(usdt.balanceOf(address(vault)), STRAY_USDT, "the vault's BSC-USD is back at rest");
+        assertEq(usdt.allowance(address(vault), TRADER), 0, "no allowance left to the trading contract");
         _claim(giftId, p.keyPk, friend);
-        assertEq(IERC20(p.t.token).balanceOf(friend), amount, "a real gift claimed");
+        assertEq(IERC20(NVDAB).balanceOf(friend), amount, "the real gift claimed");
 
-        deal(TSLAB, address(vault), HELD + 1e15);
         vm.deal(address(vault), 1 ether);
         uint256 ownerNative = owner.balance;
-        vm.startPrank(owner);
-        vault.rescueSurplus(TSLAB, owner);
+        vm.prank(owner);
         vault.rescueSurplus(address(0), owner);
-        vm.stopPrank();
-        assertEq(IERC20(TSLAB).balanceOf(owner), 1e15, "the stray real bStock was rescued");
         assertEq(owner.balance - ownerNative, 1 ether, "the native coin was rescued");
-        _assertOthersSafe();
 
-        vm.warp(t.expiry);
-        vm.expectRevert(LookalikeStock.Broken.selector);
-        vault.refund(fakeGift);
+        _upgradeBeacon(address(new RestingBStockLogic(realLogic, TSLAB, address(vault), 0)));
+        assertEq(IERC20(TSLAB).balanceOf(address(vault)), HELD, "readable before the rescue pays");
+        vm.prank(owner);
+        vault.rescueSurplus(USDT, owner);
+        assertEq(usdt.balanceOf(owner), STRAY_USDT, "the stray BSC-USD was rescued");
+        vm.expectRevert(RestingBStockLogic.AtRest.selector);
+        IERC20(TSLAB).balanceOf(address(vault));
+
+        vm.prank(holder);
+        vm.expectRevert(abi.encodeWithSelector(GiftEscrow.PayoutMismatch.selector, TSLAB));
+        vault.takeBack(heldTsla);
+
+        _upgradeBeacon(realLogic);
+        vm.prank(holder);
+        vault.takeBack(heldTsla);
+        assertEq(IERC20(TSLAB).balanceOf(holder), HELD, "TSLAB's own gift paid in full once its code was back");
+        assertEq(IERC20(NVDAB).balanceOf(address(vault)), vault.liabilities(NVDAB), "NVDAB still covered");
+        assertEq(IERC20(AAPLB).balanceOf(address(vault)), HELD, "AAPLB untouched");
     }
 
     // (f) Gas, with every account the call touches cold

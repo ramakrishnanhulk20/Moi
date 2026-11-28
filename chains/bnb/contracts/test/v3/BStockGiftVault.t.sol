@@ -12,7 +12,9 @@ import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
 import {GiftEscrow} from "@moi/vault-core/GiftEscrow.sol";
 import {BStockGiftVault, IPermit2} from "../../src/BStockGiftVault.sol";
-import {BStockCompliance, BStockPause, BStockStandIn, PlainToken, SmartWallet} from "./StandIns.sol";
+import {
+    BStockCompliance, BStockPause, BStockStandIn, LookalikeStock, PlainToken, SmartWallet
+} from "./StandIns.sol";
 import {BStockVaultSetup} from "./BStockVaultSetup.sol";
 
 contract BStockGiftVaultTest is BStockVaultSetup {
@@ -32,6 +34,7 @@ contract BStockGiftVaultTest is BStockVaultSetup {
         assertEq(vault.owner(), owner);
         assertEq(vault.approver(), approverAddr);
         assertEq(vault.serviceEnd(), SERVICE_END);
+        assertEq(vault.stockCodehash(), _stockCodehash());
         address[] memory listed = vault.listedTokens();
         assertEq(listed.length, 2);
         assertEq(listed[0], address(stock));
@@ -43,14 +46,35 @@ contract BStockGiftVaultTest is BStockVaultSetup {
         emit GiftEscrow.TokenListed(address(stock));
         vm.expectEmit(true, false, false, false);
         emit GiftEscrow.TokenListed(address(otherStock));
-        new BStockGiftVault(owner, approverAddr, SERVICE_END, _pair(address(stock), address(otherStock)));
+        new BStockGiftVault(
+            owner, approverAddr, SERVICE_END, _stockCodehash(), _pair(address(stock), address(otherStock))
+        );
     }
 
+    /// @dev An external call, so vm.expectRevert covers this deploy alone. Forge's dynamic test linking runs a bare
+    ///      `new` in a test as a cheatcode, and an expected revert there ends the whole test at the first refusal.
+    function deployVault(bytes32 codehash, address[] calldata tokens) external returns (BStockGiftVault) {
+        return new BStockGiftVault(owner, approverAddr, SERVICE_END, codehash, tokens);
+    }
+
+    /// @dev V3-C37 at deployment: the pay-in coin, a plain wallet and a lookalike that names the stocks' own rule
+    ///      contracts are each refused, so one wrong address fails the whole deploy. The same list with a real
+    ///      stand-in in the last place deploys.
     function test_constructor_refusesAnythingNotAStock() public {
-        vm.expectRevert(GiftEscrow.NotStockToken.selector);
-        new BStockGiftVault(owner, approverAddr, SERVICE_END, _pair(address(stock), USDT));
-        vm.expectRevert(GiftEscrow.NotStockToken.selector);
-        new BStockGiftVault(owner, approverAddr, SERVICE_END, _pair(address(stock), makeAddr("wallet")));
+        LookalikeStock fake = new LookalikeStock("NVIDIA xStock", "NVDAB", address(compliance), address(pause));
+        address[3] memory notStocks = [USDT, makeAddr("wallet"), address(fake)];
+        for (uint256 i = 0; i < notStocks.length; ++i) {
+            vm.expectRevert(GiftEscrow.NotStockToken.selector);
+            this.deployVault(_stockCodehash(), _pair(address(stock), notStocks[i]));
+        }
+        BStockGiftVault fresh = this.deployVault(_stockCodehash(), _pair(address(stock), address(otherStock)));
+        assertEq(fresh.listedTokens().length, 2, "every refusal above was checked, and real stocks deploy");
+    }
+
+    /// @dev A zero pin would match no token's code, leaving a vault that can never list a stock.
+    function test_constructor_refusesAZeroCodehash() public {
+        vm.expectRevert(BStockGiftVault.ZeroCodehash.selector);
+        this.deployVault(bytes32(0), new address[](0));
     }
 
     /// @dev V3-C37: the pay-in coin is refused by address, even if it ever answered like a bStock.
@@ -79,10 +103,9 @@ contract BStockGiftVaultTest is BStockVaultSetup {
     }
 
     /// @dev V3-C37 and V3-C8: the zero address, USDT, an address without code, a token with no compliance getter and
-    ///      one whose getter names a wallet are refused, and so is listing a token twice. It does not show that only
-    ///      real bStocks list: a lookalike that names real rule contracts passes this test (see
-    ///      test_C21_brokenOwedLookalike_purchasesClaimsAndRescuesOfRealGiftsKeepWorking), which is why the deploy
-    ///      script pins the nine bStocks by address and code hash.
+    ///      one with the stand-in's own code whose getter names a wallet are refused, and so is listing a token
+    ///      twice. A token with other code is refused before any of its getters is read
+    ///      (test_listToken_refusesATokenWithOtherCodeAfterDeploy).
     function test_listToken_refusesZeroUsdtAndTokensNamingNoRulesContract_andListingTwice() public {
         PlainToken plain = new PlainToken("Plain", "PLN");
         BStockStandIn walletRules = new BStockStandIn("Odd", "ODD", makeAddr("rules wallet"), address(pause));
@@ -100,6 +123,25 @@ contract BStockGiftVaultTest is BStockVaultSetup {
         vm.expectRevert(GiftEscrow.AlreadyListed.selector);
         vault.listToken(address(stock));
         vm.stopPrank();
+    }
+
+    /// @dev Ruling 4: after deployment the owner cannot list a lookalike either, even one that names the listed
+    ///      stocks' own compliance and pause contracts and so passes every check but the code hash. A stand-in with
+    ///      the pinned code and the same rules lists.
+    function test_listToken_refusesATokenWithOtherCodeAfterDeploy() public {
+        LookalikeStock fake = new LookalikeStock("NVIDIA xStock", "NVDAB", address(compliance), address(pause));
+        assertEq(fake.compliance(), address(compliance), "the lookalike names the real stocks' rules");
+        assertTrue(address(fake).codehash != vault.stockCodehash(), "but its code is not the pinned code");
+
+        vm.prank(owner);
+        vm.expectRevert(GiftEscrow.NotStockToken.selector);
+        vault.listToken(address(fake));
+        assertFalse(vault.isListed(address(fake)));
+
+        BStockStandIn twin = new BStockStandIn("NVIDIA xStock", "NVDAB", address(compliance), address(pause));
+        vm.prank(owner);
+        vault.listToken(address(twin));
+        assertTrue(vault.isListed(address(twin)), "the same rules with the pinned code list");
     }
 
     function test_delistToken_stopsNewGiftsButNotOldClaims() public {

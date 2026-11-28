@@ -493,7 +493,7 @@ contract BStockGiftVaultInvariantTest is Test {
         address[] memory listed = new address[](2);
         listed[0] = address(stocks[0]);
         listed[1] = address(stocks[1]);
-        vault = new BStockGiftVault(owner, vm.addr(0xA770), SERVICE_END, listed);
+        vault = new BStockGiftVault(owner, vm.addr(0xA770), SERVICE_END, address(stocks[0]).codehash, listed);
         stocks[0].mint(TRADER, 1e30);
         stocks[1].mint(TRADER, 1e30);
         handler = new BuyHandler(vault, stocks, owner);

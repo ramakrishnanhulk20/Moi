@@ -3,8 +3,8 @@ pragma solidity 0.8.28;
 
 // Shared setup for the BStockGiftVault unit and edge suites. It etches the stand-ins over USDT, the trading contract
 // and Permit2, lists two bStock stand-ins that share one compliance and one pause contract, and leaves two gifts
-// from another sender plus some stray USDT in the vault, so every purchase test can show those stay untouched. It
-// adds no behaviour of its own.
+// from another sender plus some stray USDT in the vault, so every purchase test can show those stay untouched. The
+// vault pins the stand-in's own code hash, as the real one pins the bStock proxy's. It adds no behaviour of its own.
 
 import {Test} from "forge-std/Test.sol";
 import {GiftEscrow} from "@moi/vault-core/GiftEscrow.sol";
@@ -80,7 +80,9 @@ abstract contract BStockVaultSetup is Test {
         pause = new BStockPause();
         stock = new BStockStandIn("NVIDIA bStock", "NVDAB", address(compliance), address(pause));
         otherStock = new BStockStandIn("Apple bStock", "AAPLB", address(compliance), address(pause));
-        vault = new BStockGiftVault(owner, approverAddr, SERVICE_END, _pair(address(stock), address(otherStock)));
+        vault = new BStockGiftVault(
+            owner, approverAddr, SERVICE_END, _stockCodehash(), _pair(address(stock), address(otherStock))
+        );
 
         stock.mint(TRADER, 1_000_000e18);
         otherStock.mint(TRADER, 1_000_000e18);
@@ -100,6 +102,12 @@ abstract contract BStockVaultSetup is Test {
         heldGiftKey = _nextKey();
         heldGift = _createFrom(holder, address(stock), 1, HELD, heldGiftKey);
         heldOtherGift = _createFrom(holder, address(otherStock), 1, HELD, _nextKey());
+    }
+
+    /// @dev Read from the deployed stand-in, because the hash changes with the compiler settings (coverage builds
+    ///      differ from plain ones). Every BStockStandIn has the same code, whatever its constructor arguments.
+    function _stockCodehash() internal view returns (bytes32) {
+        return address(stock).codehash;
     }
 
     function _pair(address a, address b) internal pure returns (address[] memory list) {

@@ -2,9 +2,10 @@
 pragma solidity 0.8.28;
 
 // Edge tests for BStockGiftVault: a trading contract that turns hostile in each way listed in the work order, token
-// rules that answer badly or refuse (V3-C35 to V3-C37), an owed lookalike token whose balance reads revert, a caller
-// that leaves too little gas for a rule read, the addresses a purchase may call (V3-C79), trailing call data (V3-C33)
-// and the gas of a purchase with a full token list.
+// rules that answer badly or refuse (V3-C35 to V3-C37), a listed and owed stock whose code is swapped for a lookalike
+// whose balance reads revert (at will, or only while the vault's BSC-USD is at rest), a caller that leaves too
+// little gas for a rule read, the addresses a purchase may call (V3-C79), trailing call data (V3-C33) and the gas of
+// a purchase with a full token list.
 // Not covered here: the real trading contract, real Permit2 and real bStocks, whose behaviour the stand-ins only
 // model (fork suite); a token that lies about its own balance; and solvency over random call sequences (the
 // invariant suites).
@@ -20,7 +21,8 @@ import {
     BStockStandIn,
     CreatingTrader,
     HostileTrader,
-    LookalikeStock
+    LookalikeStock,
+    RestingLookalike
 } from "./StandIns.sol";
 import {BStockVaultSetup} from "./BStockVaultSetup.sol";
 
@@ -284,34 +286,47 @@ contract BStockGiftVaultEdgesTest is BStockVaultSetup {
         assertLt(bomb - honest, 400_000, "the vault paid for a copy of the answer");
     }
 
-    /// @dev V3-C21: an owed token that could be read before the trade and cannot be read after it fails the purchase,
-    ///      as a fall would. Skipping it then would let a token that breaks itself mid-trade hide what it lost.
-    function test_trader_thatBreaksAnOwedTokensBalanceReadsRevertsTheBuy() public {
+    /// @dev V3-C21, ruling 1: an owed token that could be read before the trade and cannot be read after it is
+    ///      skipped, as one that failed before is, so the purchase lands. A token that breaks its own reads could lie
+    ///      in them too, so failing the purchase would protect nothing, and its own gift cannot pay out while it
+    ///      stays broken.
+    function test_trader_thatBreaksAnOwedTokensBalanceReads_buyStillLands() public {
         LookalikeStock fake = _owedLookalike();
+        uint256 fakeGift = vault.nextGiftId() - 1;
         (Purchase memory p, uint256 payerBefore) = _hostile(HostileTrader.Mode.BreakOther);
         trader.setOther(address(fake));
-        vm.expectRevert(abi.encodeWithSelector(BStockGiftVault.OtherTokenMoved.selector, address(fake)));
-        _send(p, payer);
-        _assertPayerKeptEverything(payerBefore);
-        assertFalse(fake.broken(), "the break went with the reverted purchase");
 
-        trader.setMode(HostileTrader.Mode.Honest);
-        _send(p, payer);
+        uint256 giftId = _send(p, payer);
+
+        assertTrue(fake.broken(), "the trade broke the owed token's reads");
+        assertEq(vault.getGift(giftId).amountPerSlot, STOCK_OUT, "the purchase landed anyway");
+        assertEq(usdt.balanceOf(payer), payerBefore - AMOUNT_IN);
         _assertOthersSafe();
+        vm.warp(vault.getGift(fakeGift).expiry);
+        vm.expectRevert(abi.encodeWithSelector(GiftEscrow.PayoutMismatch.selector, address(fake)));
+        vault.refund(fakeGift);
     }
 
-    // An owed lookalike token (V3-C8, V3-C21)
+    // A listed, owed stock turned lookalike (V3-C8, V3-C21)
 
-    /// @dev A lookalike the owner listed, which passes the vault's own stock test, with one open gift its maker made.
-    function _owedLookalike() internal returns (LookalikeStock fake) {
-        fake = new LookalikeStock("NVIDIA xStock", "NVDAB", address(compliance), address(pause));
+    /// @dev A fresh stand-in with the pinned code, listed, with one open 1-unit gift from `stranger`, whose code is
+    ///      then swapped for `template`'s, as an upgrade behind the bStock beacon would swap it. The pin refuses the
+    ///      template itself at listing, so this is the only way such a token reaches the vault.
+    function _listedThenSwapped(address template) internal returns (address token) {
+        BStockStandIn listed = new BStockStandIn("NVIDIA xStock", "NVDAB", address(compliance), address(pause));
         vm.prank(owner);
-        vault.listToken(address(fake));
-        fake.mint(stranger, 1);
+        vault.listToken(address(listed));
+        listed.mint(stranger, 1);
         vm.prank(stranger);
-        fake.approve(address(vault), 1);
-        _createFrom(stranger, address(fake), 1, 1, _nextKey());
-        assertEq(vault.liabilities(address(fake)), 1, "an open gift owes the lookalike");
+        listed.approve(address(vault), 1);
+        _createFrom(stranger, address(listed), 1, 1, _nextKey());
+        assertEq(vault.liabilities(address(listed)), 1, "an open gift owes the stock");
+        vm.etch(address(listed), template.code);
+        token = address(listed);
+    }
+
+    function _owedLookalike() internal returns (LookalikeStock) {
+        return LookalikeStock(_listedThenSwapped(address(new LookalikeStock("", "", address(0), address(0)))));
     }
 
     /// @dev The auditor's lookalike freeze, now shut. Once the lookalike's maker makes every balance read of it
@@ -340,8 +355,49 @@ contract BStockGiftVaultEdgesTest is BStockVaultSetup {
         _assertOthersSafe();
 
         vm.warp(vault.getGift(fakeGift).expiry);
-        vm.expectRevert(LookalikeStock.Broken.selector);
+        vm.expectRevert(abi.encodeWithSelector(GiftEscrow.PayoutMismatch.selector, address(fake)));
         vault.refund(fakeGift);
+    }
+
+    /// @dev The reviewer's repro (ruling 1). A listed stock with an open gift becomes a lookalike whose
+    ///      balanceOf(vault) reverts only while the vault's BSC-USD is at its resting value. A purchase reads it fine
+    ///      before the trade, while the vault holds the payer's coin, and not after it; before ruling 1 that refused
+    ///      every purchase with OtherTokenMoved. Now the NVDAB purchase lands, the native coin rescue lands with
+    ///      the token unreadable throughout, and, armed at zero, a BSC-USD rescue that leaves the token readable
+    ///      before paying and not after lands too. Once the token answers again its own gift is still owed in full.
+    function test_C21_restingLookalike_nvdabPurchaseAndRescuesStillLand() public {
+        RestingLookalike resting = RestingLookalike(_listedThenSwapped(address(new RestingLookalike())));
+        uint256 restingGift = vault.nextGiftId() - 1;
+        resting.arm(address(vault), STRAY_USDT);
+        vm.expectRevert(RestingLookalike.AtRest.selector);
+        resting.balanceOf(address(vault));
+
+        Purchase memory p = _purchase(1, STOCK_OUT);
+        uint256 payerBefore = usdt.balanceOf(payer);
+        uint256 giftId = _send(p, payer);
+        assertEq(vault.getGift(giftId).token, address(stock), "an NVDAB gift");
+        assertEq(vault.getGift(giftId).amountPerSlot, STOCK_OUT, "the purchase landed");
+        assertEq(usdt.balanceOf(payer), payerBefore - AMOUNT_IN);
+        _assertOthersSafe();
+
+        vm.deal(address(vault), 1 ether);
+        vm.prank(owner);
+        vault.rescueSurplus(address(0), owner);
+        assertEq(owner.balance, 1 ether, "the native coin was rescued");
+
+        resting.arm(address(vault), 0);
+        assertEq(resting.balanceOf(address(vault)), 1, "readable before the rescue pays");
+        vm.prank(owner);
+        vault.rescueSurplus(USDT, owner);
+        assertEq(usdt.balanceOf(owner), STRAY_USDT, "the stray BSC-USD was rescued");
+        vm.expectRevert(RestingLookalike.AtRest.selector);
+        resting.balanceOf(address(vault));
+
+        resting.disarm();
+        assertEq(resting.balanceOf(address(vault)), 1, "the lookalike's own gift is still covered");
+        assertEq(vault.liabilities(address(resting)), 1);
+        assertEq(uint8(_state(restingGift)), uint8(GiftEscrow.State.Open));
+        assertEq(stock.balanceOf(address(vault)), vault.liabilities(address(stock)), "NVDAB still covered");
     }
 
     /// @dev V3-C19: if the pull ever arrived short, the trade could only be paid from USDT the vault already held,
