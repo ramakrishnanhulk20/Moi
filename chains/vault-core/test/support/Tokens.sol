@@ -2,8 +2,9 @@
 pragma solidity ^0.8.28;
 
 // Stand-in tokens for the GiftEscrow tests: well-behaved, fee-taking, over-delivering, over-charging, rebating,
-// hard to read, re-entering, reachable under two addresses, a gate token that misbehaves on purpose and one that
-// reports the gas it was handed. None of them models a real stock token.
+// hard to read, failing to read with a believable number, readable only away from rest, re-entering, reachable under
+// two addresses (one of them also hard to read), a gate token that misbehaves on purpose and one that reports the gas
+// it was handed. None of them models a real stock token.
 
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {Address} from "@openzeppelin/contracts/utils/Address.sol";
@@ -104,6 +105,145 @@ contract FragileReadToken is PlainToken {
             while (true) {}
         }
         return super.balanceOf(account);
+    }
+}
+
+/// @dev balanceOf can fail while leaving a chosen number behind: it reverts with exactly 32 bytes holding `word`, so a
+///      caller that ignored the failure would read `word` as the balance. The next transfer between two accounts can
+///      switch it between failing and answering, so a read before a payout can fail and the read after answer, or
+///      the other way round. Anyone may set it.
+contract MisleadingReadToken is PlainToken {
+    bool public failing;
+    uint256 public word;
+    bool public flipArmed;
+    bool public failingAfterFlip;
+    uint256 public wordAfterFlip;
+
+    constructor() PlainToken("Misleading Read Token", "MIS") {}
+
+    function setFailing(bool failing_, uint256 word_) external {
+        failing = failing_;
+        word = word_;
+    }
+
+    function flipOnTransfer(bool failing_, uint256 word_) external {
+        flipArmed = true;
+        failingAfterFlip = failing_;
+        wordAfterFlip = word_;
+    }
+
+    function balanceOf(address account) public view override returns (uint256) {
+        if (failing) {
+            uint256 w = word;
+            assembly ("memory-safe") {
+                mstore(0x00, w)
+                revert(0x00, 0x20)
+            }
+        }
+        return super.balanceOf(account);
+    }
+
+    function _update(address from, address to, uint256 value) internal override {
+        super._update(from, to, value);
+        if (flipArmed && from != address(0) && to != address(0)) {
+            flipArmed = false;
+            failing = failingAfterFlip;
+            word = wordAfterFlip;
+        }
+    }
+}
+
+/// @dev The reviewer's repro shape. Once armed, balanceOf answers only while the account holds more than `rest` of a
+///      cue token (native coin when the cue is zero) and reverts at rest, so a rescue of the cue reads it fine before
+///      paying and finds it unreadable after. Transfers never read balanceOf, so they keep working. Anyone may arm it.
+contract RestingToken is PlainToken {
+    address public cue;
+    uint256 public rest;
+    bool public armed;
+
+    error AtRest();
+
+    constructor() PlainToken("Resting Token", "RST") {}
+
+    function arm(address cue_, uint256 rest_) external {
+        cue = cue_;
+        rest = rest_;
+        armed = true;
+    }
+
+    function disarm() external {
+        armed = false;
+    }
+
+    function balanceOf(address account) public view override returns (uint256) {
+        if (armed) {
+            address c = cue;
+            uint256 held = c == address(0) ? account.balance : ERC20(c).balanceOf(account);
+            if (held <= rest) revert AtRest();
+        }
+        return super.balanceOf(account);
+    }
+}
+
+/// @dev A FragileReadToken reachable under a second address, like TwinToken. The front answers balanceOf from the raw
+///      ledger, so the real address can be made unreadable or costly to read while the front keeps answering, and the
+///      front moves the same balances with transfer and transferFrom, spending the real address's allowances. It can
+///      also switch the real address's mode during its next front transfer.
+contract FragileTwinToken is FragileReadToken {
+    address public immutable front;
+    bool public switchArmed;
+    Mode public switchTo;
+
+    error NotFront();
+
+    constructor() {
+        front = address(new FragileTwinFront());
+    }
+
+    function switchOnFrontTransfer(Mode next) external {
+        switchArmed = true;
+        switchTo = next;
+    }
+
+    function ledgerOf(address account) external view returns (uint256) {
+        return ERC20.balanceOf(account);
+    }
+
+    function frontTransfer(address from, address to, uint256 amount) external {
+        if (msg.sender != front) revert NotFront();
+        _transfer(from, to, amount);
+        if (switchArmed) {
+            switchArmed = false;
+            mode = switchTo;
+        }
+    }
+
+    function frontTransferFrom(address spender, address from, address to, uint256 amount) external {
+        if (msg.sender != front) revert NotFront();
+        _spendAllowance(from, spender, amount);
+        _transfer(from, to, amount);
+    }
+}
+
+contract FragileTwinFront {
+    FragileTwinToken public immutable main;
+
+    constructor() {
+        main = FragileTwinToken(msg.sender);
+    }
+
+    function balanceOf(address account) external view returns (uint256) {
+        return main.ledgerOf(account);
+    }
+
+    function transfer(address to, uint256 amount) external returns (bool) {
+        main.frontTransfer(msg.sender, to, amount);
+        return true;
+    }
+
+    function transferFrom(address from, address to, uint256 amount) external returns (bool) {
+        main.frontTransferFrom(msg.sender, from, to, amount);
+        return true;
     }
 }
 

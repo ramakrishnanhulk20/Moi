@@ -99,6 +99,22 @@ abstract contract EscrowSetup is Test {
         giftId = _create(sender, _terms(slots, vm.addr(keyPk)), "", keyPk, AMOUNT);
     }
 
+    /// @dev Lists `token` unless it is listed already, funds the sender with exactly the total and gifts it as
+    ///      `slots` slots of AMOUNT.
+    function _listedGift(PlainToken token, uint32 slots) internal returns (uint256 giftId, uint256 keyPk) {
+        if (!escrow.isListed(address(token))) {
+            vm.prank(owner);
+            escrow.listToken(address(token));
+        }
+        token.mint(sender, uint256(slots) * AMOUNT);
+        vm.prank(sender);
+        token.approve(address(escrow), type(uint256).max);
+        keyPk = _nextKey();
+        GiftEscrow.GiftTerms memory t = _terms(slots, vm.addr(keyPk));
+        t.token = address(token);
+        giftId = _create(sender, t, "", keyPk, AMOUNT);
+    }
+
     function _deadline() internal view returns (uint64) {
         return uint64(block.timestamp) + 5 minutes;
     }

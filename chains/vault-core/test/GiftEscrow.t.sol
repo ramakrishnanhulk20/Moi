@@ -17,7 +17,16 @@ import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
 import {GiftEscrow} from "../src/GiftEscrow.sol";
 import {EscrowSetup} from "./support/EscrowSetup.sol";
 import {TestEscrow} from "./support/TestEscrow.sol";
-import {FragileReadToken, PlainToken, ReentrantToken, SurchargeToken, TwinToken} from "./support/Tokens.sol";
+import {
+    FragileReadToken,
+    FragileTwinToken,
+    MisleadingReadToken,
+    PlainToken,
+    ReentrantToken,
+    RestingToken,
+    SurchargeToken,
+    TwinToken
+} from "./support/Tokens.sol";
 
 contract GiftEscrowTest is EscrowSetup {
     string internal constant DOMAIN_TYPE =
@@ -919,26 +928,38 @@ contract GiftEscrowTest is EscrowSetup {
         assertTrue(escrow.approverStopped());
     }
 
-    function test_approvalEpoch_movesByOneOnEachStop_andOnNothingElse() public {
+    /// @dev The review's ruling 3: one epoch per approver term. A stop and a change that takes effect each add one,
+    ///      the change from its effectiveAt whether or not anything has settled it, and nothing else moves it.
+    function test_approvalEpoch_movesByOneOnEachStopAndEachChangeThatTakesEffect_andOnNothingElse() public {
         assertEq(escrow.approvalEpoch(), 0);
         vm.startPrank(owner);
+        escrow.pause();
+        escrow.unpause();
         escrow.scheduleApprover(nextApprover);
-        vm.warp(block.timestamp + escrow.APPROVER_DELAY());
+        escrow.cancelApproverChange();
+        assertEq(escrow.approvalEpoch(), 0, "pausing, scheduling or cancelling moved the epoch");
+
+        escrow.scheduleApprover(nextApprover);
+        vm.warp(block.timestamp + escrow.APPROVER_DELAY() - 1);
+        assertEq(escrow.approvalEpoch(), 0, "a waiting change moved the epoch early");
+        vm.warp(block.timestamp + 1);
+        assertEq(escrow.approvalEpoch(), 1, "a rotation that took effect left the epoch alone");
         escrow.pause();
         assertEq(escrow.approver(), nextApprover);
-        assertEq(escrow.approvalEpoch(), 0, "a routine rotation moved the epoch");
+        assertEq(escrow.approvalEpoch(), 1, "settling counted the rotation twice");
 
         escrow.stopApprover();
-        assertEq(escrow.approvalEpoch(), 1);
+        assertEq(escrow.approvalEpoch(), 2, "a stop moved the epoch by other than one");
         escrow.scheduleApprover(nextApprover);
         vm.warp(block.timestamp + escrow.APPROVER_DELAY());
-        escrow.unpause();
         assertFalse(escrow.approverStopped());
-        assertEq(escrow.approvalEpoch(), 1, "lifting the stop moved the epoch");
+        assertEq(escrow.approvalEpoch(), 3, "lifting the stop left the epoch alone");
 
+        // A stop that lands while a change is due settles it first and still adds exactly one to what was shown.
         escrow.stopApprover();
         vm.stopPrank();
-        assertEq(escrow.approvalEpoch(), 2);
+        assertEq(escrow.approvalEpoch(), 4, "a stop with a change due moved the epoch by other than one");
+        assertTrue(escrow.approverStopped());
     }
 
     function test_approverChanged_firesOnceAtSettlement_withTheStopFlag() public {
@@ -1290,28 +1311,167 @@ contract GiftEscrowTest is EscrowSetup {
         vm.prank(owner);
         vm.expectRevert(FragileReadToken.ReadRefused.selector);
         escrow.rescueSurplus(address(fragile), stranger);
+        // The payout reads the balance under the same cap as the check and refuses a failed read (ruling 2).
         vm.prank(sender);
-        vm.expectRevert(FragileReadToken.ReadRefused.selector);
+        vm.expectRevert(abi.encodeWithSelector(GiftEscrow.PayoutMismatch.selector, address(fragile)));
         escrow.takeBack(giftId);
         assertEq(escrow.liabilities(address(fragile)), AMOUNT);
     }
 
-    function test_rescueSurplus_revertsWhenAnOwedTokenTurnsUnreadableDuringIt() public {
+    /// @dev The review's ruling 1. An owed token that turns unreadable while the rescue pays is skipped, the same as
+    ///      one that was unreadable before: a token able to break its own reads could lie in them too, so its failure
+    ///      says nothing either way, and none of its gifts can pay out while it stays broken.
+    function test_rescueSurplus_anOwedTokenThatTurnsUnreadableDuringItIsSkipped() public {
         (FragileReadToken fragile,) = _fragileGift();
         ReentrantToken flipper = new ReentrantToken();
         flipper.mint(address(escrow), 5);
         flipper.arm(address(fragile), abi.encodeCall(FragileReadToken.setMode, (FragileReadToken.Mode.Revert)));
         vm.prank(owner);
-        vm.expectRevert(abi.encodeWithSelector(GiftEscrow.Insolvent.selector, address(fragile)));
         escrow.rescueSurplus(address(flipper), stranger);
-        assertEq(flipper.balanceOf(address(escrow)), 5);
-        assertEq(uint8(fragile.mode()), uint8(FragileReadToken.Mode.Honest));
+        assertEq(flipper.balanceOf(stranger), 5);
+        assertEq(flipper.balanceOf(address(escrow)), 0);
+        assertEq(uint8(fragile.mode()), uint8(FragileReadToken.Mode.Revert));
+
+        fragile.setMode(FragileReadToken.Mode.Honest);
+        assertEq(fragile.balanceOf(address(escrow)), AMOUNT);
+        assertEq(escrow.liabilities(address(fragile)), AMOUNT);
+    }
+
+    /// @dev A failed read counts for nothing on either side of the rescue, whatever number its revert leaves behind:
+    ///      one that fails before paying with a huge number and then answers its real, lower balance is left out, and
+    ///      one that answers before and then fails leaving zero, which would look drained, is skipped.
+    function test_rescueSurplus_aFailedReadEitherSideIsSkipped_whateverNumberItLeaves() public {
+        MisleadingReadToken mis = new MisleadingReadToken();
+        _listedGift(mis, 1);
+        ReentrantToken flipper = new ReentrantToken();
+
+        mis.setFailing(true, type(uint256).max);
+        flipper.mint(address(escrow), 5);
+        flipper.arm(address(mis), abi.encodeCall(MisleadingReadToken.setFailing, (false, 0)));
+        vm.prank(owner);
+        escrow.rescueSurplus(address(flipper), stranger);
+        assertFalse(mis.failing());
+
+        flipper.mint(address(escrow), 5);
+        flipper.arm(address(mis), abi.encodeCall(MisleadingReadToken.setFailing, (true, 0)));
+        vm.prank(owner);
+        escrow.rescueSurplus(address(flipper), stranger);
+        assertTrue(mis.failing());
+
+        assertEq(flipper.balanceOf(stranger), 10);
+        mis.setFailing(false, 0);
+        assertEq(mis.balanceOf(address(escrow)), AMOUNT);
+        assertEq(escrow.liabilities(address(mis)), AMOUNT);
+    }
+
+    /// @dev The reviewer's repro, in the core. The owed token answers only while the vault holds more than a resting
+    ///      amount of what the rescue pays out, so it reads fine before paying and fails after. Before ruling 1 such a
+    ///      token, once gifted, froze every rescue of native coin and of the token it watches.
+    function test_rescueSurplus_aTokenReadableOnlyAwayFromRestNoLongerBlocksARescue() public {
+        RestingToken resting = new RestingToken();
+        _listedGift(resting, 1);
+        _listedGift(otherStock, 3);
+
+        resting.arm(address(0), 0);
+        vm.deal(address(escrow), 1 ether);
+        vm.prank(owner);
+        escrow.rescueSurplus(address(0), stranger);
+        assertEq(stranger.balance, 1 ether);
+
+        resting.arm(address(otherStock), 3 * AMOUNT);
+        otherStock.mint(address(escrow), 9);
+        vm.prank(owner);
+        escrow.rescueSurplus(address(otherStock), stranger);
+        assertEq(otherStock.balanceOf(stranger), 9);
+        assertEq(otherStock.balanceOf(address(escrow)), 3 * AMOUNT);
+
+        resting.disarm();
+        assertEq(resting.balanceOf(address(escrow)), AMOUNT);
+        assertEq(escrow.liabilities(address(resting)), AMOUNT);
+    }
+
+    /// @dev Ruling 1 makes the floor carry the alias check: a read that fails after the rescue pays is skipped, so a
+    ///      read the caller starved there would let a rescue through an alias lower the real token unseen. The real
+    ///      address here runs out of gas unless handed nearly all of BALANCE_READ_GAS, and the rescue goes through
+    ///      the alias with its gas limit swept one step at a time past both reads. No limit may let it pay; each is
+    ///      refused with BalanceReadGasTooLow, Insolvent or plain out of gas.
+    function test_rescueSurplus_noGasLimitLetsARescueThroughAnAliasLowerTheRealToken() public {
+        FragileTwinToken twin = new FragileTwinToken();
+        _listedGift(twin, 3);
+        twin.mint(address(escrow), 7);
+        // Like FragileReadToken, it spends well under 1,000 gas before gasleft(), with the optimizer on or off.
+        twin.setMinGas(escrow.BALANCE_READ_GAS() - 1_000);
+        twin.setMode(FragileReadToken.Mode.NeedsGas);
+        address front = twin.front();
+
+        bool sawGasTooLow;
+        bool sawInsolvent;
+        bool drained;
+        for (uint256 g = 100_000; g <= 300_000; g += 100) {
+            vm.prank(owner);
+            try escrow.rescueSurplus{gas: g}(front, stranger) {
+                drained = true;
+                break;
+            } catch (bytes memory reason) {
+                if (reason.length < 4) continue;
+                bytes4 selector = bytes4(reason);
+                if (selector == GiftEscrow.BalanceReadGasTooLow.selector) sawGasTooLow = true;
+                if (selector == GiftEscrow.Insolvent.selector) sawInsolvent = true;
+            }
+        }
+        assertFalse(drained, "a rescue through the alias lowered the real token");
+        assertTrue(sawGasTooLow, "no starved rescue was refused with BalanceReadGasTooLow");
+        assertTrue(sawInsolvent, "no rescue got far enough to be refused Insolvent");
+        assertEq(twin.ledgerOf(address(escrow)), 3 * AMOUNT + 7);
+
+        vm.prank(owner);
+        escrow.rescueSurplus(address(twin), stranger);
+        assertEq(twin.ledgerOf(stranger), 7);
+    }
+
+    /// @dev The floor runs before the read, so a starved read never reaches the token at all. The sweep finds the
+    ///      lowest gas limit at which the rescue gets as far as its first balance read and is refused there; at that
+    ///      limit the owed token's balanceOf must not be called.
+    function test_rescueSurplus_aStarvedReadIsRefusedBeforeTheTokenIsCalled() public {
+        (FragileReadToken fragile,) = _fragileGift();
+        vm.deal(address(escrow), 1 ether);
+        uint256 g = 20_000;
+        bool refused;
+        for (; g <= 300_000; g += 50) {
+            vm.prank(owner);
+            try escrow.rescueSurplus{gas: g}(address(0), stranger) {
+                break;
+            } catch (bytes memory reason) {
+                if (reason.length >= 4 && bytes4(reason) == GiftEscrow.BalanceReadGasTooLow.selector) {
+                    refused = true;
+                    break;
+                }
+            }
+        }
+        assertTrue(refused, "no gas limit was refused with BalanceReadGasTooLow");
+        vm.expectCall(address(fragile), abi.encodeCall(FragileReadToken.balanceOf, (address(escrow))), 0);
+        vm.prank(owner);
+        vm.expectRevert(GiftEscrow.BalanceReadGasTooLow.selector);
+        escrow.rescueSurplus{gas: g}(address(0), stranger);
+    }
+
+    /// @dev The bound on _otherOwedBalances counts on this: a watched token is read twice, and one whose read fails
+    ///      before the rescue pays is not read again after, so a broken token costs the rescue one capped read.
+    function test_rescueSurplus_readsAWatchedTokenTwiceAndAnUnwatchedOneOnce() public {
+        (FragileReadToken fragile,) = _fragileGift();
+        _listedGift(otherStock, 1);
+        fragile.setMode(FragileReadToken.Mode.Revert);
+        vm.deal(address(escrow), 1 ether);
+        vm.expectCall(address(fragile), abi.encodeCall(FragileReadToken.balanceOf, (address(escrow))), 1);
+        vm.expectCall(address(otherStock), abi.encodeCall(otherStock.balanceOf, (address(escrow))), 2);
+        vm.prank(owner);
+        escrow.rescueSurplus(address(0), stranger);
     }
 
     /// @dev Sweeps the rescue's gas limit one step at a time past both balance reads. The owed token runs out of gas
-    ///      unless handed nearly all of BALANCE_READ_GAS, so a read the caller starved after paying would make an
-    ///      honest token look unreadable and the rescue would revert Insolvent. The floor refuses every such limit
-    ///      with its own error instead.
+    ///      unless handed nearly all of BALANCE_READ_GAS, so without the floor a read the caller starved would pass for
+    ///      a token that cannot be read. The floor refuses every such limit with its own error instead; the alias
+    ///      sweep above shows why that matters once such a token is skipped.
     function test_rescueSurplus_aStarvedReadGetsItsOwnErrorAndNeverMakesAnHonestTokenLookShort() public {
         (FragileReadToken fragile,) = _fragileGift();
         // The token spends 342 gas before gasleft(), 489 with the optimizer off as coverage builds it.

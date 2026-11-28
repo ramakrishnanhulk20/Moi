@@ -2,10 +2,11 @@
 pragma solidity ^0.8.28;
 
 // GiftEscrow edge cases: exact time boundaries, races between a claim and every exit, the approver stop and its
-// lifting (with a change waiting or scheduled after it), a blocked sender, a sender who can no longer receive,
-// tokens that take a fee or over-deliver on the way in or move the wrong amount on the way out, hostile gate
-// tokens, Moi's 29-byte Builder Code suffix, re-entry from a token, signature replay across vaults and chains, and
-// fuzzed money math.
+// lifting (with a change waiting or scheduled after it), approvals from an earlier approver term, a blocked sender, a
+// sender who can no longer receive, tokens that take a fee or over-deliver on the way in or move the wrong amount on
+// the way out, tokens whose balance cannot be read within the cap, hostile gate tokens, Moi's 29-byte Builder Code
+// suffix, re-entry from a token, signature replay across vaults and chains, v of 0 or 1, two owed addresses of one
+// ledger and the alias drain that stays a named residual (N16), and fuzzed money math.
 // Does NOT cover: either chain's real token rules or real tokens (the chain projects' fork suites); buyAndGift;
 // a gate token that answers with a large but false balance, which passes by design (V3-C23: the server shows a
 // drop as holders-only only for gate tokens on Moi's own list); gas on a real chain; anything off chain.
@@ -18,8 +19,11 @@ import {TestEscrow} from "./support/TestEscrow.sol";
 import {
     BonusToken,
     FeeToken,
+    FragileReadToken,
+    FragileTwinToken,
     GasReporterGate,
     HostileGate,
+    MisleadingReadToken,
     PlainToken,
     RebateToken,
     ReentrantToken,
@@ -372,6 +376,85 @@ contract GiftEscrowEdgesTest is EscrowSetup {
         assertEq(stock.balanceOf(friend), 0);
     }
 
+    /// @dev The review's ruling 3: an approval is good only in the approver term it was signed in. Key A signs one
+    ///      with a far deadline, the owner rotates to B and back to A, and the old approval stays dead although A is
+    ///      the approver again and the deadline is near. When only a stop moved the epoch, it paid.
+    function test_anApprovalFromAnEarlierTermOfTheSameKeyStaysDead_AtoBtoA() public {
+        (uint256 drop, uint256 keyPk) = _drop(3);
+        uint256 delay = escrow.APPROVER_DELAY();
+        uint64 deadline = uint64(block.timestamp + 2 * delay + 1 hours);
+        bytes memory keySig = _keySig(keyPk, drop, friend);
+        bytes memory firstTerm = _approval(APPROVER_PK, drop, friend, deadline);
+
+        vm.prank(owner);
+        escrow.scheduleApprover(nextApprover);
+        vm.warp(block.timestamp + delay);
+        vm.prank(owner);
+        escrow.scheduleApprover(approverAddr);
+        vm.warp(block.timestamp + delay);
+        assertEq(escrow.approver(), approverAddr);
+        assertEq(escrow.approvalEpoch(), 2);
+
+        vm.warp(deadline - 5 minutes);
+        vm.expectRevert(GiftEscrow.BadApproval.selector);
+        escrow.claim(drop, friend, keySig, firstTerm, deadline);
+        escrow.claim(drop, friend, keySig, _approval(APPROVER_PK, drop, friend, deadline), deadline);
+        assertEq(stock.balanceOf(friend), AMOUNT);
+    }
+
+    /// @dev The review's ruling 3. A stopped key can still sign; what it signs during the stop is for the stop's own
+    ///      epoch, and it dies when the same key is rescheduled and lifts the stop.
+    function test_anApprovalSignedDuringAStopByTheStoppedKey_isDeadOnceThatKeyLiftsTheStop() public {
+        (uint256 drop, uint256 keyPk) = _drop(3);
+        vm.startPrank(owner);
+        escrow.stopApprover();
+        escrow.scheduleApprover(approverAddr);
+        vm.stopPrank();
+        uint256 liftAt = block.timestamp + escrow.APPROVER_DELAY();
+        uint64 deadline = uint64(liftAt + 1 hours);
+        bytes memory keySig = _keySig(keyPk, drop, friend);
+        bytes memory duringStop = _approval(APPROVER_PK, drop, friend, deadline);
+        assertEq(escrow.approvalEpoch(), 1);
+
+        vm.warp(deadline - 5 minutes);
+        assertFalse(escrow.approverStopped());
+        assertEq(escrow.approver(), approverAddr);
+        vm.expectRevert(GiftEscrow.BadApproval.selector);
+        escrow.claim(drop, friend, keySig, duringStop, deadline);
+        escrow.claim(drop, friend, keySig, _approval(APPROVER_PK, drop, friend, deadline), deadline);
+        assertEq(stock.balanceOf(friend), AMOUNT);
+    }
+
+    /// @dev approvalEpoch() never lags the lazy settle. From effectiveAt it reads the new term's epoch while storage
+    ///      still holds the old one, so a server that signs for what it reads is never a term behind, and an
+    ///      approval the incoming key signed for the old epoch is already dead. The settle comes later, inside the
+    ///      first claim, which announces it.
+    function test_approvalEpoch_readsTheNewTermFromTheMomentTheChangeIsDue_beforeAnySettle() public {
+        (uint256 drop, uint256 keyPk) = _drop(3);
+        vm.prank(owner);
+        escrow.scheduleApprover(nextApprover);
+        uint256 effectiveAt = block.timestamp + escrow.APPROVER_DELAY();
+        uint64 deadline = uint64(effectiveAt + 5 minutes);
+        bytes memory keySig = _keySig(keyPk, drop, friend);
+
+        vm.warp(effectiveAt - 1);
+        assertEq(escrow.approvalEpoch(), 0);
+        bytes memory oldEpoch = _sign(NEXT_APPROVER_PK, escrow.approvalDigest(drop, friend, deadline, 0));
+
+        vm.warp(effectiveAt);
+        assertEq(escrow.approvalEpoch(), 1);
+        assertEq(escrow.approver(), nextApprover);
+        vm.expectRevert(GiftEscrow.BadApproval.selector);
+        escrow.claim(drop, friend, keySig, oldEpoch, deadline);
+
+        bytes memory current = _approval(NEXT_APPROVER_PK, drop, friend, deadline);
+        vm.expectEmit(false, false, false, true, address(escrow));
+        emit GiftEscrow.ApproverChanged(approverAddr, nextApprover, false);
+        escrow.claim(drop, friend, keySig, current, deadline);
+        assertEq(escrow.approvalEpoch(), 1);
+        assertEq(stock.balanceOf(friend), AMOUNT);
+    }
+
     // ---------------------------------------------------------------- the token's rules (V3-C35, V3-C36, V3-C7)
 
     function test_blockedSender_claimRevertsWhileEveryExitStillPays() public {
@@ -550,6 +633,78 @@ contract GiftEscrowEdgesTest is EscrowSetup {
         assertEq(reb.balanceOf(address(escrow)), escrow.liabilities(address(reb)));
     }
 
+    /// @dev The review's ruling 2. A payout reads the vault's balance the way the rescue check does, under
+    ///      BALANCE_READ_GAS, so a token that check leaves out as unreadable cannot pay out either. This token is
+    ///      honest but needs more than BALANCE_READ_GAS to answer, so an uncapped read would have paid with enough gas.
+    function test_aTokenWhoseBalanceOfNeedsMoreThanTheReadCap_cannotPayOut() public {
+        FragileReadToken costly = new FragileReadToken();
+        _listAndFund(costly);
+        uint256 declineKey = _nextKey();
+        GiftEscrow.GiftTerms memory t = _terms(1, vm.addr(declineKey));
+        t.token = address(costly);
+        uint256 declined = _create(sender, t, "", declineKey, AMOUNT);
+        uint256 takeKey = _nextKey();
+        t.claimKey = vm.addr(takeKey);
+        uint256 takenBack = _create(sender, t, "", takeKey, AMOUNT);
+        uint256 dropKey = _nextKey();
+        t = _terms(3, vm.addr(dropKey));
+        t.token = address(costly);
+        uint256 drop = _create(sender, t, "", dropKey, AMOUNT);
+        costly.setMinGas(escrow.BALANCE_READ_GAS() + 50_000);
+        costly.setMode(FragileReadToken.Mode.NeedsGas);
+        bytes memory mismatch = abi.encodeWithSelector(GiftEscrow.PayoutMismatch.selector, address(costly));
+
+        vm.expectRevert(mismatch);
+        this.claimFor(drop, dropKey, friend);
+        bytes memory declineSig = _declineSig(declineKey, declined);
+        vm.expectRevert(mismatch);
+        escrow.decline(declined, declineSig);
+        vm.startPrank(sender);
+        vm.expectRevert(mismatch);
+        escrow.takeBack(takenBack);
+        vm.expectRevert(mismatch);
+        escrow.close(drop);
+        vm.stopPrank();
+        vm.warp(escrow.getGift(drop).expiry);
+        vm.expectRevert(mismatch);
+        escrow.refund(drop);
+        assertEq(escrow.liabilities(address(costly)), 5 * AMOUNT);
+
+        costly.setMode(FragileReadToken.Mode.Honest);
+        escrow.refund(drop);
+        assertEq(escrow.liabilities(address(costly)), 2 * AMOUNT);
+        assertEq(costly.balanceOf(address(escrow)), 2 * AMOUNT);
+    }
+
+    /// @dev A failed read never counts, whatever its revert leaves behind. The token's failed balanceOf hands back
+    ///      exactly the number a passing payout would need, once on the read before the payment and once on the read
+    ///      after, and the payout is still refused both times.
+    function test_aBalanceReadThatFailsEitherSideOfAPayout_isRefused_evenWhenItLeavesTheRightNumber() public {
+        MisleadingReadToken mis = new MisleadingReadToken();
+        _listAndFund(mis);
+        uint256 keyPk = _nextKey();
+        GiftEscrow.GiftTerms memory t = _terms(3, vm.addr(keyPk));
+        t.token = address(mis);
+        uint256 drop = _create(sender, t, "", keyPk, AMOUNT);
+        bytes memory mismatch = abi.encodeWithSelector(GiftEscrow.PayoutMismatch.selector, address(mis));
+        uint256 held = 3 * AMOUNT;
+
+        mis.setFailing(true, held);
+        mis.flipOnTransfer(false, 0);
+        vm.expectRevert(mismatch);
+        this.claimFor(drop, keyPk, friend);
+
+        mis.setFailing(false, 0);
+        mis.flipOnTransfer(true, held - AMOUNT);
+        vm.expectRevert(mismatch);
+        this.claimFor(drop, keyPk, friend);
+
+        mis.flipOnTransfer(false, 0);
+        _claim(drop, keyPk, friend);
+        assertEq(mis.balanceOf(friend), AMOUNT);
+        assertEq(mis.balanceOf(address(escrow)), escrow.liabilities(address(mis)));
+    }
+
     // ---------------------------------------------------------------- conservation (V3-C2)
 
     function testFuzz_aDropPaysOutExactlyItsTotal(
@@ -665,7 +820,9 @@ contract GiftEscrowEdgesTest is EscrowSetup {
 
         bool sawGasTooLow;
         bool paid;
-        for (uint256 gasLimit = 60_000; gasLimit <= 200_000; gasLimit += 25) {
+        // The ceiling sits well above what a claim needs now that each payout read must get its full
+        // BALANCE_READ_GAS; the loop stops at the first claim that pays.
+        for (uint256 gasLimit = 60_000; gasLimit <= 400_000; gasLimit += 25) {
             try escrow.claim{gas: gasLimit}(drop, friend, keySig, approval, deadline) {
                 paid = true;
                 break;
@@ -844,6 +1001,33 @@ contract GiftEscrowEdgesTest is EscrowSetup {
         escrow.claim(drop, friend, compact, approval, deadline);
     }
 
+    /// @dev ecrecover takes only 27 and 28, so the same r and s with v written as 0 or 1 recover nothing and are
+    ///      refused at all three checks. Everything that signs for the vault must write 27 or 28 (V3-C11).
+    function test_signatures_aVOfZeroOrOneIsRefused_onKeyProofClaimAndApproval() public {
+        uint256 keyPk = _nextKey();
+        GiftEscrow.GiftTerms memory t = _terms(2, vm.addr(keyPk));
+        bytes memory proof = _sign(keyPk, escrow.keyProofDigest(sender));
+        for (uint8 v = 0; v < 2; ++v) {
+            vm.prank(sender);
+            vm.expectRevert(GiftEscrow.BadKeyProof.selector);
+            escrow.createGift(t, "", _withV(proof, v), AMOUNT);
+        }
+        vm.prank(sender);
+        uint256 drop = escrow.createGift(t, "", proof, AMOUNT);
+
+        uint64 deadline = _deadline();
+        bytes memory keySig = _keySig(keyPk, drop, friend);
+        bytes memory approval = _approval(APPROVER_PK, drop, friend, deadline);
+        for (uint8 v = 0; v < 2; ++v) {
+            vm.expectRevert(GiftEscrow.BadKeySignature.selector);
+            escrow.claim(drop, friend, _withV(keySig, v), approval, deadline);
+            vm.expectRevert(GiftEscrow.BadApproval.selector);
+            escrow.claim(drop, friend, keySig, _withV(approval, v), deadline);
+        }
+        escrow.claim(drop, friend, keySig, approval, deadline);
+        assertEq(stock.balanceOf(friend), AMOUNT);
+    }
+
     // ---------------------------------------------------------------- no "is this a person" tests (V3-C41, V3-C42)
 
     function test_codeAndTxOriginNeverMatter() public {
@@ -887,6 +1071,79 @@ contract GiftEscrowEdgesTest is EscrowSetup {
         vm.prank(sender);
         escrow.close(drop);
         assertEq(stock.balanceOf(address(escrow)), 0);
+    }
+
+    /// @dev Named in the threat model (N16): when both addresses of one ledger are owed, rescuing the surplus under
+    ///      either lowers the other, so both rescues revert Insolvent. Liveness only: nothing leaves the vault, both
+    ///      gifts still pay out in full, and the surplus comes out once one address is no longer owed.
+    function test_twoOwedAliases_leaveTheirSurplusUnrescuable_butEveryGiftStillPays() public {
+        FragileTwinToken twin = new FragileTwinToken();
+        (uint256 mainGift, uint256 mainKey) = _listedGift(twin, 2);
+        address front = twin.front();
+        vm.prank(owner);
+        escrow.listToken(front);
+        twin.mint(sender, 3 * AMOUNT);
+        uint256 frontKey = _nextKey();
+        GiftEscrow.GiftTerms memory t = _terms(3, vm.addr(frontKey));
+        t.token = front;
+        uint256 frontGift = _create(sender, t, "", frontKey, AMOUNT);
+        twin.mint(address(escrow), 7);
+        uint256 held = 5 * AMOUNT + 7;
+
+        vm.startPrank(owner);
+        vm.expectRevert(abi.encodeWithSelector(GiftEscrow.Insolvent.selector, front));
+        escrow.rescueSurplus(address(twin), stranger);
+        vm.expectRevert(abi.encodeWithSelector(GiftEscrow.Insolvent.selector, address(twin)));
+        escrow.rescueSurplus(front, stranger);
+        vm.stopPrank();
+        assertEq(twin.ledgerOf(address(escrow)), held);
+        assertEq(twin.ledgerOf(stranger), 0);
+
+        _claim(mainGift, mainKey, friend);
+        _claim(frontGift, frontKey, friend);
+        vm.startPrank(sender);
+        escrow.close(mainGift);
+        escrow.close(frontGift);
+        vm.stopPrank();
+        assertEq(twin.ledgerOf(friend), 2 * AMOUNT);
+        assertEq(escrow.liabilities(address(twin)) + escrow.liabilities(front), 0);
+
+        vm.prank(owner);
+        escrow.rescueSurplus(address(twin), stranger);
+        assertEq(twin.ledgerOf(stranger), 7);
+        assertEq(twin.ledgerOf(address(escrow)), 0);
+    }
+
+    /// @dev The documented residual N16, asserted as it stands so a change to it is seen. The check skips an owed
+    ///      token it cannot read, so while a token's real address is unreadable, a rescue through its alias sees the
+    ///      whole balance as surplus and pays it out, owed stock included. Since ruling 1 the same holds when the
+    ///      token breaks its own read during the rescue's transfer. It needs the owner key and a token with a second
+    ///      address that can break its own reads, which could as well lie in them. While the token stays readable
+    ///      the same rescue reverts Insolvent.
+    function test_N16_anOwedTokenUnreadableAtTheCheck_canBeDrainedThroughItsAlias() public {
+        FragileTwinToken twin = new FragileTwinToken();
+        _listedGift(twin, 3);
+        twin.mint(address(escrow), 7);
+        address front = twin.front();
+        uint256 held = 3 * AMOUNT + 7;
+
+        vm.prank(owner);
+        vm.expectRevert(abi.encodeWithSelector(GiftEscrow.Insolvent.selector, address(twin)));
+        escrow.rescueSurplus(front, stranger);
+
+        uint256 snap = vm.snapshotState();
+        twin.setMode(FragileReadToken.Mode.Revert);
+        vm.prank(owner);
+        escrow.rescueSurplus(front, stranger);
+        assertEq(twin.ledgerOf(stranger), held, "N16 changed: update the threat model and this test");
+        assertEq(twin.ledgerOf(address(escrow)), 0);
+        vm.revertToState(snap);
+
+        twin.switchOnFrontTransfer(FragileReadToken.Mode.Revert);
+        vm.prank(owner);
+        escrow.rescueSurplus(front, stranger);
+        assertEq(twin.ledgerOf(stranger), held, "N16 changed: update the threat model and this test");
+        assertEq(escrow.liabilities(address(twin)), 3 * AMOUNT);
     }
 
     function test_nativeCoinIsNeverOwed_andRescuingItTouchesNoToken() public {
@@ -969,6 +1226,12 @@ contract GiftEscrowEdgesTest is EscrowSetup {
         bytes32 terms = keccak256("terms");
         bytes memory ok = _sign(APPROVER_PK, escrow.serverOkDigest(caller, terms, 1, 1, bytes32(0), deadline));
         return abi.encodeCall(escrow.checkServerOk, (caller, terms, 1, 1, bytes32(0), deadline, ok));
+    }
+
+    /// @dev The same r and s with v written as `v` (0 or 1) instead of 27 or 28.
+    function _withV(bytes memory sig, uint8 v) internal pure returns (bytes memory out) {
+        out = bytes.concat(sig);
+        out[64] = bytes1(v);
     }
 
     function _listAndFund(PlainToken token) internal {
