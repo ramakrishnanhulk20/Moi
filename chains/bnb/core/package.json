@@ -23,6 +23,7 @@
     "attacks": "tsx scripts/attacks/run.ts"
   },
   "dependencies": {
+    "@moi/escrow": "0.1.0",
     "jose": "6.2.12",
     "viem": "2.57.3",
     "zod": "4.6.5"

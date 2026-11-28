@@ -26,6 +26,7 @@
     "review:token": "tsx scripts/review-token.ts"
   },
   "dependencies": {
+    "@moi/escrow": "0.1.0",
     "@upstash/ratelimit": "2.2.1",
     "@upstash/redis": "1.41.0",
     "jose": "6.2.12",
