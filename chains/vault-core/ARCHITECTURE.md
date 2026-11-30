@@ -1,29 +1,29 @@
 # Moi vaults, version 3: architecture
 
-This describes the contracts in `chains/vault-core` (shared), `chains/base/contracts` (Base) and `chains/bnb/contracts` (BNB Chain), and where the rest of the system sits around them. It was written on 28 November 2026 from the code and brought up to date the same day after the third round of fixes. Where this text and the code disagree, the code is right.
+This describes the contracts in `chains/vault-core` (shared), `chains/base/contracts` (Base) and `chains/bnb/contracts` (BNB Chain), and where the rest of the system sits around them. It was written on 28 November 2026 from the code and brought up to date the same day after the third round of fixes, and again on 30 November 2026 after the deploy and the first real gifts. Where this text and the code disagree, the code is right.
 
 Status, stated plainly:
-- The three contracts and their deploy scripts are built and tested. Nothing is deployed on a public network yet.
-- The Moi server (quote, `serverOk` and approval signing, relayer, keeper) and the website for version 3 are not in this repository yet. They appear in the diagrams, marked "planned", because the contracts are designed around them.
-- The contracts were reviewed by an internal AI reviewer, then by three independent AI auditors (Opus 5.5), one each for the core, Base and BNB, and then the internal reviewer read the auditors' fixes. Every finding was fixed or closed with a written reason. No outside audit firm has reviewed them, and no review after the third round's fixes is recorded here. The threat model is in `docs/security/threat-model.md`, next to this file.
+- The three contracts are built, tested and deployed on both main networks (section 9).
+- The Moi server (quote, `serverOk` and approval signing, relayer, keeper, purchase alarm) and the website for version 3 are in this repository (section 1 names the folders and commits). They made the first real gifts on 30 November 2026 from a local copy of the site. The hosted site, and with it the daily keeper and alarm jobs scheduled in `apps/web/vercel.json`, starts when the site goes on Vercel. What they must do is section 3b of the threat model.
+- The contracts were reviewed by an internal AI reviewer, then by three independent AI auditors (Opus 5.5), one each for the core, Base and BNB, and then the internal reviewer read the auditors' fixes. Every finding was fixed or closed with a written reason. The internal reviewer then read the third round's fixes and came back clean, with no important issue; its one small note, that the BNB deploy script also accepted a local test chain, was fixed in commit 1b110ae before the deploy (threat model section 6.7). No outside audit firm has reviewed them. The threat model is in `docs/security/threat-model.md`, next to this file.
 
 ## 1. What runs where
 
 | Piece | Where it lives | Status |
 |---|---|---|
 | `GiftEscrow`: the gift record, the state machine, claims, every exit, the approver, the stop, pause, rescue and ownership | `chains/vault-core/src/GiftEscrow.sol` | Built, tested |
-| `B20GiftVault`: the Base vault. It adds `buyAndGift` through Aero and the Base token rules | `chains/base/contracts/src/B20GiftVault.sol` | Built, tested, not deployed |
-| `BStockGiftVault`: the BNB Chain vault. It adds `buyAndGift` through Binance's trading contract and Permit2, and the bStock token rules | `chains/bnb/contracts/src/BStockGiftVault.sol` | Built, tested, not deployed |
-| Deploy scripts and their rehearsals on a fork | `chains/base/contracts/script/DeployB20GiftVault.s.sol`, `chains/bnb/contracts/script/DeployBStockGiftVault.s.sol`, and the `Deploy*.t.sol` files under each project's `test/fork/v3/` | Built, dry run only |
-| Moi server: quotes, `serverOk` and `Approval` signing with the approver key, relayer, keeper | Not in this repository | Planned |
-| Moi website: send page, claim page, proof page | Not in this repository for version 3 | Planned |
+| `B20GiftVault`: the Base vault. It adds `buyAndGift` through Aero and the Base token rules | `chains/base/contracts/src/B20GiftVault.sol` | Built, tested, deployed on Base on 28 November 2026 at `0x469cb767C7D82Bd464e44ab65E1B315Bd3bBE265` (block 63365868), exact match on Sourcify. Holds real gifts since 30 November 2026 |
+| `BStockGiftVault`: the BNB Chain vault. It adds `buyAndGift` through Binance's trading contract and Permit2, and the bStock token rules | `chains/bnb/contracts/src/BStockGiftVault.sol` | Built, tested, deployed on BNB Chain on 28 November 2026 at `0x550B6Daa1559D044440dCb64403047698B7fDB37` (block 136219175), exact match on Sourcify. Holds real gifts since 30 November 2026 |
+| Deploy scripts and their rehearsals on a fork | `chains/base/contracts/script/DeployB20GiftVault.s.sol`, `chains/bnb/contracts/script/DeployBStockGiftVault.s.sol`, and the `Deploy*.t.sol` files under each project's `test/fork/v3/` | Built, run on both main networks on 28 November 2026, `readBack` passed on both deployed vaults. Records: `chains/base/contracts/deployments/base-mainnet-vault-v3.json`, `chains/bnb/deployments/bnb-mainnet-vault-v3.json` |
+| Moi server: quotes, `serverOk` and `Approval` signing with the approver key, relayer, keeper, purchase alarm | `chains/escrow/core` (shared: claim gate, approver with the epoch, ServerOk signer, payer proof, links, keeper core); `chains/base/core/src/escrow` and `chains/bnb/core/src/escrow` (each chain's adapter, purchase quote or route check, relayer, keeper); `apps/web/src/server/escrow` with the routes in `apps/web/src/app/api/base` and `apps/web/src/app/api/bnb` (boot checks, signature log, venue reviews, purchase alarm). Commits 173647c to 804b857, 28 to 30 November 2026 | Built and tested. Made the first real gifts on 30 November 2026 from a local copy of the site. Hosted when the site goes on Vercel |
+| Moi website: send page, gift and claim page, Sent page, proof page | `apps/web/src/app/send`, `apps/web/src/app/g/[chain]/[id]/[gift]`, `apps/web/src/app/sent`, `apps/web/src/app/proof`, with the new-vault logic in `apps/web/src/lib` (for example `vaults.ts`, `vaultGiftRead.ts`, `vaultClaimRequest.ts`, `sendBuy.ts`). Commits f069f0b to 804b857 | Built and tested. The send page sends every new gift to these vaults since commit f9d6f5c (30 November 2026). Hosted when the site goes on Vercel |
 | The earlier `GiftVault` contracts, and the server and site that serve them | `chains/base`, `chains/bnb`, `apps/web` | Live. They keep serving the gifts already made in them. See `chains/base/ARCHITECTURE.md` and `chains/bnb/ARCHITECTURE.md` |
 
 The idea in one paragraph. A sender picks a stock and a friend. The browser makes a one-time claim key and puts its private half in the link. The sender's wallet signs one free payment authorization (Base) or one Permit2 signature (BNB), or sends the purchase itself. Moi's server checks the request, including that the session controls the paying wallet, and signs a purchase OK (`serverOk`). The vault takes the stablecoin, buys the stock inside the same call, measures what arrived, and records the gift. The friend opens the link, signs in, and Moi's server signs a short approval for that friend's wallet, for the current approval epoch. The vault checks the claim key's signature and the approval, pays, and checks that exactly that amount left. If nothing happens, the sender can take the gift back, and after expiry anyone can send it back.
 
 ### Diagram 1: system overview
 
-Solid arrows move value or signatures. The Moi server, relayer, keeper and site are planned (see above).
+Solid arrows move value or signatures. The Moi server, relayer, keeper and site are built and ran the first real gifts on 30 November 2026 (see above). A purchase reaches the vault one of two ways: Moi's relayer sends a payment the sender signed, or on Base the sender's wallet sends its own batch, an approval and then `buyAndGift` from the payer.
 
 ```mermaid
 flowchart LR
@@ -32,7 +32,7 @@ flowchart LR
         friend["Friend's browser<br/>claim key in the link fragment"]
     end
 
-    subgraph moi["Moi (planned for version 3)"]
+    subgraph moi["Moi server and site"]
         site["Moi site"]
         server["Moi server<br/>approver key signs serverOk and Approval"]
         relayer["Relayer<br/>sends purchases and claims, pays gas"]
@@ -53,6 +53,7 @@ flowchart LR
     sender -->|"signed payment or own call"| site
     site -->|"purchase or claim arguments"| relayer
     relayer -->|"buyAndGift, claim"| vault
+    sender -->|"own batch on Base: approve, then buyAndGift"| vault
     friend -->|"link, sign-in, key signature"| site
     keeper -->|"refund"| vault
     server -.->|"reads gift and token rules"| vault
@@ -74,8 +75,8 @@ sequenceDiagram
     autonumber
     participant S as Sender wallet
     participant W as Moi site
-    participant M as Moi server (planned)
-    participant R as Relayer (planned)
+    participant M as Moi server
+    participant R as Relayer
     participant V as B20GiftVault
     participant U as USDC
     participant A as Aero router and pool
@@ -400,7 +401,7 @@ The payment signature is separate:
 
 Only plain ECDSA signatures count for the claim key, the approver and the key proof. They must be 65 bytes with `v` equal to 27 or 28 and `s` in the lower half. A signature with `v` of 0 or 1, a high-s signature, a wrong-length one and the compact 64-byte form are all refused, so the server and the browser normalise `v` to 27 or 28 before signing. A multisig or smart-contract wallet cannot be the approver.
 
-Shared test vectors for every digest are in `chains/vault-core/test/vectors/v3-typed-data.json`, `chains/base/contracts/test/vectors/v3-base.json` and `chains/bnb/contracts/test/vectors/v3-bnb.json`. The contract tests write them, and an independent implementation (viem) matched every one in the live simulation runs after the third round (38 checks on Base, 37 on BNB). The BNB approval vector signs for epoch 5, because three stops and the two approver changes that lifted the first two each move the epoch. The browser and server code that must match them is not written yet.
+Shared test vectors for every digest are in `chains/vault-core/test/vectors/v3-typed-data.json`, `chains/base/contracts/test/vectors/v3-base.json` and `chains/bnb/contracts/test/vectors/v3-bnb.json`. The contract tests write them, and an independent implementation (viem) matched every one in the live simulation runs after the third round (38 checks on Base, 37 on BNB). The BNB approval vector signs for epoch 5, because three stops and the two approver changes that lifted the first two each move the epoch. The server and browser code that builds the same digests and signatures is written, and these tests hold it to the vector files: `chains/escrow/core/test/typedData.test.ts`, `chains/base/core/test/escrowVault.test.ts` and `escrowBuyCalls.test.ts`, `chains/bnb/core/test/escrowBuyCalls.test.ts` and `escrowRelayer.test.ts`, and `apps/web/test/buyCommon.test.ts` and `vaultClaimRequest.test.ts`.
 
 ## 8. Gas, measured on real chain state
 
@@ -449,7 +450,7 @@ What both scripts pin and refuse:
 - The wrong chain. Base mainnet only on Base. BSC mainnet on BNB, and a local test chain.
 - Any owner other than Moi's owner wallet, the one address pinned in the script (`PINNED_OWNER` on Base, `EXPECTED_OWNER` on BNB), a zero owner included. Ownership can never be recovered once it points anywhere else, and the vault refuses to renounce.
 - A zero approver, and an approver equal to the owner (the approver key lives on Moi's server and must never hold the owner's powers).
-- A service end less than 180 days after the deploy block (`MIN_SERVICE_HORIZON` on Base, `MIN_SERVICE_SPAN` on BNB), so gifts made in the first months keep their full 90-day lifetime, and a service end more than ten years away, which catches a time typed in milliseconds. With Moi's planned service end of 30 June 2027 23:59:59 UTC (1814399999), a deploy block after 1 January 2027 23:59:59 UTC is refused with `ServiceEndTooSoon`, and the service end would then be chosen again.
+- A service end less than 180 days after the deploy block (`MIN_SERVICE_HORIZON` on Base, `MIN_SERVICE_SPAN` on BNB), so gifts made in the first months keep their full 90-day lifetime, and a service end more than ten years away, which catches a time typed in milliseconds. With the service end both vaults were deployed with, 30 June 2027 23:59:59 UTC (1814399999), a deploy block after 1 January 2027 23:59:59 UTC would have been refused with `ServiceEndTooSoon`, and the service end would then have been chosen again.
 - An empty token list.
 - Base: any token that is not one of the ten launch stocks pinned in `chains/base/contracts/deployments/base-launch-stocks.json`, any tick spacing that is not the spacing of the pool pinned for that token, and any case where Aero's factory no longer names that pool at that spacing. A spacing typed wrong is a live pool in the wrong place: NVDAc has thin pools at 1 and 50 beside the pinned one at 10.
 - BNB: any token that is not one of the nine pinned bStock addresses (`pinnedBStocks`), that does not carry the shared bStock proxy code hash (`BSTOCK_PROXY_CODEHASH`), or whose `compliance()` and `pauseManager()` do not name Binance's two rule contracts. The code hash handed to the vault's constructor is the script's own constant, never read from the environment, and `checkConfig` refuses any other (`StockCodehashNotPinned`). A lookalike token is refused here by address and hash, and by the deployed vault by its code hash.
@@ -459,4 +460,13 @@ How the deploy is checked:
 2. After the broadcast, `readBack(address)` reads the vault the chain really holds. It is run with the same environment and no `--broadcast`, ending in `--sig "readBack(address)" <VAULT_ADDRESS>`. It first holds the vault's owner to the pinned owner itself (`OwnerNotPinned` on Base, `OwnerNotExpected` on BNB), whatever the environment says. It then reverts unless every field matches the settings, including the EIP-712 domain (name "Moi", version "3", the chain's id and the vault's own address) and, on BNB, `stockCodehash`, and, on Base, the pinned pools. It prints one `cast call` per field with the value it must show, so the vault can be checked again with a second tool.
 3. `readBack` expects the state a fresh deploy leaves: no pending owner, no waiting approver change, no stop, `approvalEpoch()` zero (so no approver change has taken effect either) and not paused, and on Base `nextGiftId()` still 1. Run it right after the deploy, before the first gift. After a stop or a first gift it fails on purpose.
 
-Each has a fork test that runs the script's own code, `readBack` included, against mainnet state (`DeployB20GiftVault.t.sol`, `DeployBStockGiftVault.t.sol`). The Base fork tests need the base-forge build version 1.5.1, because the standard Foundry build does not apply Base's token rules. The deploy command with the real flags is printed by the rehearsal test and was dry run only. No transaction has been sent.
+Each has a fork test that runs the script's own code, `readBack` included, against mainnet state (`DeployB20GiftVault.t.sol`, `DeployBStockGiftVault.t.sol`). The Base fork tests need the base-forge build version 1.5.1, because the standard Foundry build does not apply Base's token rules. The deploy command with the real flags is printed by the rehearsal test.
+
+Both scripts ran on mainnet on 28 November 2026, and `readBack` passed on both deployed vaults:
+
+| Chain | Vault | Block | Deploy transaction | Gas |
+|---|---|---|---|---|
+| Base (8453) | `B20GiftVault` at `0x469cb767C7D82Bd464e44ab65E1B315Bd3bBE265` | 63365868 | `0x4a33746a2b6b45f54073ccf3a79f4c2865b673115a73a53c95fa4cdefb39d511` | 6,110,697 |
+| BNB Chain (56) | `BStockGiftVault` at `0x550B6Daa1559D044440dCb64403047698B7fDB37` | 136219175 | `0x3abb7fe62dad26f25b136e384520d2fff54086e6a4cf9b54f2d31d68ca177f4b` | 5,836,153 |
+
+Both vaults name the owner `0x96E854aBDdc5C618ca843956d1303017b586aB75` and the service end 30 June 2027 23:59:59 UTC (1814399999), and each has its own approver: `0x00C6131dFbC2329164A8253953C785f491E411B9` on Base and `0x0e07D888f6D2F7fF69c68282b3202EAfC707A39a` on BNB Chain (threat model rule V3-C81). The Base vault lists the ten launch stocks at tick spacing 10. The BNB vault lists the nine bStocks and pins `stockCodehash` `0xdf946913977a2ed76735b4b2e66f2272d1a76af911c4e520655888c9e32269f9`. Both are an exact match on Sourcify, creation and runtime code (`repo.sourcify.dev/8453/0x469cb767C7D82Bd464e44ab65E1B315Bd3bBE265`, `repo.sourcify.dev/56/0x550B6Daa1559D044440dCb64403047698B7fDB37`). The records are `chains/base/contracts/deployments/base-mainnet-vault-v3.json` and `chains/bnb/deployments/bnb-mainnet-vault-v3.json` (commit 210baa4).
