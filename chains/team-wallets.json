@@ -7,6 +7,7 @@
     { "address": "0x848f950e3a61c9504b1dFC623fd2cC8731Dfb283", "role": "Base relayer", "chains": ["base"] },
     { "address": "0x4AB3dA621d5D15017CC3Cdc6Fe0D296f603d6956", "role": "founder's own test sign-in", "chains": ["base"] },
     { "address": "0x00C6131dFbC2329164A8253953C785f491E411B9", "role": "Base claim approver, new vault", "chains": ["base"] },
+    { "address": "0xb5Dd36d0edA5b783997c059187eAa2B5D212EB3A", "role": "founder's own test sign-in, new vault", "chains": ["base", "bnb"] },
     { "address": "0x93596EBf4e4B3ACEAb8Af2B4FeA6157e3F7fb7A9", "role": "BNB relayer", "chains": ["bnb"] },
     { "address": "0x69F1Cc47f7969dC8E2B0b1369059591A674FB15f", "role": "BNB deployer and judge-gift sender", "chains": ["bnb"] },
     { "address": "0xC75126992E4744a75665405e9b427710C0d23052", "role": "Moi agent wallet", "chains": ["bnb"] },

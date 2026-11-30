@@ -777,7 +777,7 @@ describe('readProofDetails', () => {
 
 describe('the published lists', () => {
   it('reads the team wallet list as checksummed addresses, and refuses a malformed one', () => {
-    expect(TEAM_WALLETS).toHaveLength(11)
+    expect(TEAM_WALLETS).toHaveLength(12)
     for (const wallet of TEAM_WALLETS) expect(getAddress(wallet)).toBe(wallet)
     expect(TEAM_WALLETS).not.toContain(zeroAddress)
     const good = { address: TEAM, role: 'test wallet', chains: ['base'] }
@@ -786,7 +786,7 @@ describe('the published lists', () => {
       expect(() => parseTeamWallets({ updated: '2026-11-25', wallets })).toThrow(TypeError)
     }
     expect(() => parseTeamWallets({ wallets: [good] })).toThrow(TypeError)
-    expect((teamFile as { wallets: unknown[] }).wallets).toHaveLength(11)
+    expect((teamFile as { wallets: unknown[] }).wallets).toHaveLength(12)
   })
 
   it('team list names both new approvers', () => {
