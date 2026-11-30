@@ -28,9 +28,14 @@ const CLAIM_WORDS: Readonly<Record<string, RefusalWords>> = {
   relayer_busy: { text: `Moi is sending other gifts right now. ${later}`, again: true },
   sender_daily_cap: { text: 'Moi has opened as many gifts from this sender as it can for today. Try again after midnight UTC, or ask the sender.', again: true },
   server_error: { text: `Moi's server is not ready. ${later}`, again: true },
+  unavailable: { text: `Moi's server for this chain is not answering just now. ${later}`, again: true },
 }
 
 const CHAIN_WORDS: Readonly<Record<string, RefusalWords>> = {
+  unknown_vault: { text: `This link points to a vault that is not one of Moi's, so nothing can be opened from it. Open the gift again from the link exactly as it was sent.`, again: false },
+  approver_stopped: { text: 'Moi has stopped opening gifts for now, to keep them safe. Your gift has not moved and stays in the vault. Come back to this link later.', again: false },
+  deadline_too_far: { text: `Moi's clock and the chain's clock disagree just now. ${later}`, again: true },
+  bad_approval_signature: { text: `Moi could not sign its go-ahead for this gift just now. ${later}`, again: true },
   wrong_chain: CLAIM_WORDS.bad_request as RefusalWords,
   vault_paused: { text: 'Gifts are paused for the moment. Yours is safe. Try again later.', again: true },
   bad_recipient: CLAIM_WORDS.recipient_not_own as RefusalWords,
@@ -73,35 +78,67 @@ const DECLINE_WORDS: Readonly<Record<string, RefusalWords>> = {
   chain_unavailable: { text: `The chain did not answer. ${later}`, again: true },
   relayer_busy: CLAIM_WORDS.relayer_busy as RefusalWords,
   server_error: CLAIM_WORDS.server_error as RefusalWords,
+  unavailable: CLAIM_WORDS.unavailable as RefusalWords,
+}
+
+// The relayer's codes as a hand-back meets them: the same failures, never called a claim.
+const DECLINE_RELAY_WORDS: Readonly<Record<string, RefusalWords>> = {
+  lock_lost: RELAY_WORDS.lock_lost as RefusalWords,
+  relayer_unsettled: RELAY_WORDS.relayer_unsettled as RefusalWords,
+  store_unavailable: CLAIM_WORDS.store_unavailable as RefusalWords,
+  rpc_unavailable: RELAY_WORDS.rpc_unavailable as RefusalWords,
+  simulation_failed: { text: 'The chain would not accept this hand-back when Moi tried it out, so nothing was sent. Reload the page to see where the gift stands.', again: false },
+  gas_price_ceiling: RELAY_WORDS.gas_price_ceiling as RefusalWords,
+  daily_cap: RELAY_WORDS.daily_cap as RefusalWords,
+  reverted: { text: 'The chain turned the hand-back down. Reload the page to see where the gift stands.', again: false },
+  no_event: { text: 'The hand-back was sent but the chain did not confirm it. Reload the page to see where the gift stands.', again: false },
+  timeout: { text: 'The hand-back was sent but has not been confirmed yet. Wait a minute, then reload the page before trying again.', again: false },
 }
 
 const UNKNOWN: RefusalWords = { text: `Moi could not do that just now. ${later}`, again: true }
 
-function words(table: Readonly<Record<string, RefusalWords>>, code: string): RefusalWords {
+// Own keys only: a code shaped like 'constructor' must find the fallback, never a property every object inherits.
+function own(table: Readonly<Record<string, RefusalWords>>, key: string): RefusalWords | undefined {
+  return Object.hasOwn(table, key) ? table[key] : undefined
+}
+
+function words(table: Readonly<Record<string, RefusalWords>>, relay: Readonly<Record<string, RefusalWords>>, code: string): RefusalWords {
   const [head = '', tail] = code.split(':')
   if (tail !== undefined) {
-    const sub = head === 'chain_refused' ? CHAIN_WORDS[tail] : head === 'relay_failed' ? RELAY_WORDS[tail] : undefined
+    const sub = head === 'chain_refused' ? own(CHAIN_WORDS, tail) : head === 'relay_failed' ? own(relay, tail) : undefined
     return sub ?? UNKNOWN
   }
-  return table[head] ?? UNKNOWN
+  return own(table, head) ?? UNKNOWN
 }
 
 /** The words for a refusal from the claim route. A code this page was never taught gets a plain "try again". */
 export function claimRefusal(code: string): RefusalWords {
-  return words(CLAIM_WORDS, code)
+  return words(CLAIM_WORDS, RELAY_WORDS, code)
 }
 
-/** The words for a refusal from the decline route. */
+/** The words for a refusal from the decline route. A relayer failure is worded as a hand-back, never a claim. */
 export function declineRefusal(code: string): RefusalWords {
-  return words(DECLINE_WORDS, code)
+  return words(DECLINE_WORDS, DECLINE_RELAY_WORDS, code)
 }
 
 /** True when `code` has words of its own for a claim, rather than the fallback. The tests use it. */
 export function knowsClaimCode(code: string): boolean {
-  return words(CLAIM_WORDS, code) !== UNKNOWN
+  return words(CLAIM_WORDS, RELAY_WORDS, code) !== UNKNOWN
 }
 
 /** True when `code` has words of its own for a decline. */
 export function knowsDeclineCode(code: string): boolean {
-  return words(DECLINE_WORDS, code) !== UNKNOWN
+  return words(DECLINE_WORDS, DECLINE_RELAY_WORDS, code) !== UNKNOWN
+}
+
+/**
+ * The line a v3 gift's page shows while it sends a relayed claim once more (ruling N): only after
+ * 'relay_failed:simulation_failed', and only when the vault's approvalEpoch read after the failure is past the one
+ * read before the claim, because Moi's go-ahead was signed for an epoch that has since ended. Null in every other
+ * case, so the page retries only when this answers a line, and only once.
+ */
+export function staleApprovalRetryLine(code: string, epochBefore: bigint | undefined, epochNow: bigint | undefined): string | null {
+  if (code !== 'relay_failed:simulation_failed' || typeof epochBefore !== 'bigint' || typeof epochNow !== 'bigint') return null
+  if (epochNow <= epochBefore) return null
+  return `Moi's go-ahead for this gift ran out while it was on its way, so the first try did not go through. Trying once more now. Nothing was lost.`
 }

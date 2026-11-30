@@ -1,4 +1,5 @@
 import { GiftState, type Gift } from '@moi/base/vault'
+import type { GiftState as EscrowGiftState } from '@moi/escrow/state'
 
 // What a gift's page says, worked out from the gift as the chain holds it. Pure, so every branch is tested
 // without a network.
@@ -29,6 +30,56 @@ export function giftStanding(gift: Pick<Gift, 'state' | 'opensAt' | 'expiry' | '
       return 'ready'
     default:
       // A state this page was never taught: say nothing is there rather than guess.
+      return 'missing'
+  }
+}
+
+/** Where a version 3 gift stands. Its vault adds a sender's take-back and Moi stopping every claim. */
+export type VaultGiftStanding =
+  | 'missing'
+  | 'not_open_yet'
+  | 'ready'
+  | 'full'
+  | 'expired'
+  | 'claimed'
+  | 'declined'
+  | 'taken_back'
+  | 'closed'
+  | 'refunded'
+  | 'claims_stopped'
+
+/**
+ * A version 3 gift's standing at `chainNow`, the chain's own clock in seconds, with `slotsLeft` and
+ * `approverStopped` read at the same block. An open gift is checked in the vault's own order: past its expiry, then
+ * no slot left, then before its open time, then claims stopped by Moi; only a gift that passes all four is 'ready'.
+ * A state this page does not know is 'missing', never 'ready'.
+ */
+export function vaultGiftStanding(
+  gift: Readonly<{ state: EscrowGiftState<'v3'>; opensAt: bigint; expiry: bigint; slots: number; claimed: number }>,
+  chainNow: bigint,
+  slotsLeft: number,
+  approverStopped: boolean,
+): VaultGiftStanding {
+  switch (gift.state) {
+    case 'None':
+      return 'missing'
+    case 'Claimed':
+      return 'claimed'
+    case 'Declined':
+      return 'declined'
+    case 'TakenBack':
+      return 'taken_back'
+    case 'Closed':
+      return 'closed'
+    case 'Refunded':
+      return 'refunded'
+    case 'Open':
+      if (chainNow >= gift.expiry) return 'expired'
+      if (!(slotsLeft > 0) || gift.claimed >= gift.slots) return 'full'
+      if (chainNow < gift.opensAt) return 'not_open_yet'
+      if (approverStopped !== false) return 'claims_stopped'
+      return 'ready'
+    default:
       return 'missing'
   }
 }
