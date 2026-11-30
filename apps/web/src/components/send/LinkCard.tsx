@@ -1,14 +1,10 @@
 'use client'
 
 import { giftPath, type GiftRoute } from '@moi/base/link'
-import { rawToShares, readTokenInfo } from '@moi/bnb/chain'
-import { readGift } from '@moi/bnb/vault'
 import Link from 'next/link'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import type { Hex } from 'viem'
-import { BNB_VAULT, bnbReader } from '@/lib/bnbChain.ts'
-import { bnbGiftPath } from '@/lib/bnbLink.ts'
-import { bnbHoldsWords } from '@/lib/bnbSendWords.ts'
+import type { Address, Hex } from 'viem'
+import { vaultGiftPath } from '@/lib/giftLink.ts'
 import { readGiftSnapshot, type GiftSnapshot } from '@/lib/giftRead.ts'
 import { sharesText, tokenLabel } from '@/lib/giftView.ts'
 import { linkFor } from '@/lib/sendPorts.ts'
@@ -17,30 +13,20 @@ const DAY = { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' } 
 const HIDDEN = '•'.repeat(10)
 const nothingToWatch = () => () => undefined
 
-/** The gift a card is for. A BNB Chain gift arrives with its finished link. */
+/**
+ * The gift a card is for. A gift in one of the new vaults arrives with its finished link and, once read from the vault,
+ * what it holds for each person. 'base' is a gift of the first Base vault, finished from the unfinished list.
+ */
 export type LinkTarget =
   | Readonly<{ kind: 'base'; route: GiftRoute; claimKey: Hex }>
   | Readonly<{
-      kind: 'bnb'
+      kind: 'vault'
+      chainId: 8453 | 56
+      vault: Address
       giftId: bigint
-      link: string
-      /** The stock's name, for what the gift holds. */
-      name: string
+      link: string | null
+      hold: Readonly<{ shares: string; label: string; expiry: number }> | null
     }>
-
-/** What a BNB Chain gift holds and when it runs out, read from the vault and not remembered. Null when the chain does not answer. */
-async function readBnbHold(giftId: bigint): Promise<Readonly<{ shares: string; expiry: number }> | null> {
-  try {
-    // The BNB package carries its own copy of viem's types, which do not match this app's copy even though the
-    // reader is the same object at run time.
-    const reader = bnbReader() as unknown as Parameters<typeof readGift>[0]
-    const gift = await readGift(reader, BNB_VAULT, giftId)
-    const info = await readTokenInfo(gift.token, reader)
-    return { shares: sharesText(rawToShares(gift.amount, info.uiMultiplier), info.decimals), expiry: Number(gift.expiry) }
-  } catch {
-    return null
-  }
-}
 
 /**
  * A gift that is on the chain, and its link. The link is the gift: whoever holds it can open it. So it is
@@ -51,7 +37,6 @@ export function LinkCard({ target, kept, people, chain, onAgain }: { target: Lin
   const [shown, setShown] = useState(false)
   const [copied, setCopied] = useState(false)
   const [snapshot, setSnapshot] = useState<GiftSnapshot | null>(null)
-  const [bnbHold, setBnbHold] = useState<Readonly<{ shares: string; expiry: number }> | null>(null)
   const timer = useRef<number | null>(null)
   // False on the server and while the page wakes up, then true where the device has a share sheet.
   const canShare = useSyncExternalStore(
@@ -64,12 +49,10 @@ export function LinkCard({ target, kept, people, chain, onAgain }: { target: Lin
     () => window.location.origin,
     () => '',
   )
-  const onBnb = target.kind === 'bnb'
-  const link = onBnb ? target.link : origin === '' ? null : linkFor(origin, target.route, target.claimKey)
-  const where = onBnb ? bnbGiftPath(target.giftId) : giftPath(target.route)
-  const giftNumber = onBnb ? target.giftId : target.route.giftId
-  const bnbGiftId = onBnb ? target.giftId : null
-  const route = onBnb ? null : target.route
+  const link = target.kind === 'vault' ? target.link : origin === '' ? null : linkFor(origin, target.route, target.claimKey)
+  const where = target.kind === 'vault' ? vaultGiftPath(target.chainId, target.vault, target.giftId) : giftPath(target.route)
+  const giftNumber = target.kind === 'vault' ? target.giftId : target.route.giftId
+  const route = target.kind === 'vault' ? null : target.route
 
   useEffect(() => {
     let alive = true
@@ -77,15 +60,11 @@ export function LinkCard({ target, kept, people, chain, onAgain }: { target: Lin
       void readGiftSnapshot(route).then((read) => {
         if (alive && read.kind === 'gift') setSnapshot(read.snapshot)
       })
-    } else if (bnbGiftId !== null) {
-      void readBnbHold(bnbGiftId).then((read) => {
-        if (alive) setBnbHold(read)
-      })
     }
     return () => {
       alive = false
     }
-  }, [route, bnbGiftId])
+  }, [route])
 
   useEffect(
     () => () => {
@@ -117,16 +96,15 @@ export function LinkCard({ target, kept, people, chain, onAgain }: { target: Lin
   }
 
   const holds =
-    target.kind === 'bnb'
-      ? bnbHold === null
+    target.kind === 'vault'
+      ? target.hold === null
         ? null
-        : `${bnbHold.shares} shares of ${tokenLabel(target.name, null)}`
+        : `${target.hold.shares} shares of ${target.hold.label}`
       : snapshot === null || snapshot.sharesPerSlot === null || snapshot.token.decimals === null
         ? null
         : `${sharesText(snapshot.sharesPerSlot, snapshot.token.decimals)} shares of ${tokenLabel(snapshot.token.name, snapshot.token.symbol)}`
-  const expiry = target.kind === 'bnb' ? (bnbHold === null ? null : bnbHold.expiry) : snapshot === null ? null : Number(snapshot.gift.expiry)
+  const expiry = target.kind === 'vault' ? (target.hold === null ? null : target.hold.expiry) : snapshot === null ? null : Number(snapshot.gift.expiry)
   const until = expiry === null ? null : new Intl.DateTimeFormat(undefined, DAY).format(new Date(expiry * 1000))
-  const sentence = target.kind === 'bnb' && holds !== null && until !== null ? bnbHoldsWords(holds, until) : null
 
   return (
     <div className="send-linked">
@@ -159,10 +137,7 @@ export function LinkCard({ target, kept, people, chain, onAgain }: { target: Lin
         <p className="send-alert">This page is not on a secure address, so the link cannot be written out here. The gift is safe: open Moi on its own address and look under your gifts.</p>
       ) : null}
       <div role="status">
-        {sentence !== null ? (
-          // Plain words here: the one link to the gifts page is in the line under the buttons.
-          <p className="send-said">{`${sentence.before}${sentence.link}${sentence.after}`}</p>
-        ) : target.kind === 'base' && holds !== null && until !== null ? (
+        {holds !== null && until !== null ? (
           <p className="send-said">
             {people === 1 ? `It holds ${holds}.` : `It holds ${holds} for each person.`} If nobody opens it by {until}, what is left comes back to your wallet by itself.
           </p>
@@ -170,15 +145,7 @@ export function LinkCard({ target, kept, people, chain, onAgain }: { target: Lin
       </div>
       {kept ? (
         <p className="send-said">
-          {onBnb ? (
-            <>
-              The link is also kept in this browser, under <Link href="/sent">your gifts</Link>, where you can copy it again, or take the gift back once it runs out.
-            </>
-          ) : (
-            <>
-              The link is also kept in this browser, under <Link href="/sent">your gifts</Link>, where you can copy it again or take the gift back.
-            </>
-          )}
+          The link is also kept in this browser, under <Link href="/sent">your gifts</Link>, where you can copy it again or take the gift back.
         </p>
       ) : (
         <p className="send-alert">This browser would not save the link. Copy it now: once you leave this page it cannot be shown again.</p>

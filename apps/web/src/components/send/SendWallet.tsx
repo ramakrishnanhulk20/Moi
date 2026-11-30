@@ -1,67 +1,80 @@
 'use client'
 
 import type { GiftRoute } from '@moi/base/link'
-import type { WalletSigner } from '@moi/bnb/client/x402'
 import { usePrivy } from '@privy-io/react-auth'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
-import { formatUnits, getAddress, type Hex } from 'viem'
-import { privateKeyToAccount } from 'viem/accounts'
+import { formatUnits, getAddress, type Address, type Hex } from 'viem'
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { OwnWallet } from '@/components/wallet/OwnWallet.tsx'
 import { usePayingWallet } from '@/components/wallet/usePayingWallet.ts'
 import { AUTO_CHECK_PAUSE_MS, shouldAutoCheck } from '@/lib/autoCheck.ts'
-import { bnbAfford, readBnbBalances, usdtForDollars } from '@/lib/bnbAfford.ts'
+import { usdtForDollars } from '@/lib/bnbAfford.ts'
+import { bnbBuyPorts, bnbBuyWallet, runBnbBuy, type BnbBuyWallet } from '@/lib/bnbBuyRun.ts'
+import { bnbBuyWords } from '@/lib/bnbBuyWords.ts'
 import { BNB_CHAIN_ID, bnbReader } from '@/lib/bnbChain.ts'
-import { bnbBatchWallet } from '@/lib/bnbBatchWallet.ts'
-import { bnbPorts, bnbStore, recoverBnbGift, runBnbSend, type BnbSendOutcome, type BnbStep, type BnbStop } from '@/lib/bnbSendRun.ts'
+import { recoverBnbGift, bnbStore } from '@/lib/bnbSendRun.ts'
 import {
   BNB_AFFORD_WORDS,
   BNB_BASE_ONLY_WORDS,
-  BNB_CHAIN_NAME,
   BNB_CHECKING_WORDS,
   BNB_NO_BALANCES_WORDS,
   BNB_NO_PRICE_WORDS,
   BNB_UPGRADE_WORDS,
   BNB_WALLET_WORDS,
-  applyBnbStep,
-  bnbRowLabel,
-  failBnbSheet,
-  markBnbSent,
-  newBnbSheet,
-  type BnbSheet,
+  bnbBuyRowLabel,
 } from '@/lib/bnbSendWords.ts'
-import { bnbSigner } from '@/lib/bnbSigner.ts'
+import { liveBuyPorts, type BuyPorts } from '@/lib/buyPorts.ts'
+import { runBaseBuy, type BaseBuyOutcome, type BuyRow } from '@/lib/buyRun.ts'
+import { FALLBACK_WORDS } from '@/lib/buyWords.ts'
 import type { RefusalWords } from '@/lib/claimWords.ts'
-import { sharesForUsdc } from '@/lib/giftFigures.ts'
 import { chainTime, vaultFor } from '@/lib/giftRead.ts'
-import { sharesText } from '@/lib/giftView.ts'
-import { readShareCounts } from '@/lib/sendChain.ts'
-import { bundleFault, type GiftIntent } from '@/lib/sendCheck.ts'
 import { askOf, intentOf, livePorts, liveRecovery } from '@/lib/sendPorts.ts'
 import { settleMaking } from '@/lib/sendRecovery.ts'
-import { requestGift, type GiftAsk, type GiftBundle } from '@/lib/sendRequest.ts'
 import { applyEvent, newSheet, runSend, type SendEvent, type SendJob, type SendOutcome, type SendStopped, type Sheet } from '@/lib/sendRun.ts'
+import {
+  PRICE_MOVED,
+  applyBnbBuyEvent,
+  applyBuyRow,
+  baseBuySheet,
+  buyStopText,
+  guardBaseQuote,
+  guardBnbQuote,
+  isSmartWallet,
+  liveVaultRecovery,
+  readHold,
+  recoverNow,
+  settleVaultMaking,
+  walletHolds,
+  type BnbSheetRow,
+  type BuyLinked,
+  type BuySheetRow,
+  type GiftPrice,
+  type Holds,
+} from '@/lib/sendBuy.ts'
 import { dollarsText } from '@/lib/sendTerms.ts'
-import { MISMATCH, NOTE_TOO_LONG, rowLabel, sendRefusal } from '@/lib/sendWords.ts'
+import {
+  BASE_CHECKING_WORDS,
+  BASE_NOT_OPEN_WORDS,
+  BASE_NO_BALANCE_WORDS,
+  BASE_SHORT_WORDS,
+  NOTE_TOO_LONG,
+  NOTE_UNSTORABLE,
+  buyRowLabel,
+  rowLabel,
+} from '@/lib/sendWords.ts'
 import { dropMaking, listMaking, listSent, type MakingGift, type SentGift } from '@/lib/sentGifts.ts'
 import { BASE_MAINNET, PASSKEY_WALLET, paymasterUrlFor } from '@/lib/sponsor.ts'
-import type { BnbStock, StockChoice } from '@/lib/stockFeed.ts'
-import { shortAddress, VAULTS } from '@/lib/vaults.ts'
+import type { StockChoice } from '@/lib/stockFeed.ts'
+import { currentVaultOn, shortAddress, VAULTS } from '@/lib/vaults.ts'
 import { walletFault } from '@/lib/walletFault.ts'
 import { openWallet, type WalletPort } from '@/lib/walletPort.ts'
 import { LinkCard } from './LinkCard.tsx'
 import { BnbNewcomer, ComingSoon, Newcomer, useSponsor } from './Newcomer.tsx'
-import { CheckedBnbGift, CheckedGift, STOCK_DECIMALS, StoppedBnbGift, StoppedGift, type ShareCounts } from './SendPanels.tsx'
+import { CheckedBuy, STOCK_DECIMALS, StoppedBuy, StoppedGift } from './SendPanels.tsx'
 import { SendSheet } from './SendSheet.tsx'
 import { Unfinished, type BnbLine, type UnfinishedLine } from './Unfinished.tsx'
 
-// A purchase has five minutes from its price check to land. With less than this many seconds left, the gift is
-// priced again before the wallet is asked, so nobody signs for a purchase that is about to run out of time.
-const FRESH_ROOM = 150n
-
-const LOST_TOUCH: RefusalWords = { text: 'This page lost touch with Moi before it heard back. Nothing was spent. Try again.', again: true }
 const NO_CLOCK: RefusalWords = { text: 'The chain did not answer, so the gift could not be timed. Nothing was spent. Try again in a minute.', again: true }
-const CHECK_BROKE: RefusalWords = { text: 'Moi could not finish checking this gift. Nothing was spent.', again: true }
-const NO_COUNT: RefusalWords = { text: 'The chain did not answer, so the shares in this gift could not be counted. Nothing was spent. Try again in a minute.', again: true }
 const WONT_SWITCH: RefusalWords = { text: 'Your wallet did not switch to the chain this stock is on. Nothing was spent. Switch it there and try again.', again: true }
 const NO_WALLET: RefusalWords = { text: 'Your wallet could not be reached. Nothing was spent. Open your wallet, or connect it again, and try again.', again: true }
 
@@ -76,32 +89,27 @@ type WalletProps = Readonly<{
   note: string
   waitSeconds: number
   agreed: boolean
-  /** Why the page holds the check back when the amount itself is fine, such as a note too long or no wait left. */
+  /** Why the page holds the gift back when the amount itself is fine, such as a note too long or no wait left. */
   held?: string | undefined
-  /** Everything the sender has chosen, as one string: a price check is good only for the form it was made for. */
-  formKey: string
-  onPhase: (phase: SendPhase) => void
-  /** The exact share count one person gets, once the server has priced the gift, for the form named. */
-  onExact: (exact: Readonly<{ formKey: string; shares: string }>) => void
-}>
-
-type Checked = Readonly<{
-  formKey: string
-  stock: StockChoice
-  ask: GiftAsk
-  intent: GiftIntent
-  bundle: GiftBundle
-  counts: ShareCounts
-  /** True when the gift was priced again as it was being sent and came out smaller than the sender had seen. */
+  /** The stock, amount and head count as one string: what a price is good for. */
+  priceKey: string
+  /** Moi's price for the form as it stands, or null while it is being asked. */
+  price: GiftPrice | null
+  /** True while the page is asking Moi for a price. */
+  pricing: boolean
+  /** True when the price moved while the page was open and the gift was priced again. */
   moved: boolean
+  /** Throws the price away so the page asks again. `moved` says the ask follows a purchase that was turned down for a price move. */
+  onPriceAgain: (moved: boolean) => void
+  onPhase: (phase: SendPhase) => void
+  /** The exact share count one person's gift holds, once it is made and read back from the vault. */
+  onExact: (shares: string) => void
 }>
 
-/** A BNB Chain gift whose wallet was read and holds enough. The share count is today's price: the swap is quoted at send time. */
-type BnbChecked = Readonly<{ formKey: string; stock: BnbStock; total: bigint; shares: string }>
-
-/** What the progress list and the words around it need to name. */
+/** What the progress list and the words around a run need to name. */
 type Naming = Readonly<{ chainId: number; chain: string; name: string; dollars: string }>
 
+// The way a gift bought before the new vaults is finished stays as it was: its own run, its own list and its own words.
 type Run =
   | Readonly<{ phase: 'idle' }>
   | (Naming & Readonly<{ phase: 'sending'; sheet: Sheet | null; claimKey: Hex }>)
@@ -110,16 +118,20 @@ type Run =
 
 const IDLE: Run = { phase: 'idle' }
 
-type BnbNaming = Readonly<{ name: string; ticker: string; dollars: string }>
+type BuyNaming = Readonly<{ chainId: 8453 | 56; chain: string; name: string; dollars: string; total: bigint; people: number }>
 
-// A BNB Chain gift is a run of its own: the BNB core's steps, not Base's bundle, so it has its own state.
-type BnbRun =
+type BuyLines = Readonly<{ chain: 'base'; rows: readonly BuySheetRow[] }> | Readonly<{ chain: 'bnb'; rows: readonly BnbSheetRow[] }>
+
+type Linked = Omit<BuyLinked, 'kind'>
+
+// A gift bought into the new vaults. `claimKey` is null on BNB Chain until the run has made the key.
+type Buy =
   | Readonly<{ phase: 'idle' }>
-  | (BnbNaming & Readonly<{ phase: 'sending'; sheet: BnbSheet }>)
-  | (BnbNaming & Readonly<{ phase: 'stopped'; sheet: BnbSheet; stop: BnbStop }>)
-  | (BnbNaming & Readonly<{ phase: 'linked'; giftId: bigint; link: string; kept: boolean }>)
+  | (BuyNaming & Readonly<{ phase: 'sending'; lines: BuyLines | null; claimKey: Hex | null }>)
+  | (BuyNaming & Readonly<{ phase: 'stopped'; lines: BuyLines | null; claimKey: Hex | null; words: string }>)
+  | (Linked & Readonly<{ phase: 'linked' }>)
 
-const IDLE_BNB: BnbRun = { phase: 'idle' }
+const IDLE_BUY: Buy = { phase: 'idle' }
 
 // The key a gift is sealed with. It is made here, in the browser, and its private half never leaves it.
 function freshKey(): Hex {
@@ -135,20 +147,6 @@ function freshKey(): Hex {
   }
 }
 
-// Asks the server to price a gift, holds its four calls against what the sender chose, and has the token count
-// the shares. Anything short of all three is a refusal, with its words.
-async function priced(ask: GiftAsk, intent: GiftIntent): Promise<Readonly<{ bundle: GiftBundle; counts: ShareCounts }> | RefusalWords> {
-  const answer = await requestGift(ask)
-  if (answer.kind === 'refused') return sendRefusal(answer.code)
-  if (answer.kind === 'unreachable') return LOST_TOUCH
-  const { bundle } = answer
-  if (bundleFault(bundle, intent) !== undefined) return MISMATCH
-  const counts = await readShareCounts(ask.chainId, ask.stock, [bundle.total, bundle.amountPerSlot, bundle.amountOut - bundle.total])
-  const [gift, each, change] = counts ?? []
-  if (gift === undefined || each === undefined || change === undefined) return NO_COUNT
-  return { bundle, counts: { gift, each, change } }
-}
-
 // A gift the BNB core made, found again by its saved key, is on the sent list. Null when the browser would not keep it.
 const sentRecord = (giftId: bigint): SentGift | null => listSent().find((entry) => entry.chainId === BNB_CHAIN_ID && entry.giftId === giftId.toString()) ?? null
 
@@ -157,38 +155,41 @@ async function recoverOnBnb(making: MakingGift): Promise<BnbLine> {
   return { kind: 'bnb', making, result, sent: result.kind === 'found' ? sentRecord(result.giftId) : null }
 }
 
-function Steps({ stock, total, people, note, waitSeconds, agreed, held, formKey, onPhase, onExact }: WalletProps) {
+// Each saved key is settled by the vault it names. A key with no vault is a gift of the first vaults, and those keep
+// their own recovery, which never sees a record of the new vaults.
+function settleSaved(making: MakingGift): Promise<UnfinishedLine> {
+  if (making.vault !== undefined && (making.chainId === 8453 || making.chainId === 56)) return settleVaultMaking(making, liveVaultRecovery(making.chainId))
+  if (making.chainId === BNB_CHAIN_ID) return recoverOnBnb(making)
+  return settleMaking(making, liveRecovery)
+}
+
+function Steps({ stock, total, people, note, waitSeconds, agreed, held, priceKey, price, pricing, moved, onPriceAgain, onPhase, onExact }: WalletProps) {
   const { ready } = usePrivy()
   const { wallet, ready: walletsReady, connect, drop, lastDropped } = usePayingWallet()
-  const [checking, setChecking] = useState(false)
   const [refusal, setRefusal] = useState<RefusalWords | null>(null)
-  // The form and wallet whose last check was refused. That refusal is shown once and not asked again for the same key.
-  const [triedKey, setTriedKey] = useState<string | null>(null)
-  const [checked, setChecked] = useState<Checked | null>(null)
-  const [bnbChecked, setBnbChecked] = useState<BnbChecked | null>(null)
-  const [run, setRunState] = useState<Run>(IDLE)
-  const [bnbRun, setBnbRunState] = useState<BnbRun>(IDLE_BNB)
+  // What the paying wallet holds for the gift on the page, kept with the wallet and gift it was read for.
+  const [holds, setHolds] = useState<Readonly<{ key: string; answer: Holds }> | null>(null)
+  const [reading, setReading] = useState(false)
+  const [run, setRun] = useState<Run>(IDLE)
+  const [buy, setBuy] = useState<Buy>(IDLE_BUY)
   const [lines, setLines] = useState<readonly UnfinishedLine[]>([])
   // Bumped to make the page ask the chain again about gifts whose making did not finish.
   const [looks, setLooks] = useState(0)
 
-  const setRun = (next: Run) => {
-    setRunState(next)
-    onPhase(next.phase === 'stopped' ? 'sending' : next.phase)
-  }
+  // An answer that comes back after the sender moved on reads the page as it is now, not as it was when it was asked.
+  const buyNow = useRef<Buy>(buy)
+  useEffect(() => {
+    buyNow.current = buy
+  })
 
-  const setBnbRun = (next: BnbRun) => {
-    setBnbRunState(next)
-    onPhase(next.phase === 'stopped' ? 'sending' : next.phase)
-  }
+  const phase: SendPhase = run.phase === 'linked' || buy.phase === 'linked' ? 'linked' : run.phase !== 'idle' || buy.phase !== 'idle' ? 'sending' : 'idle'
+  useEffect(() => {
+    onPhase(phase)
+  }, [phase, onPhase])
 
   useEffect(() => {
     let alive = true
-    const saved = listMaking()
-    // Base settles the keys of its own chain. A BNB Chain key is found by the BNB core, which reads the vault its own way.
-    const baseKeys = saved.filter((making) => making.chainId !== BNB_CHAIN_ID).map((making): Promise<UnfinishedLine> => settleMaking(making, liveRecovery))
-    const bnbKeys = saved.filter((making) => making.chainId === BNB_CHAIN_ID).map((making): Promise<UnfinishedLine> => recoverOnBnb(making))
-    void Promise.all([...baseKeys, ...bnbKeys]).then((settled) => {
+    void Promise.all(listMaking().map(settleSaved)).then((settled) => {
       if (alive) setLines(settled)
     })
     return () => {
@@ -197,9 +198,9 @@ function Steps({ stock, total, people, note, waitSeconds, agreed, held, formKey,
   }, [looks])
 
   // Closing the tab while a wallet is signing cannot lose the gift, but it does leave it half made.
-  const sending = run.phase === 'sending' || bnbRun.phase === 'sending'
-  // A stopped or finished run owns the screen too, so nothing is checked behind it.
-  const running = run.phase !== 'idle' || bnbRun.phase !== 'idle'
+  const sending = run.phase === 'sending' || buy.phase === 'sending'
+  // A stopped or finished run owns the screen too, so nothing is read behind it.
+  const running = run.phase !== 'idle' || buy.phase !== 'idle'
   useEffect(() => {
     if (!sending) return undefined
     const warn = (event: BeforeUnloadEvent) => event.preventDefault()
@@ -209,61 +210,240 @@ function Steps({ stock, total, people, note, waitSeconds, agreed, held, formKey,
 
   // The wallet that pays is the sender's own, never one Moi made: the money in a gift never passes through Moi.
   const walletAddress = wallet === null ? null : getAddress(wallet.address)
-  // What a check is for: the form as the sender has filled it, and the wallet that pays.
-  const key = `${formKey}|${walletAddress}`
-  // A check was priced for one sender. When the paying wallet changes, it and any refusal that came with it go.
-  const [pricedFor, setPricedFor] = useState(walletAddress)
-  if (pricedFor !== walletAddress) {
-    setPricedFor(walletAddress)
-    setChecked(null)
-    setBnbChecked(null)
+  // Any change to the form or the wallet is a new gift, so the old refusal goes.
+  const refusalKey = `${priceKey}|${walletAddress}`
+  const [seenKey, setSeenKey] = useState(refusalKey)
+  if (seenKey !== refusalKey) {
+    setSeenKey(refusalKey)
     setRefusal(null)
   }
-  // Any change to the form or the wallet is a new gift to check, so the old refusal and the note that it was tried go.
-  const [seenKey, setSeenKey] = useState(key)
-  if (seenKey !== key) {
-    setSeenKey(key)
-    setRefusal(null)
-    setTriedKey(null)
-  }
-  // A check that is still running reads this to find out whether the form moved on while it waited.
-  const liveKey = useRef(key)
-  useEffect(() => {
-    liveKey.current = key
-  })
   // The newcomer path is for Base's main network, and a wallet on it is either none yet or the passkey wallet.
   const onBase = stock?.chainId === BASE_MAINNET
   const onBnb = stock?.bnb === true
   const passkey = wallet !== null && wallet.walletClientType === PASSKEY_WALLET
-  const sponsor = useSponsor(onBase && (wallet === null || passkey), walletAddress, run.phase === 'idle')
+  const sponsor = useSponsor(onBase && (wallet === null || passkey), walletAddress, run.phase === 'idle' && buy.phase === 'idle')
 
   const bnbPriced = stock?.bnb !== true || stock.priceUsd8 !== null
-  // The Base passkey wallet is a Base account: it cannot send on BNB Chain, so it is told so before anything is checked.
+  // The Base passkey wallet is a Base account: it cannot send on BNB Chain, so it is told so before anything is read.
   const baseOnly = onBnb && passkey
-  const canCheck = stock !== undefined && total !== undefined && agreed && bnbPriced && !baseOnly
-  const checkedKey = (onBnb ? bnbChecked : checked)?.formKey ?? null
+  const canCheck = stock !== undefined && total !== undefined && bnbPriced && !baseOnly
 
-  const current = checked !== null && checked.formKey === key ? checked : null
-  const currentBnb = bnbChecked !== null && bnbChecked.formKey === key ? bnbChecked : null
+  const holdKey = `${walletAddress}|${stock?.id}|${total}`
+  const liveHoldKey = useRef(holdKey)
+  useEffect(() => {
+    liveHoldKey.current = holdKey
+  })
+  const readHolds = useEffectEvent(async () => {
+    if (walletAddress === null || stock === undefined || total === undefined) return
+    const asked = holdKey
+    setReading(true)
+    const answer = await walletHolds(onBnb ? 56 : 8453, walletAddress, total)
+    if (liveHoldKey.current === asked) setHolds({ key: asked, answer })
+    setReading(false)
+  })
+  // The wallet is read once the form has sat still for a moment, as the price is. It reads the latest form, so the
+  // timer restarts only when the wallet, the gift or the state around it changes, not on every render.
+  useEffect(() => {
+    const walletReady = ready && walletsReady && walletAddress !== null
+    if (!shouldAutoCheck({ canCheck, walletReady, busy: reading || running, key: holdKey, checkedKey: holds?.key ?? null, triedKey: null })) return undefined
+    const timer = setTimeout(() => void readHolds(), AUTO_CHECK_PAUSE_MS)
+    return () => clearTimeout(timer)
+  }, [ready, walletsReady, walletAddress, canCheck, reading, running, holdKey, holds])
 
-  const onEvent = (event: SendEvent) => {
-    setRunState((now) => (now.phase === 'sending' ? { ...now, sheet: applyEvent(now.sheet ?? newSheet('plain'), event) } : now))
-  }
+  const holdsNow = holds !== null && holds.key === holdKey ? holds.answer : null
+  const priced = price?.kind === 'priced' ? price : null
+  // Either answer still to come: the price from Moi, or what the wallet holds.
+  const waiting = canCheck && (price === null || holdsNow === null)
+  const holdsWords: RefusalWords | null =
+    holdsNow === 'short'
+      ? { text: onBnb ? BNB_AFFORD_WORDS.short_money : BASE_SHORT_WORDS, again: true }
+      : holdsNow === 'unread'
+        ? { text: onBnb ? BNB_NO_BALANCES_WORDS : BASE_NO_BALANCE_WORDS, again: true }
+        : null
 
-  const settle = (outcome: SendOutcome, naming: Naming, claimKey: Hex, howMany: number) => {
-    setRunState((now) => {
-      if (outcome.kind === 'sent') return { phase: 'linked', route: { chainId: naming.chainId, giftId: outcome.giftId } as GiftRoute, claimKey, kept: outcome.kept, people: howMany, chain: naming.chain }
-      return { ...naming, phase: 'stopped', sheet: now.phase === 'sending' ? now.sheet : null, claimKey, stop: outcome }
-    })
-    onPhase(outcome.kind === 'sent' ? 'linked' : 'sending')
+  const checkAgain = () => {
+    setRefusal(null)
+    setHolds(null)
+    onPriceAgain(false)
   }
 
   const back = () => {
-    setChecked(null)
-    setBnbChecked(null)
-    setBnbRun(IDLE_BNB)
+    setBuy(IDLE_BUY)
     setRun(IDLE)
+    setHolds(null)
+    onPriceAgain(false)
     setLooks((count) => count + 1)
+  }
+
+  // A purchase Moi turned down because the price moved bought nothing and kept no key. The page prices the gift again
+  // and the sender agrees to the new figure.
+  const priceMoved = () => {
+    setBuy(IDLE_BUY)
+    onPriceAgain(true)
+  }
+
+  const showLinked = (linked: Linked) => {
+    setBuy({ ...linked, phase: 'linked' })
+    if (linked.hold !== null) onExact(linked.hold.shares)
+  }
+
+  const learnHold = (linked: Linked) => {
+    void readHold(linked.chainId, linked.vault, linked.giftId).then((hold) => {
+      const now = buyNow.current
+      if (hold === null || now.phase !== 'linked' || now.giftId !== linked.giftId || now.vault !== linked.vault) return
+      setBuy({ ...now, hold })
+      onExact(hold.shares)
+    })
+  }
+
+  const finishSent = (linked: Linked) => {
+    showLinked(linked)
+    learnHold(linked)
+  }
+
+  const stopWith = (naming: BuyNaming, claimKey: Hex | null, words: string, lookNow: boolean) => {
+    setBuy((now) => ({ ...naming, phase: 'stopped', lines: now.phase === 'sending' ? now.lines : null, claimKey, words }))
+    // A purchase that was sent but not yet readable may be on the chain by now, so the gift is looked for at once.
+    if (!lookNow || claimKey === null) return
+    void recoverNow(naming.chainId, claimKey).then((found) => {
+      if (found === null || buyNow.current.phase !== 'stopped') return
+      const { kind: _kind, ...linked } = found
+      showLinked(linked)
+    })
+  }
+
+  const settleBase = (outcome: BaseBuyOutcome, naming: BuyNaming, claimKey: Hex, vault: Address) => {
+    if (outcome.kind === 'sent') {
+      finishSent({ chainId: 8453, chain: naming.chain, vault, giftId: outcome.giftId, link: outcome.link, kept: outcome.kept, people: naming.people, hold: null })
+      return
+    }
+    if (outcome.reason === 'server_refused' && outcome.code === PRICE_MOVED) return priceMoved()
+    stopWith(naming, claimKey, buyStopText(outcome), outcome.reason === 'not_read_back')
+  }
+
+  const sendBase = async (start: StockChoice, shown: Extract<GiftPrice, { kind: 'priced' }>, amount: bigint) => {
+    if (wallet === null) return
+    setRefusal(null)
+    const record = currentVaultOn(8453)
+    if (record === null) {
+      setRefusal({ text: BASE_NOT_OPEN_WORDS, again: false })
+      return
+    }
+    const vault = record.address
+    const claimKey = freshKey()
+    const naming: BuyNaming = { chainId: 8453, chain: start.chain, name: start.name, dollars: dollarsText(amount), total: amount, people }
+    setBuy({ ...naming, phase: 'sending', lines: null, claimKey })
+    const fail = (words: RefusalWords) => {
+      setRefusal(words)
+      setBuy(IDLE_BUY)
+    }
+    try {
+      const now = await chainTime(8453)
+      if (now === undefined) return fail(NO_CLOCK)
+      let sealed: Hex = '0x'
+      if (note.trim() !== '') {
+        const { publicNote, sealNote } = await import('@moi/base/note')
+        const result = people === 1 ? await sealNote(note, claimKey, { chainId: 8453, vault }) : publicNote(note)
+        if (!result.ok) return fail({ text: result.reason === 'too_long' ? NOTE_TOO_LONG : NOTE_UNSTORABLE, again: false })
+        sealed = result.note
+      }
+      let ports: BuyPorts
+      let smartWallet: boolean
+      try {
+        const probe = await openWallet(wallet, 8453)
+        const capabilities = await probe.capabilities()
+        const paymasterUrl = paymasterUrlFor({ chainId: 8453, walletClientType: wallet.walletClientType, sponsor, origin: window.location.origin })
+        ports = await liveBuyPorts(wallet, { origin: window.location.origin, ...(paymasterUrl === undefined ? {} : { paymasterUrl }) })
+        smartWallet = isSmartWallet(wallet.walletClientType, capabilities)
+      } catch (error) {
+        return fail(walletFault(error) === 'refused' ? WONT_SWITCH : NO_WALLET)
+      }
+      setBuy((current) => (current.phase === 'sending' ? { ...current, lines: { chain: 'base', rows: baseBuySheet() } } : current))
+      const onRow = (row: BuyRow) =>
+        setBuy((current) => (current.phase === 'sending' && current.lines?.chain === 'base' ? { ...current, lines: { chain: 'base', rows: applyBuyRow(current.lines.rows, row) } } : current))
+      const outcome = await runBaseBuy(
+        { claimKey, token: getAddress(start.token), slots: people, expiry: now + BigInt(waitSeconds), note: sealed, amountIn: amount, ticker: start.ticker, name: start.name, smartWallet },
+        guardBaseQuote(ports, shown.perSlotAtLeast),
+        onRow,
+      )
+      settleBase(outcome, naming, claimKey, vault)
+    } catch {
+      // Whatever broke, the key may already be saved, so the sender is pointed at the gifts and the wallet.
+      stopWith(naming, claimKey, FALLBACK_WORDS, false)
+    }
+  }
+
+  const sendBnb = async (start: StockChoice, shown: Extract<GiftPrice, { kind: 'priced' }>, amount: bigint) => {
+    if (wallet === null) return
+    setRefusal(null)
+    const vault = currentVaultOn(56)?.address
+    if (vault === undefined) {
+      setRefusal(bnbBuyWords({ reason: 'no_vault', keySaved: false }))
+      return
+    }
+    const naming: BuyNaming = { chainId: 56, chain: start.chain, name: start.name, dollars: dollarsText(amount), total: amount, people }
+    setBuy({ ...naming, phase: 'sending', lines: null, claimKey: null })
+    // The run makes the key, and a run that stops after paying needs it again to look for the gift.
+    const made: { key: Hex | null } = { key: null }
+    try {
+      let signer: BnbBuyWallet
+      try {
+        signer = await bnbBuyWallet(wallet)
+      } catch (error) {
+        setRefusal(walletFault(error) === 'refused' ? WONT_SWITCH : NO_WALLET)
+        setBuy(IDLE_BUY)
+        return
+      }
+      const ports = guardBnbQuote(
+        {
+          ...bnbBuyPorts(signer, window.location.origin),
+          newKey: () => {
+            const key = generatePrivateKey()
+            made.key = key
+            setBuy((current) => (current.phase === 'sending' ? { ...current, claimKey: key } : current))
+            return key
+          },
+        },
+        shown.perSlotAtLeast,
+      )
+      const outcome = await runBnbBuy(
+        { token: getAddress(start.token), ticker: start.ticker, name: start.name, dollars: amount, people, note, waitSeconds },
+        ports,
+        (event) =>
+          setBuy((current) => {
+            if (current.phase !== 'sending') return current
+            const next = applyBnbBuyEvent(current.lines?.chain === 'bnb' ? current.lines.rows : null, event)
+            return { ...current, lines: next === null ? null : { chain: 'bnb', rows: next } }
+          }),
+      )
+      if (outcome.kind === 'short') {
+        // The wallet changed between the read and the send. Nothing was asked of it.
+        setRefusal({ text: BNB_AFFORD_WORDS[outcome.answer], again: true })
+        setBuy(IDLE_BUY)
+        onPriceAgain(false)
+        return
+      }
+      if (outcome.kind === 'stopped') {
+        if (outcome.reason === 'server_refused' && outcome.code === PRICE_MOVED) return priceMoved()
+        stopWith(naming, made.key, bnbBuyWords(outcome).text, outcome.reason === 'not_read_back')
+        return
+      }
+      finishSent({ chainId: 56, chain: naming.chain, vault, giftId: outcome.giftId, link: outcome.link, kept: outcome.kept, people: naming.people, hold: null })
+    } catch {
+      stopWith(naming, made.key, FALLBACK_WORDS, false)
+    }
+  }
+
+  // The old way of making a gift: a Base purchase whose stock is already in the sender's wallet, finished in steps.
+  const onEvent = (event: SendEvent) => {
+    setRun((now) => (now.phase === 'sending' ? { ...now, sheet: applyEvent(now.sheet ?? newSheet('plain'), event) } : now))
+  }
+
+  const settle = (outcome: SendOutcome, naming: Naming, claimKey: Hex, howMany: number) => {
+    setRun((now) => {
+      if (outcome.kind === 'sent') return { phase: 'linked', route: { chainId: naming.chainId, giftId: outcome.giftId } as GiftRoute, claimKey, kept: outcome.kept, people: howMany, chain: naming.chain }
+      return { ...naming, phase: 'stopped', sheet: now.phase === 'sending' ? now.sheet : null, claimKey, stop: outcome }
+    })
   }
 
   const drive = async (job: SendJob, naming: Naming) => {
@@ -280,192 +460,12 @@ function Steps({ stock, total, people, note, waitSeconds, agreed, held, formKey,
     settle(await runSend(livePorts(port, naming.chainId, job.intent), job, onEvent), naming, job.ask.claimKey, job.ask.people)
   }
 
-  // The sender's wallet, moved to BNB Chain, with each transaction it sends reported so the list can show it on its way.
-  const bnbWallet = async (onSent: (hash: Hex) => void): Promise<WalletSigner | RefusalWords> => {
-    if (wallet === null) return NO_WALLET
-    let signer: WalletSigner
-    try {
-      signer = await bnbSigner(wallet)
-    } catch (error) {
-      return walletFault(error) === 'refused' ? WONT_SWITCH : NO_WALLET
-    }
-    return {
-      ...signer,
-      sendTransaction: async (tx) => {
-        const hash = await signer.sendTransaction(tx)
-        onSent(hash)
-        return hash
-      },
-    }
-  }
-
-  const runCheck = async () => {
-    if (stock === undefined || total === undefined || walletAddress === null) return
-    // The sender can change the form or the wallet while this waits. Its answer is then for a gift that is no longer
-    // on the page, so it is dropped, and the page checks the new one.
-    const stale = () => liveKey.current !== key
-    setChecking(true)
-    setRefusal(null)
-    setTriedKey(null)
-    setChecked(null)
-    setBnbChecked(null)
-    const fail = (words: RefusalWords) => {
-      if (!stale()) {
-        setRefusal(words)
-        setTriedKey(key)
-      }
-      setChecking(false)
-    }
-    if (stock.bnb === true) {
-      // BNB Chain has no server price to read before the swap, so checking is reading the wallet: nothing is asked of it.
-      if (stock.priceUsd8 === null) return fail({ text: BNB_NO_PRICE_WORDS, again: true })
-      let answer: ReturnType<typeof bnbAfford>
-      try {
-        answer = bnbAfford(await readBnbBalances(bnbReader(), walletAddress), usdtForDollars(total))
-      } catch {
-        return fail({ text: BNB_NO_BALANCES_WORDS, again: true })
-      }
-      if (answer !== 'ok') return fail({ text: BNB_AFFORD_WORDS[answer], again: true })
-      if (!stale()) setBnbChecked({ formKey: key, stock, total, shares: sharesForUsdc(total, stock.priceUsd8) })
-      setChecking(false)
-      return
-    }
-    const now = await chainTime(stock.chainId)
-    if (now === undefined) return fail(NO_CLOCK)
-    const vault = vaultFor(stock.chainId) ?? null
-    const claimKey = freshKey()
-    // A note can only be sealed against a real vault. Where the chain has none yet, the check runs without it.
-    let sealed: Hex = '0x'
-    if (vault !== null && note.trim() !== '') {
-      const { publicNote, sealNote } = await import('@moi/base/note')
-      const result = people === 1 ? await sealNote(note, claimKey, { chainId: stock.chainId, vault }) : publicNote(note)
-      if (!result.ok) {
-        return fail({ text: result.reason === 'too_long' ? NOTE_TOO_LONG : 'The note has characters that cannot be stored. Remove any unusual symbols.', again: false })
-      }
-      sealed = result.note
-    }
-    const ask: GiftAsk = { chainId: stock.chainId, stock: getAddress(stock.token), usdcIn: total, buyer: walletAddress, people, claimKey, vault, expiry: now + BigInt(waitSeconds), note: sealed }
-    if (vault === null) {
-      // No vault on this chain yet: the server still runs every other check and then says so.
-      const answer = await requestGift(ask)
-      return fail(answer.kind === 'refused' ? sendRefusal(answer.code) : answer.kind === 'unreachable' ? LOST_TOUCH : MISMATCH)
-    }
-    const intent = await intentOf(ask, vault)
-    const result = await priced(ask, intent)
-    if ('text' in result) return fail(result)
-    if (!stale()) {
-      setChecked({ formKey: key, stock, ask, intent, bundle: result.bundle, counts: result.counts, moved: false })
-      onExact({ formKey, shares: sharesText(result.counts.each, STOCK_DECIMALS) })
-    }
-    setChecking(false)
-  }
-
-  // A check that breaks unexpectedly must not leave the page saying it is still checking, with nothing to press.
-  const check = async () => {
-    try {
-      await runCheck()
-    } catch {
-      setChecking(false)
-      if (liveKey.current === key) {
-        setRefusal(CHECK_BROKE)
-        setTriedKey(key)
-      }
-    }
-  }
-
-  const checkAgain = () => {
-    setTriedKey(null)
-    void check()
-  }
-
-  // The check starts on its own once the form has sat still for a moment. It reads the latest form, so the timer
-  // below restarts only when the key or the state around it changes, not on every render.
-  const startCheck = useEffectEvent(() => {
-    void check()
-  })
-  useEffect(() => {
-    const walletReady = ready && walletsReady && walletAddress !== null
-    if (!shouldAutoCheck({ canCheck, walletReady, busy: checking || running, key, checkedKey, triedKey })) return undefined
-    const timer = setTimeout(() => startCheck(), AUTO_CHECK_PAUSE_MS)
-    return () => clearTimeout(timer)
-  }, [ready, walletsReady, walletAddress, canCheck, checking, running, key, checkedKey, triedKey])
-
   if (!ready || !walletsReady) {
     return (
       <p className="send-status" role="status">
         Getting wallets ready.
       </p>
     )
-  }
-
-  const send = async (start: Checked) => {
-    const naming: Naming = { chainId: start.ask.chainId, chain: start.stock.chain, name: start.stock.name, dollars: dollarsText(start.ask.usdcIn) }
-    setRefusal(null)
-    setRun({ ...naming, phase: 'sending', sheet: null, claimKey: start.ask.claimKey })
-    let { bundle } = start
-    const now = await chainTime(naming.chainId)
-    if (now === undefined) {
-      setRefusal(NO_CLOCK)
-      setRun(IDLE)
-      return
-    }
-    if (bundle.deadline - now < FRESH_ROOM) {
-      const again = await priced(start.ask, start.intent)
-      if ('text' in again) {
-        setRefusal(again)
-        setChecked(null)
-        setRun(IDLE)
-        return
-      }
-      const smaller = again.bundle.total < bundle.total
-      setChecked({ ...start, bundle: again.bundle, counts: again.counts, moved: smaller })
-      onExact({ formKey, shares: sharesText(again.counts.each, STOCK_DECIMALS) })
-      // The sender agreed to the figures they saw. A smaller gift is theirs to agree to again.
-      if (smaller) {
-        setRun(IDLE)
-        return
-      }
-      bundle = again.bundle
-    }
-    await drive({ ask: start.ask, intent: start.intent, bundle, ticker: start.stock.ticker, name: start.stock.name }, naming)
-  }
-
-  const sendBnb = async (start: BnbChecked) => {
-    const naming: BnbNaming = { name: start.stock.name, ticker: start.stock.ticker, dollars: dollarsText(start.total) }
-    setRefusal(null)
-    setBnbRun({ ...naming, phase: 'sending', sheet: newBnbSheet() })
-    const watched = await bnbWallet((hash) => setBnbRunState((now) => (now.phase === 'sending' ? { ...now, sheet: markBnbSent(now.sheet, hash) } : now)))
-    if ('text' in watched) {
-      setRefusal(watched)
-      setBnbRun(IDLE_BNB)
-      return
-    }
-    // An extension wallet is tried as a batch first. The Base passkey wallet never reaches a BNB Chain send, and a
-    // Privy-made wallet is not the sender's own, so neither is offered the batch.
-    const batch = wallet !== null && wallet.walletClientType !== 'privy' && wallet.walletClientType !== PASSKEY_WALLET ? () => bnbBatchWallet(wallet) : undefined
-    const hear = (step: BnbStep) => setBnbRunState((now) => (now.phase === 'sending' ? { ...now, sheet: applyBnbStep(now.sheet, step) } : now))
-    const outcome = await runBnbSend(
-      { stock: getAddress(start.stock.token), ticker: start.stock.ticker, name: start.stock.name, dollars: start.total, note, days: waitSeconds / 86_400 },
-      bnbPorts(watched, window.location.origin, batch),
-      hear,
-    )
-    settleBnb(outcome, naming)
-  }
-
-  const settleBnb = (outcome: BnbSendOutcome, naming: BnbNaming) => {
-    if (outcome.kind === 'short') {
-      // The wallet changed between the check and the send. Nothing was asked of it.
-      setRefusal({ text: BNB_AFFORD_WORDS[outcome.answer], again: true })
-      setBnbChecked(null)
-      setBnbRun(IDLE_BNB)
-      return
-    }
-    if (outcome.kind === 'stopped') {
-      setBnbRunState((now) => ({ ...naming, phase: 'stopped', sheet: failBnbSheet(now.phase === 'sending' ? now.sheet : newBnbSheet()), stop: outcome.stop }))
-      onPhase('sending')
-      return
-    }
-    setBnbRun({ ...naming, phase: 'linked', giftId: outcome.giftId, link: outcome.link, kept: outcome.kept })
   }
 
   const finish = async (making: MakingGift) => {
@@ -484,9 +484,12 @@ function Steps({ stock, total, people, note, waitSeconds, agreed, held, formKey,
   }
 
   const record = (chainId: number) => VAULTS.find((entry) => entry.chainId === chainId)
+  const activeKeys = new Set<string>()
+  if (run.phase !== 'idle') activeKeys.add(run.claimKey.toLowerCase())
+  if ((buy.phase === 'sending' || buy.phase === 'stopped') && buy.claimKey !== null) activeKeys.add(buy.claimKey.toLowerCase())
   const unfinished = (
     <Unfinished
-      lines={lines.filter((line) => !('making' in line) || run.phase === 'idle' || line.making.claimKey !== run.claimKey)}
+      lines={lines.filter((line) => !('making' in line) || !activeKeys.has(line.making.claimKey.toLowerCase()))}
       wallet={walletAddress}
       busy={sending}
       onFinish={(making) => void finish(making)}
@@ -498,32 +501,50 @@ function Steps({ stock, total, people, note, waitSeconds, agreed, held, formKey,
     />
   )
 
-  if (bnbRun.phase === 'linked') {
-    const { giftId, link, name } = bnbRun
+  if (buy.phase === 'linked') {
+    const { chainId, vault, giftId, link, hold } = buy
     return (
       <div className="send-wallet">
-        <LinkCard target={{ kind: 'bnb', giftId, link, name }} kept={bnbRun.kept} people={1} chain={BNB_CHAIN_NAME} onAgain={back} />
+        <LinkCard target={{ kind: 'vault', chainId, vault, giftId, link, hold }} kept={buy.kept} people={buy.people} chain={buy.chain} onAgain={back} />
       </div>
     )
   }
 
-  if (bnbRun.phase === 'sending' || bnbRun.phase === 'stopped') {
-    const naming = bnbRun
+  if (buy.phase === 'sending' || buy.phase === 'stopped') {
+    const naming = buy
+    const sheet = naming.lines
+    const explorerTx = currentVaultOn(naming.chainId)?.explorerTx
     return (
       <div className="send-wallet">
-        {naming.phase === 'sending' && naming.sheet.rows.some((row) => row.id === 'together' && row.state !== 'waiting') ? <p className="send-said">{BNB_UPGRADE_WORDS}</p> : null}
-        <SendSheet
-          rows={naming.sheet.rows}
-          label={(row) => bnbRowLabel(row, naming)}
-          chain={BNB_CHAIN_NAME}
-          explorerTx={record(BNB_CHAIN_ID)?.explorerTx}
-          ask={(row) => (row.id === 'together' ? 'batch' : row.allow)}
-        />
-        {naming.phase === 'stopped' ? (
-          <StoppedBnbGift stop={naming.stop} onBack={back} />
+        {sheet?.chain === 'bnb' && sheet.rows.some((row) => row.id === 'together' && row.state !== 'waiting') ? <p className="send-said">{BNB_UPGRADE_WORDS}</p> : null}
+        {sheet === null ? (
+          <p className="send-status" role="status">
+            Getting the gift ready for your wallet.
+          </p>
+        ) : sheet.chain === 'base' ? (
+          <SendSheet
+            rows={sheet.rows}
+            label={(row) => buyRowLabel(row.id, naming.name, naming.dollars)}
+            chain={naming.chain}
+            explorerTx={explorerTx}
+            ask={(row) => (row.id === 'batch' ? 'batch' : row.id === 'allow' ? { amount: formatUnits(naming.total, 6), symbol: 'USDC' } : null)}
+          />
         ) : (
-          <p className="send-said">Keep this tab open. If it closes now, the gift&rsquo;s key is still saved in this browser and this page picks the gift up again.</p>
+          <SendSheet
+            rows={sheet.rows}
+            label={(row) => bnbBuyRowLabel(row.id, naming)}
+            chain={naming.chain}
+            explorerTx={explorerTx}
+            ask={(row) =>
+              row.id === 'together'
+                ? 'batch'
+                : row.id === 'allow_permit2' || row.id === 'allow_vault'
+                  ? { amount: formatUnits(usdtForDollars(naming.total), 18), symbol: 'USDT' }
+                  : null
+            }
+          />
         )}
+        {naming.phase === 'stopped' ? <StoppedBuy words={naming.words} onBack={back} /> : <p className="send-said">Keep this tab open. If it closes now, the gift&rsquo;s key is still saved in this browser and this page picks the gift up again.</p>}
       </div>
     )
   }
@@ -616,16 +637,30 @@ function Steps({ stock, total, people, note, waitSeconds, agreed, held, formKey,
     )
   }
 
+  const alert = (words: RefusalWords) => (
+    <p className="send-alert">
+      {words.text}
+      {words.again ? (
+        <>
+          {' '}
+          <button type="button" className="send-link" onClick={checkAgain}>
+            Check again
+          </button>
+        </>
+      ) : null}
+    </p>
+  )
+
   return (
     <div className="send-wallet">
       {unfinished}
       <p className="send-said">
         Paying from <span className="send-from">{shortAddress(wallet.address)}</span>.{' '}
-        <button type="button" className="send-link" disabled={checking || sending} onClick={() => connect({ walletChainType: 'ethereum-only' })}>
+        <button type="button" className="send-link" disabled={sending} onClick={() => connect({ walletChainType: 'ethereum-only' })}>
           Use another wallet
         </button>{' '}
         <span aria-hidden="true">·</span>{' '}
-        <button type="button" className="send-link" disabled={checking || sending} onClick={() => drop()}>
+        <button type="button" className="send-link" disabled={sending} onClick={() => drop()}>
           Disconnect
         </button>
       </p>
@@ -633,38 +668,24 @@ function Steps({ stock, total, people, note, waitSeconds, agreed, held, formKey,
       {onBase && passkey && walletAddress !== null ? <Newcomer key="newcomer" address={walletAddress} total={total} sponsor={sponsor} /> : null}
       <div role="status">
         {!canCheck && !baseOnly ? (
-          <p className="send-said">
-            {stock === undefined ? 'Pick a stock first.' : total === undefined ? (held ?? 'Set the amount first.') : !agreed ? 'Tick the declaration first.' : BNB_NO_PRICE_WORDS}
-          </p>
-        ) : checking ? (
-          <p className="send-said">{onBnb ? BNB_CHECKING_WORDS : 'Moi is pricing the gift and trying the purchase out. Nothing is spent by checking.'}</p>
+          <p className="send-said">{stock === undefined ? 'Pick a stock first.' : total === undefined ? (held ?? 'Set the amount first.') : BNB_NO_PRICE_WORDS}</p>
         ) : null}
-        {refusal === null ? null : (
-          <p className="send-alert">
-            {refusal.text}
-            {refusal.again ? (
-              <>
-                {' '}
-                <button type="button" className="send-link" onClick={checkAgain}>
-                  Check again
-                </button>
-              </>
-            ) : null}
-          </p>
-        )}
+        {canCheck && !agreed ? <p className="send-said">Tick the declaration first.</p> : null}
+        {waiting ? <p className="send-said">{onBnb ? BNB_CHECKING_WORDS : BASE_CHECKING_WORDS}</p> : null}
+        {holdsWords === null ? null : alert(holdsWords)}
+        {refusal === null ? null : alert(refusal)}
       </div>
-      {currentBnb === null || !canCheck || !onBnb ? null : (
-        <CheckedBnbGift name={currentBnb.stock.name} total={currentBnb.total} shares={currentBnb.shares} busy={checking} onSend={() => void sendBnb(currentBnb)} />
-      )}
-      {current === null || !canCheck || onBnb ? null : (
-        <CheckedGift
-          name={current.stock.name}
-          usdcIn={current.ask.usdcIn}
-          people={current.bundle.slots}
-          counts={current.counts}
-          moved={current.moved}
-          busy={checking}
-          onSend={() => void send(current)}
+      {stock === undefined || total === undefined || priced === null || !canCheck || holdsNow !== 'enough' ? null : (
+        <CheckedBuy
+          name={stock.name}
+          total={total}
+          people={people}
+          sharesAtLeast={priced.sharesAtLeast}
+          bnb={onBnb}
+          moved={moved}
+          busy={pricing || reading}
+          agreed={agreed}
+          onSend={() => void (onBnb ? sendBnb : sendBase)(stock, priced, total)}
         />
       )}
     </div>
@@ -672,9 +693,9 @@ function Steps({ stock, total, people, note, waitSeconds, agreed, held, formKey,
 }
 
 /**
- * The last part of the send page: connect the wallet that pays, have Moi's server price and check the gift,
- * then make it and hand over its link. On BNB Chain the check reads the wallet and the gift is made by the BNB
- * core's own steps. Privy is used only to connect the sender's own wallet, and is loaded only here.
+ * The last part of the send page: connect the wallet that pays, read what it holds against Moi's price, then make
+ * the gift in the new vault and hand over its link. Privy is used only to connect the sender's own wallet, and is
+ * loaded only here.
  */
 export function SendWallet(props: WalletProps) {
   return (

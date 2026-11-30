@@ -3,7 +3,7 @@ import { MAX_PUBLIC_TEXT_BYTES, MAX_SEALED_TEXT_BYTES, cleanNoteText } from '@mo
 // The terms of a gift as a sender sets them, and the limits they must stay inside. Money is worked in whole
 // numbers of USDC's smallest unit (a millionth of a dollar), so nothing a sender types is ever rounded by a float.
 
-/** The limits on a gift on Base, in USDC units. The server enforces them; the page states them before it asks. */
+/** The limits on a gift, in millionths of a dollar. Both new vaults take these limits, on Base and on BNB Chain. The server enforces them; the page states them before it asks. */
 export const BASE_LIMITS = Object.freeze({
   /** The least a gift may cost: one dollar. */
   least: 1_000_000n,
@@ -15,17 +15,6 @@ export const BASE_LIMITS = Object.freeze({
   dropMost: 1_000_000_000n,
   /** The most people on one drop. */
   mostPeople: 500,
-})
-
-/**
- * The limits on a gift on BNB Chain, in the same millionths of a dollar the page keeps for Base. One friend and
- * nothing else: BNB Chain has no drops. The BNB server and the BNB core hold the same two figures.
- */
-export const BNB_LIMITS = Object.freeze({
-  /** The least a gift may cost: one dollar. */
-  least: 1_000_000n,
-  /** The most a gift may cost: 100 dollars. */
-  most: 100_000_000n,
 })
 
 /** How long a gift may wait before it returns to its sender: the choices the send page offers, in seconds. */
@@ -106,15 +95,4 @@ export function checkTerms(total: bigint | undefined, people: number): CheckedTe
   const each = total / BigInt(people)
   if (people > 1 && each < BASE_LIMITS.leastEach) return { ok: false, problem: 'too_little_each' }
   return { ok: true, total, people, each }
-}
-
-/**
- * Checks a total against BNB Chain's limits. A BNB gift is for one friend, so `each` is the whole total, and the
- * only problems are no amount, too little and over the one-friend limit.
- */
-export function checkBnbTerms(total: bigint | undefined): CheckedTerms {
-  if (total === undefined) return { ok: false, problem: 'no_amount' }
-  if (total < BNB_LIMITS.least) return { ok: false, problem: 'too_little' }
-  if (total > BNB_LIMITS.most) return { ok: false, problem: 'over_friend_limit' }
-  return { ok: true, total, people: 1, each: total }
 }

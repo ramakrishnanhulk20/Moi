@@ -1,21 +1,24 @@
 'use client'
 
 import { DECLARATION_V1 } from '@moi/base/declaration'
+import { BNB_DECLARATION_V1 } from '@moi/bnb/escrow/region'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
-import { useState, useSyncExternalStore } from 'react'
+import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from 'react'
+import { getAddress } from 'viem'
 import type { CertificateProps } from '@/components/gift/Certificate.tsx'
 import { ClaimGift } from '@/components/gift/GiftStage.tsx'
 import { VMark } from '@/components/gift/VMark.tsx'
 import { GiftChoiceProvider, useGiftChoice } from '@/components/landing/GiftChoice.tsx'
-import { BNB_DECLARATION } from '@/lib/bnbDeclaration.ts'
+import { AUTO_CHECK_PAUSE_MS, shouldAutoCheck } from '@/lib/autoCheck.ts'
+import { BNB_NOT_SOLD_WORDS, BNB_NO_PRICE_WORDS, BNB_PAYS_WORDS, usdtText } from '@/lib/bnbSendWords.ts'
 import { CHAIN_CARDS, amountFromQuery, chainStocks, noQuery, readQuery, stockCountText, watchQuery } from '@/lib/chainChoice.ts'
-import { BNB_NO_GROUP_WORDS, BNB_NO_PRICE_WORDS, BNB_PAYS_WORDS, BNB_TERMS_WORDS, BNB_WAIT_WORDS, usdtText } from '@/lib/bnbSendWords.ts'
 import { sharesForUsdc, usdPrice } from '@/lib/giftFigures.ts'
-import { BASE_LIMITS, WAITS, checkBnbTerms, checkTerms, dollarsText, noteFits, usdcFromDollars, waitsWithin } from '@/lib/sendTerms.ts'
+import type { GiftPrice } from '@/lib/sendBuy.ts'
+import { BASE_LIMITS, WAITS, checkTerms, dollarsText, noteFits, usdcFromDollars, waitsWithin } from '@/lib/sendTerms.ts'
 import { NOTE_TOO_LONG, TERMS_WORDS, noNewGiftsWords } from '@/lib/sendWords.ts'
 import { listMaking, listSent, watchSentGifts } from '@/lib/sentGifts.ts'
-import { BASE_MAINNET_SERVICE_END } from '@/lib/vaults.ts'
+import { currentVaultOn } from '@/lib/vaults.ts'
 import type { SendPhase } from './SendWallet.tsx'
 import './send.css'
 
@@ -31,6 +34,10 @@ const SendWallet = dynamic(() => import('./SendWallet.tsx').then((module) => mod
 
 const QUICK_AMOUNTS = ['10', '25', '50', '100'] as const
 const NOTE_MOST = 280
+const CHECK_BROKE = { text: 'Moi could not finish checking this gift. Nothing was spent.', again: true } as const
+
+/** The price Moi gave for one form, kept with the form it was asked for. */
+type Priced = Readonly<{ key: string; answer: GiftPrice }>
 
 function Form() {
   const { feed, chain, stock, shown, pickChain, pickStock } = useGiftChoice()
@@ -52,8 +59,12 @@ function Form() {
   // The chain whose declaration was ticked. Each chain asks its own sentence, so a tick on one is no tick on the other.
   const [agreedOn, setAgreedOn] = useState<'base' | 'bnb' | null>(null)
   const [phase, setPhase] = useState<SendPhase>('idle')
-  // The exact share count the server priced, kept with the form it was priced for.
-  const [exact, setExact] = useState<Readonly<{ formKey: string; shares: string }> | null>(null)
+  // The exact share count one person's gift holds, read from the vault once the gift is made.
+  const [exact, setExact] = useState<Readonly<{ key: string; shares: string }> | null>(null)
+  // The price Moi gave for the form as it stood, and the form whose price came back moved when the gift was sent.
+  const [priced, setPriced] = useState<Priced | null>(null)
+  const [pricing, setPricing] = useState(false)
+  const [movedKey, setMovedKey] = useState<string | null>(null)
   // How many gifts this browser has on record. Zero on the server and until the page wakes up.
   const onRecord = useSyncExternalStore(
     watchSentGifts,
@@ -61,25 +72,69 @@ function Form() {
     () => 0,
   )
 
-  // BNB Chain has no drops: a gift there is for one friend, whatever was picked while a Base stock was chosen.
   const bnb = stock?.bnb === true
-  const group = groupPicked && !bnb
+  const group = groupPicked
   const declared = bnb ? 'bnb' : 'base'
   const agreed = agreedOn === declared
   const people = group ? Number(peopleTyped) : 1
-  const terms = bnb ? checkBnbTerms(usdcFromDollars(typed)) : checkTerms(usdcFromDollars(typed), group && !/^[1-9][0-9]{0,2}$/.test(peopleTyped) ? 0 : people)
+  const terms = checkTerms(usdcFromDollars(typed), group && !/^[1-9][0-9]{0,2}$/.test(peopleTyped) ? 0 : people)
   const termsOk = terms.ok && !(group && people < 2)
-  // BNB Chain's vault has no service end, so every wait is on offer there.
-  const serviceEnd = bnb ? null : BASE_MAINNET_SERVICE_END
+  const serviceEnd = currentVaultOn(bnb ? 56 : 8453)?.serviceEnd ?? null
   const offered = waitsWithin(openedAt, serviceEnd)
   // A choice the vault would now refuse falls back to the longest wait it still takes.
   const chosenWait = offered.some((entry) => entry.seconds === wait) ? wait : offered.at(-1)?.seconds
   const noteOk = noteFits(note, people)
-  const priced = stock !== undefined && stock.priceUsd8 !== null
-  const formKey = [stock?.id, typed, group ? peopleTyped : '1', note, chosenWait, agreed].join('|')
-  const settled = exact !== null && exact.formKey === formKey ? exact.shares : null
-  const shares = settled ?? (terms.ok && priced ? sharesForUsdc(terms.each, stock.priceUsd8) : null)
+  const feedPriced = stock !== undefined && stock.priceUsd8 !== null
+  // The price depends on the stock, the amount and the head count only: a note, a wait or the tick never asks Moi again.
+  const priceKey = [stock?.id, typed, group ? peopleTyped : '1'].join('|')
+  const canPrice = stock !== undefined && termsOk && terms.ok && (stock.bnb !== true || feedPriced)
+  const priceNow = priced !== null && priced.key === priceKey ? priced.answer : null
+  const moved = movedKey === priceKey
   const locked = phase !== 'idle'
+
+  // A price check is for one form: an answer that comes back after the form changed is for a gift no longer on the page.
+  const liveKey = useRef(priceKey)
+  useEffect(() => {
+    liveKey.current = priceKey
+  })
+  const askPrice = useEffectEvent(async () => {
+    if (stock === undefined || !terms.ok) return
+    const asked = priceKey
+    setPricing(true)
+    let answer: GiftPrice
+    try {
+      // Pricing is the one part of the send engines this page needs before a wallet is connected, and the engines are a large download.
+      const { priceGift } = await import('@/lib/sendBuy.ts')
+      answer = await priceGift({ chainId: bnb ? 56 : 8453, token: getAddress(stock.token), people, total: terms.total })
+    } catch {
+      answer = { kind: 'refused', words: CHECK_BROKE }
+    }
+    if (liveKey.current === asked) setPriced({ key: asked, answer })
+    setPricing(false)
+  })
+  // The price runs on its own once the form has sat still for a moment, with no wallet needed. It reads the latest
+  // form through the effect event, so the timer restarts only when the form or the state around it changes.
+  useEffect(() => {
+    if (!shouldAutoCheck({ canCheck: canPrice, walletReady: true, busy: pricing || locked, key: priceKey, checkedKey: priced?.key ?? null, triedKey: null })) return undefined
+    const timer = setTimeout(() => void askPrice(), AUTO_CHECK_PAUSE_MS)
+    return () => clearTimeout(timer)
+  }, [canPrice, pricing, locked, priceKey, priced])
+  const priceAgain = (didMove: boolean) => {
+    setPriced(null)
+    setExact(null)
+    setMovedKey(didMove ? priceKey : null)
+  }
+
+  // The best figure known for one person, from the feed's price, to the server's price, to the vault itself.
+  const estimate: Readonly<{ label: 'About' | 'At least'; shares: string }> | null =
+    priceNow?.kind === 'priced'
+      ? { label: 'At least', shares: priceNow.sharesAtLeast }
+      : terms.ok && feedPriced
+        ? { label: 'About', shares: sharesForUsdc(terms.each, stock.priceUsd8) }
+        : null
+  const figure: Readonly<{ label: 'About' | 'At least' | 'Exactly'; shares: string }> | null =
+    phase === 'linked' && exact !== null && exact.key === priceKey ? { label: 'Exactly', shares: exact.shares } : estimate
+  const shares = figure?.shares ?? null
 
   const certificate: CertificateProps =
     stock === undefined
@@ -147,6 +202,7 @@ function Form() {
               </div>
               <p className="send-said">{CHAIN_CARDS.find((card) => card.chain === chain)?.said}</p>
               {shown.length > 0 ? (
+                <>
                 <fieldset className="send-stocks" key={chain}>
                   <legend className="sr-only">Stock</legend>
                   {shown.map((entry) => {
@@ -168,6 +224,8 @@ function Form() {
                     )
                   })}
                 </fieldset>
+                {chain === 'bnb' ? <p className="send-said">{BNB_NOT_SOLD_WORDS}</p> : null}
+                </>
               ) : (
                 <p className="send-alert" role="status">
                   {"This chain's stock list is not loading right now. It comes straight from the chain, so nothing is shown rather than a guess. It fills in by itself when the chain answers."}
@@ -209,7 +267,7 @@ function Form() {
                 : picked
                   ? 'You pay in USDC from your own wallet, at the market price of the moment.'
                   : 'You pay from your own wallet, at the market price of the moment.'
-              : (bnb ? BNB_TERMS_WORDS : TERMS_WORDS)[terms.problem]}
+              : TERMS_WORDS[terms.problem]}
           </p>
         </section>
 
@@ -221,11 +279,10 @@ function Form() {
             <button type="button" aria-pressed={!group} onClick={() => setGroup(false)}>
               One friend
             </button>
-            <button type="button" aria-pressed={group} disabled={bnb} onClick={() => setGroup(true)}>
+            <button type="button" aria-pressed={group} onClick={() => setGroup(true)}>
               A group
             </button>
           </div>
-          {bnb ? <p className="send-said">{BNB_NO_GROUP_WORDS}</p> : null}
           {group ? (
             <>
               <label className="send-people">
@@ -235,7 +292,7 @@ function Form() {
               <p className="send-said" role="status">
                 {!termsOk || !terms.ok
                   ? `One link for 2 to ${BASE_LIMITS.mostPeople} people. The amount above is shared between them.`
-                  : `Each person gets ${dollarsText(terms.each)}${shares === null ? '' : `, about ${shares} shares`}. One link opens for all of them, once each.`}
+                  : `Each person gets ${dollarsText(terms.each)}${estimate === null ? '' : `, ${estimate.label === 'About' ? 'about' : 'at least'} ${estimate.shares} shares`}. One link opens for all of them, once each.`}
               </p>
             </>
           ) : (
@@ -288,15 +345,7 @@ function Form() {
                   </label>
                 ))}
               </fieldset>
-              {!picked ? null : bnb ? (
-                <p className="send-said">
-                  {BNB_WAIT_WORDS.before}
-                  <Link href="/sent">{BNB_WAIT_WORDS.link}</Link>
-                  {BNB_WAIT_WORDS.after}
-                </p>
-              ) : (
-                <p className="send-said">If nobody opens the gift in that time, the shares come back to the wallet that sent them.</p>
-              )}
+              {!picked ? null : <p className="send-said">If nobody opens the gift in that time, the shares come back to the wallet that sent them.</p>}
             </>
           )}
         </section>
@@ -310,7 +359,7 @@ function Form() {
             <>
               <label className="send-declare" inert={locked} data-locked={locked ? 'true' : undefined}>
                 <input type="checkbox" checked={agreed} onChange={(event) => setAgreedOn(event.target.checked ? declared : null)} />
-                <span>{bnb ? BNB_DECLARATION : DECLARATION_V1}</span>
+                <span>{bnb ? BNB_DECLARATION_V1 : DECLARATION_V1}</span>
               </label>
               <SendWallet
                 stock={stock}
@@ -320,9 +369,13 @@ function Form() {
                 waitSeconds={chosenWait ?? wait}
                 agreed={agreed}
                 held={!noteOk ? NOTE_TOO_LONG : chosenWait === undefined ? noNewGiftsWords(serviceEnd) : undefined}
-                formKey={formKey}
+                priceKey={priceKey}
+                price={priceNow}
+                pricing={pricing}
+                moved={moved}
+                onPriceAgain={priceAgain}
                 onPhase={setPhase}
-                onExact={setExact}
+                onExact={(shares) => setExact({ key: priceKey, shares })}
               />
             </>
           ) : (
@@ -342,7 +395,7 @@ function Form() {
           </div>
           <div>
             <dt>{group ? 'Each person gets' : 'Your friend gets'}</dt>
-            <dd>{shares === null || stock === undefined ? 'Shown once there is a price' : `${settled === null ? 'About' : 'Exactly'} ${shares} shares of ${stock.name}`}</dd>
+            <dd>{figure === null || stock === undefined ? 'Shown once there is a price' : `${figure.label} ${figure.shares} shares of ${stock.name}`}</dd>
           </div>
           <div>
             <dt>Fee to open</dt>
@@ -352,10 +405,23 @@ function Form() {
         <p className="send-preview-said">
           {phase === 'linked'
             ? 'Sealed, and waiting for whoever holds the link.'
-            : settled === null
-              ? "The share count is today's price. The exact count is set when Moi checks the gift."
-              : 'This is the count the gift is set at. It holds until you send, or for a few minutes.'}
+            : priceNow?.kind === 'priced'
+              ? 'The gift holds at least this many. The purchase sets the exact count when you send.'
+              : "The share count is today's price. Moi checks the real price before your wallet opens."}
         </p>
+        {priceNow?.kind === 'refused' ? (
+          <p className="send-said send-preview-said" role="status">
+            {priceNow.words.text}
+            {priceNow.words.again ? (
+              <>
+                {' '}
+                <button type="button" className="send-link" onClick={() => priceAgain(false)}>
+                  Check again
+                </button>
+              </>
+            ) : null}
+          </p>
+        ) : null}
       </aside>
     </div>
   )

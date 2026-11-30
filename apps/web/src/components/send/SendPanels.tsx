@@ -1,6 +1,4 @@
-import { bnbStopWords, usdtText } from '@/lib/bnbSendWords.ts'
-import type { BnbStop } from '@/lib/bnbSendRun.ts'
-import { sharesText } from '@/lib/giftView.ts'
+import { BNB_PERMIT2_WORDS, usdtText } from '@/lib/bnbSendWords.ts'
 import type { SendStopped } from '@/lib/sendRun.ts'
 import { dollarsText } from '@/lib/sendTerms.ts'
 import { stopWords } from '@/lib/sendWords.ts'
@@ -8,56 +6,59 @@ import { stopWords } from '@/lib/sendWords.ts'
 /** Every stock a gift can hold counts shares with this many decimal places. */
 export const STOCK_DECIMALS = 8
 
-/** The token's own count of what the gift holds in all, what one person gets, and what stays with the sender. */
-export type ShareCounts = Readonly<{ gift: bigint; each: bigint; change: bigint }>
-
 /**
- * A gift the server has priced and this page has checked: what it will hold, what it costs, and the button
- * that sends it. The gift is set at the least the purchase can bring, so the figure shown is the figure sent.
+ * A gift Moi has priced and whose buyer's wallet holds enough: what it will hold at least, what it costs, and the
+ * button that sends it. The figure is the least the purchase can bring, so the gift never holds less than it says.
+ * The button waits for the declaration's tick, which gates Send and nothing else.
  */
-export function CheckedGift({
+export function CheckedBuy({
   name,
-  usdcIn,
+  total,
   people,
-  counts,
+  sharesAtLeast,
+  bnb,
   moved,
   busy,
+  agreed,
   onSend,
 }: {
   name: string
-  usdcIn: bigint
+  /** The gift's total in dollars, in millionths. */
+  total: bigint
   people: number
-  counts: ShareCounts
-  /** True when the gift was priced again as it was being sent and came out smaller than the sender had seen. */
+  sharesAtLeast: string
+  bnb: boolean
+  /** True when the price moved while the page was open and the gift was priced again at a smaller figure. */
   moved: boolean
   busy: boolean
+  agreed: boolean
   onSend: () => void
 }) {
-  const shares = (units: bigint) => sharesText(units, STOCK_DECIMALS)
+  const pays = bnb ? usdtText(dollarsText(total)) : `${dollarsText(total)} in USDC`
   return (
     <div className="send-checked">
       <p className="send-checked-title">{moved ? 'The price moved while this page was open. This is the gift now.' : 'This gift checks out.'}</p>
       <dl>
         <div>
           <dt>The gift holds</dt>
-          <dd>{people > 1 ? `${shares(counts.each)} shares of ${name} for each of ${people.toLocaleString('en-US')} people` : `${shares(counts.gift)} shares of ${name}`}</dd>
+          <dd>{people > 1 ? `at least ${sharesAtLeast} shares of ${name} for each of ${people.toLocaleString('en-US')} people` : `at least ${sharesAtLeast} shares of ${name}`}</dd>
         </div>
         <div>
           <dt>You pay</dt>
-          <dd>{dollarsText(usdcIn)} in USDC, and the network fee</dd>
-        </div>
-        <div>
-          <dt>Your wallet keeps</dt>
-          <dd>about {shares(counts.change)} shares, as change</dd>
+          <dd>{pays}, and the network fee if your wallet pays it</dd>
         </div>
       </dl>
       <p className="send-checked-said">
-        A purchase can come out a little under its quote. So the gift is set at the amount that is certain, and whatever is bought above that stays in your wallet.
+        A purchase can come out a little under the price shown, so this is the least the gift will hold. Everything the purchase buys goes into the gift.
       </p>
-      <button type="button" className="btn btn-gold" disabled={busy} onClick={onSend}>
-        Send this {dollarsText(usdcIn)} gift
+      <button type="button" className="btn btn-gold" disabled={busy || !agreed} onClick={onSend}>
+        Send this {dollarsText(total)} gift
       </button>
-      <p className="send-checked-said">Your wallet asks you to confirm. The gift&rsquo;s link is made in this browser, so keep this tab open until the link shows.</p>
+      <p className="send-checked-said">
+        Your wallet asks you twice: first a free signature that proves this wallet is yours, then the payment. The gift&rsquo;s link is made in this browser, so keep this tab open
+        until the link shows.
+      </p>
+      {bnb ? <p className="send-checked-said">{BNB_PERMIT2_WORDS}</p> : null}
     </div>
   )
 }
@@ -85,43 +86,12 @@ export function StoppedGift({ stop, name, feeCoin, onFinish, onBack }: { stop: S
   )
 }
 
-/**
- * A BNB Chain gift whose wallet holds what it needs. There is no server price to read here: the swap is quoted
- * when the sender sends, so the count is today's price and the gift holds whatever the swap delivers. Nothing
- * stays behind as change, because the vault takes exactly what arrived.
- */
-export function CheckedBnbGift({ name, total, shares, busy, onSend }: { name: string; total: bigint; shares: string; busy: boolean; onSend: () => void }) {
-  return (
-    <div className="send-checked">
-      <p className="send-checked-title">This gift checks out.</p>
-      <dl>
-        <div>
-          <dt>The gift holds</dt>
-          <dd>
-            about {shares} shares of {name}
-          </dd>
-        </div>
-        <div>
-          <dt>You pay</dt>
-          <dd>{usdtText(dollarsText(total))}, and the network fee</dd>
-        </div>
-      </dl>
-      <button type="button" className="btn btn-gold" disabled={busy} onClick={onSend}>
-        Send this {dollarsText(total)} gift
-      </button>
-      <p className="send-checked-said">The gift&rsquo;s link is made in this browser, so keep this tab open until the link shows.</p>
-    </div>
-  )
-}
-
-/** A BNB Chain gift that stopped before its link: the core's own message, then what the sender still holds when that is stock. */
-export function StoppedBnbGift({ stop, onBack }: { stop: BnbStop; onBack: () => void }) {
-  const words = bnbStopWords(stop)
+/** A new-vault gift that stopped before its link: the words for the stop, and the way back to the gift. */
+export function StoppedBuy({ words, onBack }: { words: string; onBack: () => void }) {
   return (
     <div className="send-stopped" role="alert">
       <p className="send-stopped-title">That stopped.</p>
-      <p>{words.happened}</p>
-      {words.holding === '' ? null : <p>{words.holding}</p>}
+      <p>{words}</p>
       <div className="send-stopped-actions">
         <button type="button" className="send-link" onClick={onBack}>
           Back to the gift

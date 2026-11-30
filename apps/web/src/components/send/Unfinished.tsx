@@ -122,7 +122,7 @@ export function Unfinished({
           if (line.kind === 'in_flight') {
             return (
               <li key={`flight-${index}`}>
-                <p>It has not shown up on the chain yet. If your wallet did send it, it appears here by itself, with its link.</p>
+                <p>It has not shown up on the chain yet. If the purchase went through, it appears here by itself, with its link.</p>
               </li>
             )
           }

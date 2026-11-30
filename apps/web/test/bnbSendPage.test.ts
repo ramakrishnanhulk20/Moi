@@ -1,29 +1,14 @@
 // Not covered here: the screens themselves, a real wallet, the BNB server or a live node. These tests prove the
 // pure parts of the BNB Chain send page: how BNB's stock list becomes the page's list (and how a token's price
-// becomes a share's), the BNB limits and every sentence the page adds, the words for each answer of the balance
-// check, the label and state of every step in the progress list, and what a stopped run tells the sender.
+// becomes a share's), the limits both chains share and every sentence the page adds, the words for each answer of
+// the balance check, the label of every step in the progress list, and that the old BNB send is gone from the words.
 import { describe, expect, it } from 'vitest'
 import { LEAST_GAS_BNB, bnbAfford, type BnbAffordance, type BnbBalances } from '../src/lib/bnbAfford.ts'
-import type { BnbStep } from '../src/lib/bnbSendRun.ts'
+import type { BnbBuyRow } from '../src/lib/bnbBuyRun.ts'
 import * as words from '../src/lib/bnbSendWords.ts'
-import {
-  BNB_AFFORD_WORDS,
-  BNB_GUIDE_LINES,
-  BNB_RECOVERY_WORDS,
-  BNB_TERMS_WORDS,
-  BNB_UPGRADE_WORDS,
-  applyBnbStep,
-  bnbHoldsWords,
-  bnbRowLabel,
-  bnbStopWords,
-  boughtStockHeld,
-  failBnbSheet,
-  markBnbSent,
-  newBnbBatchSheet,
-  newBnbSheet,
-  type BnbSheet,
-} from '../src/lib/bnbSendWords.ts'
-import { BNB_LIMITS, BASE_LIMITS, WAITS, checkBnbTerms, checkTerms, waitsWithin } from '../src/lib/sendTerms.ts'
+import { BNB_AFFORD_WORDS, BNB_GUIDE_LINES, BNB_NOT_SOLD_WORDS, BNB_PERMIT2_WORDS, BNB_RECOVERY_WORDS, BNB_UPGRADE_WORDS, bnbBuyRowLabel } from '../src/lib/bnbSendWords.ts'
+import * as terms from '../src/lib/sendTerms.ts'
+import { BASE_LIMITS, WAITS, checkTerms, waitsWithin } from '../src/lib/sendTerms.ts'
 import { TERMS_WORDS } from '../src/lib/sendWords.ts'
 import { BNB_CHAIN, STOCK_SOURCES, pricePerShare8, readStockReply, sortStocks, type StockChoice, type StockSource } from '../src/lib/stockFeed.ts'
 
@@ -149,29 +134,28 @@ describe('the BNB Chain stock list', () => {
   })
 })
 
-describe('the limits and words of each chain', () => {
-  it('holds a BNB gift to $1 up to $100, for one friend', () => {
-    expect(BNB_LIMITS).toEqual({ least: 1_000_000n, most: 100_000_000n })
-    expect(checkBnbTerms(undefined)).toEqual({ ok: false, problem: 'no_amount' })
-    expect(checkBnbTerms(0n)).toEqual({ ok: false, problem: 'too_little' })
-    expect(checkBnbTerms(999_999n)).toEqual({ ok: false, problem: 'too_little' })
-    expect(checkBnbTerms(1_000_000n)).toEqual({ ok: true, total: 1_000_000n, people: 1, each: 1_000_000n })
-    expect(checkBnbTerms(100_000_000n)).toEqual({ ok: true, total: 100_000_000n, people: 1, each: 100_000_000n })
-    expect(checkBnbTerms(100_000_001n)).toEqual({ ok: false, problem: 'over_friend_limit' })
-    expect(checkBnbTerms(1_000_000_000n)).toEqual({ ok: false, problem: 'over_friend_limit' })
-  })
-
-  it('says the BNB limit in BNB words, and keeps every other sentence the same as Base', () => {
-    expect(BNB_TERMS_WORDS.over_friend_limit).toBe('You can pay up to $100 for a gift on BNB Chain.')
-    expect(BNB_TERMS_WORDS.no_amount).toBe(TERMS_WORDS.no_amount)
-    expect(BNB_TERMS_WORDS.too_little).toBe(TERMS_WORDS.too_little)
-  })
-
-  it('leaves Base exactly as it was: its limits, its sentence and its drops', () => {
+describe('the limits and words both chains share', () => {
+  it('holds a gift on either chain to $1 up to $100 for one friend, and $1,000 for a drop of 2 to 500 people', () => {
     expect(BASE_LIMITS).toMatchObject({ least: 1_000_000n, friendMost: 100_000_000n, dropMost: 1_000_000_000n, mostPeople: 500 })
-    expect(TERMS_WORDS.over_friend_limit).toBe('You can pay up to $100 for a gift to one friend.')
+    expect(checkTerms(undefined, 1)).toEqual({ ok: false, problem: 'no_amount' })
+    expect(checkTerms(999_999n, 1)).toEqual({ ok: false, problem: 'too_little' })
+    expect(checkTerms(1_000_000n, 1)).toEqual({ ok: true, total: 1_000_000n, people: 1, each: 1_000_000n })
+    expect(checkTerms(100_000_000n, 1)).toEqual({ ok: true, total: 100_000_000n, people: 1, each: 100_000_000n })
     expect(checkTerms(100_000_001n, 1)).toEqual({ ok: false, problem: 'over_friend_limit' })
     expect(checkTerms(500_000_000n, 10)).toMatchObject({ ok: true, people: 10, each: 50_000_000n })
+    expect(checkTerms(1_000_000_001n, 10)).toEqual({ ok: false, problem: 'over_drop_limit' })
+    expect(checkTerms(5_000_000n, 6)).toEqual({ ok: false, problem: 'too_little_each' })
+    expect(checkTerms(5_000_000n, 501)).toEqual({ ok: false, problem: 'bad_people' })
+  })
+
+  it('says the over-limit for one friend in one sentence for both chains', () => {
+    expect(TERMS_WORDS.over_friend_limit).toBe('You can pay up to $100 for a gift to one friend.')
+    expect(TERMS_WORDS.over_friend_limit).not.toMatch(/BNB/)
+  })
+
+  it('no longer has a limit or a check of its own for BNB Chain', () => {
+    for (const name of ['BNB_LIMITS', 'checkBnbTerms']) expect(Object.keys(terms)).not.toContain(name)
+    for (const name of ['BNB_TERMS_WORDS', 'BNB_NO_GROUP_WORDS']) expect(Object.keys(words)).not.toContain(name)
   })
 
   it('offers all four waits on a vault with no service end, each a whole number of days from 1 to 90', () => {
@@ -184,10 +168,10 @@ describe('the limits and words of each chain', () => {
 describe('the sentences the page adds for BNB Chain', () => {
   it('says each line word for word', () => {
     expect(words.BNB_PAYS_WORDS).toBe('You pay in USDT from your own wallet, at the market price of the moment.')
-    expect(words.BNB_NO_GROUP_WORDS).toBe('Group gifts, called drops, are on Base only for now.')
     expect(words.BNB_NO_PRICE_WORDS).toBe('No price right now')
     expect(words.BNB_WALLET_WORDS).toBe('The wallet that pays. It needs USDT on BNB Chain for the gift and a little BNB for the network fee.')
-    expect(words.BNB_SEND_WORDS).toBe('Send it')
+    expect(BNB_NOT_SOLD_WORDS).toBe('SPYB and QQQB are not on this list yet: Moi buys a stock only when it has a second price to check Binance against.')
+    expect(words.BNB_CHECKING_WORDS).toBe('Moi is getting the price for this gift and checking your wallet holds enough USDT. Nothing is spent by checking.')
     expect(words.usdtText('$25')).toBe('$25 in USDT')
   })
 
@@ -222,17 +206,11 @@ describe('the sentences the page adds for BNB Chain', () => {
     expect(first?.text.split('metamask.io')).toHaveLength(2)
   })
 
-  it('writes the card line without ever saying the gift comes back by itself', () => {
-    const line = bnbHoldsWords('0.0346 shares of NVIDIA Corp', 'Friday 25 December 2026')
-    const sentence = `${line.before}${line.link}${line.after}`
-    expect(sentence).toBe('It holds 0.0346 shares of NVIDIA Corp. If nobody opens it by Friday 25 December 2026, you can take it back from Your gifts.')
-    expect(sentence).not.toMatch(/by itself/i)
-  })
-
-  it('tells a BNB sender where to take the shares back, and a Base passkey wallet that it works on Base only', () => {
-    const wait = words.BNB_WAIT_WORDS
-    expect(`${wait.before}${wait.link}${wait.after}`).toBe('If nobody opens the gift in that time, you can take the shares back from Your gifts.')
+  it('tells a Base passkey wallet that it works on Base only, and a BNB sender what Permit2 is before Send', () => {
     expect(words.BNB_BASE_ONLY_WORDS).toBe('This wallet works on Base only. Use another wallet for BNB Chain.')
+    expect(BNB_PERMIT2_WORDS).toBe(
+      "If your wallet cannot pay in one step, it first asks you to let Permit2, a payment contract many apps use, spend exactly this gift's USDT. That costs a little BNB. Then the payment is a free signature, and Moi sends the purchase for you.",
+    )
   })
 
   it('has no em-dash and no promise of a return by itself anywhere in its sentences', () => {
@@ -281,186 +259,46 @@ describe('the answers of the balance check', () => {
   })
 })
 
-describe('the progress list', () => {
+describe('the progress list of a BNB Chain purchase', () => {
   const naming = { name: 'NVIDIA Corp', dollars: '$25' }
-  const label = (id: Parameters<typeof bnbRowLabel>[0]['id']) => bnbRowLabel({ id }, naming)
-  const tx = { to: '0x0000000000000000000000000000000000000001', data: '0x', value: 0n } as const
-  const fee = { symbol: 'USDT', amount: '0.05' }
-  const pending = { senderAddress: '0x0000000000000000000000000000000000000001', claimKey: '0x01', sealedNote: '0x', createdAt: 1, landsBefore: 2 } as const
-  const steps = {
-    quote: { kind: 'quote' },
-    approveUsdt: { kind: 'approve-usdt', tx, allow: { amount: '25', symbol: 'USDT' } },
-    swap: { kind: 'swap', tx },
-    approveVault: { kind: 'approve-vault', tx, allow: { amount: '0.13793103448275862', symbol: 'NVDAon' } },
-    keyPending: { kind: 'key-pending', pending },
-    create: { kind: 'create', tx },
-    linkReady: { kind: 'link-ready', giftId: 14n, link: 'https://moi.example/g/14#key' },
-    // The core still has these steps in its type. A run never reaches them, and the list must ignore them.
-    pay: { kind: 'wrap', stage: 'pay', fee },
-    permit2: { kind: 'approve-permit2', tx, allow: { amount: '0.05', symbol: 'USDT' } },
-    settling: { kind: 'wrap', stage: 'settling', fee },
-    done: { kind: 'done', giftId: 14n, link: 'https://moi.example/g/14#key', wrapTxHash: '0x01' },
-    batch: { kind: 'batch', calls: [{ to: tx.to, data: '0x', value: 0n }], allow: [fee] },
-    batchQuote: { kind: 'batch-quote' },
-    batchSent: { kind: 'batch-sent', id: '0xbatch' },
-    separate: { kind: 'separate-steps' },
-  } as const satisfies Record<string, BnbStep>
 
-  const play = (sheet: BnbSheet, ...played: BnbStep[]) => played.reduce(applyBnbStep, sheet)
-  const states = (sheet: BnbSheet) => sheet.rows.map((entry) => `${entry.id}:${entry.state}`)
-  const toLink = [steps.quote, steps.swap, steps.approveVault, steps.keyPending, steps.create, steps.linkReady]
-
-  it('names every line as the sender reads it', () => {
-    expect(label('quote')).toBe('Pricing the gift')
-    expect(label('approve-usdt')).toBe('Let the swap use $25 of USDT')
-    expect(label('swap')).toBe('Buy NVIDIA Corp')
-    expect(label('approve-vault')).toBe('Let the vault take the shares')
-    expect(label('create')).toBe('Lock the gift in the vault')
-    expect(label('together')).toBe('Buy NVIDIA Corp and lock the gift')
-    expect(label('read')).toBe('Read the gift back and make its link')
-  })
-
-  it('starts a one-step gift with the price, the one wallet line and the read-back, all waiting', () => {
-    expect(states(newBnbBatchSheet())).toEqual(['quote:waiting', 'together:waiting', 'read:waiting'])
-    expect(newBnbBatchSheet().current).toBeNull()
-    expect(newBnbBatchSheet().rows.every((entry) => entry.hash === null && entry.allow === null)).toBe(true)
-  })
-
-  it('turns the list into the one-step list when the batch path starts pricing, and puts the wallet line in the wallet at the batch step', () => {
-    const pricing = play(newBnbSheet(), steps.batchQuote)
-    expect(states(pricing)).toEqual(['quote:working', 'together:waiting', 'read:waiting'])
-    expect(pricing.current).toBe('quote')
-    const keyed = play(pricing, steps.keyPending)
-    expect(states(keyed)).toEqual(['quote:done', 'together:waiting', 'read:waiting'])
-    expect(keyed.current).toBeNull()
-    const sheet = play(keyed, steps.batch)
-    expect(states(sheet)).toEqual(['quote:done', 'together:in_wallet', 'read:waiting'])
-    expect(sheet.current).toBe('together')
-    expect(sheet.rows.every((entry) => entry.allow === null && entry.hash === null)).toBe(true)
-    expect(play(newBnbSheet(), steps.batch).rows.map((entry) => entry.id)).toEqual(['quote', 'together', 'read'])
-  })
-
-  it('puts the wallet line on its way to the chain when the wallet has the batch, with no hash to link', () => {
-    const sheet = play(newBnbSheet(), steps.batchQuote, steps.keyPending, steps.batch, steps.batchSent)
-    expect(states(sheet)).toEqual(['quote:done', 'together:confirming', 'read:waiting'])
-    expect(sheet.rows.find((entry) => entry.id === 'together')?.hash).toBeNull()
-    expect(sheet.current).toBe('together')
-  })
-
-  it('finishes the wallet line when the link is ready, and marks it failed when a one-step run stops', () => {
-    const sent = play(newBnbSheet(), steps.batchQuote, steps.keyPending, steps.batch, steps.batchSent)
-    expect(states(play(sent, steps.linkReady))).toEqual(['quote:done', 'together:done', 'read:waiting'])
-    expect(states(failBnbSheet(sent))).toEqual(['quote:done', 'together:failed', 'read:waiting'])
-    const asking = play(newBnbSheet(), steps.batchQuote, steps.keyPending, steps.batch)
-    expect(states(failBnbSheet(asking))).toEqual(['quote:done', 'together:failed', 'read:waiting'])
-  })
-
-  it('starts the plain list again when the run goes on in separate steps, wherever the one-step list had got to', () => {
-    for (const reached of [[steps.batchQuote], [steps.batchQuote, steps.keyPending], [steps.batchQuote, steps.keyPending, steps.batch]]) {
-      const back = play(play(newBnbSheet(), ...reached), steps.separate)
-      expect(states(back)).toEqual(['quote:waiting', 'swap:waiting', 'approve-vault:waiting', 'create:waiting'])
-      expect(back.current).toBeNull()
-      expect(states(play(back, steps.quote, steps.swap))).toEqual(['quote:done', 'swap:in_wallet', 'approve-vault:waiting', 'create:waiting'])
+  it('names every line as the sender reads it, the lines both chains share as on Base', () => {
+    const labels: Record<BnbBuyRow, string> = {
+      allow_permit2: 'Let Permit2 spend exactly $25 of USDT',
+      prove: 'Prove this wallet is yours (a free signature)',
+      price: "Get Moi's price and check it",
+      together: 'Buy NVIDIA Corp and seal the gift',
+      buy: 'Buy NVIDIA Corp and seal the gift',
+      sign_payment: 'Sign the $25 USDT payment (free)',
+      relay: 'Moi sends the purchase and pays its fee',
+      allow_vault: 'Allow $25 of USDT for the purchase',
+      read: 'Read the gift back and make its link',
     }
+    for (const [id, label] of Object.entries(labels)) expect(bnbBuyRowLabel(id as BnbBuyRow, naming)).toBe(label)
   })
 
-  it('leaves the plain list as it was for every plain step, so a wallet that does not batch sees no change', () => {
-    expect(states(play(newBnbSheet(), ...toLink))).toEqual(['quote:done', 'swap:done', 'approve-vault:done', 'create:done'])
-    expect(play(newBnbSheet(), steps.quote, steps.swap).rows.map((entry) => entry.id)).toEqual(['quote', 'swap', 'approve-vault', 'create'])
-  })
-
-  it('starts with the four lines every gift needs, all waiting', () => {
-    expect(states(newBnbSheet())).toEqual(['quote:waiting', 'swap:waiting', 'approve-vault:waiting', 'create:waiting'])
-  })
-
-  it('moves a line to the wallet as the core asks for it, and ends the line before it', () => {
-    let sheet = play(newBnbSheet(), steps.quote)
-    expect(states(sheet)).toEqual(['quote:working', 'swap:waiting', 'approve-vault:waiting', 'create:waiting'])
-    sheet = play(sheet, steps.swap)
-    expect(states(sheet)).toEqual(['quote:done', 'swap:in_wallet', 'approve-vault:waiting', 'create:waiting'])
-    expect(sheet.current).toBe('swap')
-  })
-
-  it('adds the USDT approval ahead of the swap only when the core asks for it', () => {
-    const sheet = play(newBnbSheet(), steps.quote, steps.approveUsdt)
-    expect(states(sheet)).toEqual(['quote:done', 'approve-usdt:in_wallet', 'swap:waiting', 'approve-vault:waiting', 'create:waiting'])
-  })
-
-  it('draws no line for the saved key or the ready link, and ends the line before them', () => {
-    const sheet = play(newBnbSheet(), steps.quote, steps.swap, steps.approveVault, steps.keyPending)
-    expect(states(sheet)).toEqual(['quote:done', 'swap:done', 'approve-vault:done', 'create:waiting'])
-    expect(sheet.current).toBeNull()
-    const later = play(sheet, steps.create, steps.linkReady)
-    expect(states(later)).toEqual(['quote:done', 'swap:done', 'approve-vault:done', 'create:done'])
-  })
-
-  it('draws no line for the core\'s wrap steps, and leaves the list exactly as it was', () => {
-    const linked = play(newBnbSheet(), ...toLink)
-    expect(states(linked)).toEqual(['quote:done', 'swap:done', 'approve-vault:done', 'create:done'])
-    for (const step of [steps.pay, steps.permit2, steps.settling]) expect(applyBnbStep(linked, step)).toBe(linked)
-    const after = play(linked, steps.pay, steps.permit2, steps.settling, steps.done)
-    expect(states(after)).toEqual(states(linked))
-    expect(after.rows.map((entry) => entry.id)).not.toContain('wrap')
-    expect(after.rows.map((entry) => entry.id)).not.toContain('approve-permit2')
-  })
-
-  it('shows the transaction as on its way, with its hash, once the wallet has sent it', () => {
-    const sheet = markBnbSent(play(newBnbSheet(), steps.quote, steps.swap), '0xabc')
-    expect(sheet.rows.find((entry) => entry.id === 'swap')).toMatchObject({ state: 'confirming', hash: '0xabc' })
-    expect(sheet.rows.find((entry) => entry.id === 'quote')?.hash).toBeNull()
-  })
-
-  it('keeps the exact amount an approval asks the wallet to allow, on the two approval lines only', () => {
-    const asked = (sheet: BnbSheet, id: string) => sheet.rows.find((entry) => entry.id === id)?.allow
-    const usdt = play(newBnbSheet(), steps.quote, steps.approveUsdt)
-    expect(asked(usdt, 'approve-usdt')).toEqual({ amount: '25', symbol: 'USDT' })
-    const vault = play(newBnbSheet(), steps.quote, steps.swap, steps.approveVault)
-    expect(asked(vault, 'approve-vault')).toEqual({ amount: '0.13793103448275862', symbol: 'NVDAon' })
-    const withAllow = (sheet: BnbSheet) => sheet.rows.filter((entry) => entry.allow !== null).map((entry) => entry.id)
-    expect(withAllow(usdt)).toEqual(['approve-usdt'])
-    expect(withAllow(vault)).toEqual(['approve-vault'])
-    expect(newBnbSheet().rows.every((entry) => entry.allow === null)).toBe(true)
-    expect(play(newBnbSheet(), steps.quote, steps.swap).rows.every((entry) => entry.allow === null)).toBe(true)
-  })
-
-  it('keeps that amount once the transaction is on its way and once the line is done', () => {
-    const sent = markBnbSent(play(newBnbSheet(), steps.quote, steps.swap, steps.approveVault), '0xabc')
-    expect(sent.rows.find((entry) => entry.id === 'approve-vault')).toMatchObject({ state: 'confirming', hash: '0xabc', allow: { amount: '0.13793103448275862', symbol: 'NVDAon' } })
-    const onward = play(sent, steps.keyPending)
-    expect(onward.rows.find((entry) => entry.id === 'approve-vault')).toMatchObject({ state: 'done', allow: { amount: '0.13793103448275862', symbol: 'NVDAon' } })
-  })
-
-  it('marks the line being worked on as failed when the run stops, or the next waiting one', () => {
-    const midway = play(newBnbSheet(), steps.quote, steps.swap, steps.approveVault)
-    expect(states(failBnbSheet(midway))).toEqual(['quote:done', 'swap:done', 'approve-vault:failed', 'create:waiting'])
-    const afterKey = play(midway, steps.keyPending)
-    expect(states(failBnbSheet(afterKey))).toEqual(['quote:done', 'swap:done', 'approve-vault:done', 'create:failed'])
-    expect(states(failBnbSheet(newBnbSheet()))[0]).toBe('quote:failed')
+  it('has no row name from the old BNB send left in the words', () => {
+    const gone = [
+      'BnbRowId',
+      'BNB_SEND_WORDS',
+      'BNB_WAIT_WORDS',
+      'BNB_NOTHING_LOST',
+      'bnbRowLabel',
+      'newBnbSheet',
+      'newBnbBatchSheet',
+      'applyBnbStep',
+      'markBnbSent',
+      'failBnbSheet',
+      'boughtStockHeld',
+      'bnbStopWords',
+      'bnbHoldsWords',
+    ]
+    for (const name of gone) expect(Object.keys(words)).not.toContain(name)
   })
 })
 
-describe('a run that stopped', () => {
-  // The core's own sentences for what the sender holds, as it words them at each point of a send.
-  const NOTHING = 'Nothing was spent.'
-  const ROUTER = 'Your 5 USDT is still in your wallet. The trading router may spend exactly that amount of it.'
-  const BOUGHT = 'The 0.0346 NVDAB you bought is in your wallet 0x34F7a661160780Ce1346e6D7B96D2bE244590899. No gift was made.'
-  const VAULT_MAY = 'The 0.0346 NVDAB you bought is in your wallet 0x34F7a661160780Ce1346e6D7B96D2bE244590899. The Moi vault may take exactly that amount, and no gift was made.'
-  const LOCKED = 'Gift 14 holds your 0.0346 NVDAB in the Moi vault. As its sender you can take it back after it expires on 2026-12-25.'
-  const NOTHING_PAID = 'Nothing was paid.'
-
-  it('says the stock is still in the wallet only once the stock was bought', () => {
-    for (const stillHeld of [BOUGHT, VAULT_MAY]) expect(boughtStockHeld({ stillHeld })).toBe(true)
-    for (const stillHeld of [NOTHING, ROUTER, LOCKED, NOTHING_PAID, '']) expect(boughtStockHeld({ stillHeld })).toBe(false)
-  })
-
-  it('shows the core message, and adds what is held only when stock was bought', () => {
-    const swapShort = { code: 'swap_short', message: 'The trade delivered 0.03 NVDAB, below its minimum.', stillHeld: BOUGHT } as const
-    expect(bnbStopWords(swapShort)).toEqual({ happened: 'The trade delivered 0.03 NVDAB, below its minimum.', holding: 'Nothing was lost: what you bought is still in your wallet.' })
-    const declined = { code: 'declined', message: 'You declined it in your wallet.', stillHeld: NOTHING } as const
-    expect(bnbStopWords(declined)).toEqual({ happened: 'You declined it in your wallet.', holding: '' })
-  })
-
-  it('says each answer for a saved key in the words it was given', () => {
+describe('a saved key whose gift did not finish', () => {
+  it('says each answer for an old BNB key in the words it was given', () => {
     expect(BNB_RECOVERY_WORDS).toEqual({
       in_flight: 'Still on its way. Look again in a minute.',
       quiet: 'No gift was made yet. Look again in a few minutes.',

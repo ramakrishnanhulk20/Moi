@@ -582,6 +582,16 @@
   line-height: 1.5;
 }
 
+/* A "Check again" link inside the wine panel reads light on the dark ground. */
+.send-preview-said .send-link {
+  color: var(--ink);
+  text-decoration-color: var(--gold);
+}
+
+.send-preview-said .send-link:hover {
+  color: var(--gold);
+}
+
 /* Tablet and phone: one column, the preview under the form. */
 @media (max-width: 1023px) {
   .send {

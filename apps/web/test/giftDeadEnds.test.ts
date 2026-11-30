@@ -1,7 +1,7 @@
 // Not covered here: a click, the chain reads behind each page, or how any of it looks. These tests prove the words
 // and decisions that fix the dead ends of the gift pages and the sent list: which chains the FAQ names, the wait the
 // safeguards card states, how a link's key is told "not there" from "cut short", how a pasted key is refused, what
-// a sent row says when the chain answers with no gift of the sender's, and the one link the BNB card keeps.
+// a sent row says when the chain answers with no gift of the sender's, and the card of a gift in the new BNB Chain vault.
 import type { Gift as BnbGift } from '@moi/bnb/vault'
 import { claimKeyFragment } from '@moi/base/link'
 import { createElement } from 'react'
@@ -14,7 +14,7 @@ import { LinkCard } from '../src/components/send/LinkCard.tsx'
 import { NOT_FROM_THIS_WALLET, OLD_SITE_ENDED, SentRow } from '../src/components/sent/SentRow.tsx'
 import { BNB_VAULT } from '../src/lib/bnbChain.ts'
 import { bnbKeyFor, bnbKeyIsCutShort, forgetBnbKey, readBnbFragment, takeBnbKeyIn } from '../src/lib/bnbLinkKey.ts'
-import { readPastedLink } from '../src/lib/giftLink.ts'
+import { readPastedLink, vaultGiftPath } from '../src/lib/giftLink.ts'
 import { listSent, type SentGift } from '../src/lib/sentGifts.ts'
 import type { ChainReading } from '../src/lib/sentRead.ts'
 import { currentVaultOn, VAULTS } from '../src/lib/vaults.ts'
@@ -25,6 +25,7 @@ vi.mock('@/lib/bnbLink.ts', () => import('../src/lib/bnbLink.ts'))
 vi.mock('@/lib/bnbSendWords.ts', () => import('../src/lib/bnbSendWords.ts'))
 vi.mock('@/lib/claimRequest.ts', () => import('../src/lib/claimRequest.ts'))
 vi.mock('@/lib/claimWords.ts', () => import('../src/lib/claimWords.ts'))
+vi.mock('@/lib/giftLink.ts', () => import('../src/lib/giftLink.ts'))
 vi.mock('@/lib/giftRead.ts', () => import('../src/lib/giftRead.ts'))
 vi.mock('@/lib/giftView.ts', () => import('../src/lib/giftView.ts'))
 vi.mock('@/lib/sendChain.ts', () => import('../src/lib/sendChain.ts'))
@@ -404,17 +405,41 @@ describe('a version 3 row whose chain answered with no gift from this wallet', (
   })
 })
 
-describe('the card of a BNB Chain gift that is ready', () => {
-  const card = (kept: boolean) =>
-    renderToStaticMarkup(createElement(LinkCard, { target: { kind: 'bnb', giftId: 14n, link: 'https://moi.example/g/bnb/14#key', name: 'NVIDIA' }, kept, people: 1, chain: 'BNB Chain', onAgain: () => undefined }))
+describe('the card of a gift in the new BNB Chain vault that is ready', () => {
+  const vault = currentVaultOn(56)?.address ?? OTHER
+  const hold = { shares: '0.0346', label: 'NVIDIA (NVDAB)', expiry: Number(EXPIRY) }
+  const card = (kept: boolean, held: typeof hold | null = null, people = 1) =>
+    renderToStaticMarkup(
+      createElement(LinkCard, {
+        target: { kind: 'vault', chainId: 56, vault, giftId: 14n, link: `https://moi.example${vaultGiftPath(56, vault, 14n)}#key`, hold: held },
+        kept,
+        people,
+        chain: 'BNB Chain',
+        onAgain: () => undefined,
+      }),
+    )
+  const until = new Intl.DateTimeFormat(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(Number(EXPIRY) * 1000))
+
+  it('names the gift and its chain, and hides the key in the box until the sender asks to see it', () => {
+    const html = card(true)
+    expect(html).toContain('Gift 14 on BNB Chain')
+    expect(html).toContain(`${vaultGiftPath(56, vault, 14n)}#`)
+    expect(html).not.toContain('#key')
+  })
 
   it('links to the sent list once, in the one line that says where the link is kept', () => {
     const html = card(true)
     expect(html.match(/href="\/sent"/g)).toHaveLength(1)
-    expect(html).toContain('The link is also kept in this browser, under <a href="/sent">your gifts</a>, where you can copy it again, or take the gift back once it runs out.')
+    expect(html).toContain('The link is also kept in this browser, under <a href="/sent">your gifts</a>, where you can copy it again or take the gift back.')
   })
 
   it('links nowhere when the browser would not keep the link', () => {
     expect(card(false)).not.toContain('href="/sent"')
+  })
+
+  it('says nothing of what it holds until the vault has been read, then says it and that the rest comes back by itself', () => {
+    expect(card(true)).not.toContain('It holds')
+    expect(card(true, hold)).toContain(`It holds 0.0346 shares of NVIDIA (NVDAB). If nobody opens it by ${until}, what is left comes back to your wallet by itself.`)
+    expect(card(true, hold, 3)).toContain('It holds 0.0346 shares of NVIDIA (NVDAB) for each person.')
   })
 })
