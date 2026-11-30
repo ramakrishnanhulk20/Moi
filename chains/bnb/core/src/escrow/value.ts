@@ -165,10 +165,11 @@ const MEMO_LIMIT = 4_096
 /**
  * The gift's value at its creation block (V3-C47, Q5), as the shared gate reads it: priced from GiftBought.amountIn
  * for a purchase; 'refuse' with detail 'created_without_purchase' for a createGift gift; 'refuse' with
- * 'not_this_vault' for a reference to any other chain or vault. The gift handed in must be the one the vault
- * recorded (token, sender, claim key and slots as GiftCreated logged them), or this throws. A failed read throws
- * and is never remembered, so the gate refuses 'price_unavailable' and a retry reads again. Readings are
- * remembered per gift, at most 4,096, and one search runs per gift however many claims arrive at once.
+ * 'not_this_vault' for a reference to any other chain or vault. Both refusals are permanent, since neither a past
+ * block nor a reference can change. The gift handed in must be the one the vault recorded (token, sender, claim
+ * key and slots as GiftCreated logged them), or this throws. A failed read throws and is never remembered, so the
+ * gate refuses 'price_unavailable' and a retry reads again. Readings are remembered per gift, at most 4,096, and
+ * one search runs per gift however many claims arrive at once.
  * Not covered: a node that lies about old state or logs; `history` is trusted like the main node.
  */
 export function bnbValueAtCreation(deps: ValueDeps): (gift: EscrowGift, ref: GiftRef) => Promise<GiftValueReading> {
@@ -187,12 +188,14 @@ export function bnbValueAtCreation(deps: ValueDeps): (gift: EscrowGift, ref: Gif
       isAddressEqual(logged.claimKey, gift.claimKey) &&
       logged.slots === gift.slots
     if (!same) throw new Error(`Gift ${giftId} does not match the gift the vault recorded.`)
-    if (bought === undefined) return Object.freeze({ kind: 'refuse', detail: 'created_without_purchase' })
+    if (bought === undefined) return Object.freeze({ kind: 'refuse', detail: 'created_without_purchase', permanent: true })
     return purchaseValue(bought.args.amountIn, logged.slots)
   }
 
   return async (gift, ref) => {
-    if (ref?.chainId !== CHAIN_ID || parseAddress(ref.vault) !== vault) return Object.freeze({ kind: 'refuse', detail: 'not_this_vault' })
+    if (ref?.chainId !== CHAIN_ID || parseAddress(ref.vault) !== vault) {
+      return Object.freeze({ kind: 'refuse', detail: 'not_this_vault', permanent: true })
+    }
     const giftId = ref.giftId
     const key = `${giftId}:${String(gift?.claimKey).toLowerCase()}`
     const known = memo.get(key)

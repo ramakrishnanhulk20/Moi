@@ -165,7 +165,7 @@ describe('handleDeclineRequest', () => {
   })
 
   it('gas_not_sponsored: a gift with no value, such as a BNB createGift gift (Q5); store_unavailable when the cache cannot say', async () => {
-    const unpriced = bnbWorld({}, { value: { kind: 'refuse', detail: 'no_price_source' } })
+    const unpriced = bnbWorld({}, { value: { kind: 'refuse', detail: 'no_price_source', permanent: true } })
     expect(await run(unpriced, await declineRequest(unpriced))).toEqual(refused('gas_not_sponsored'))
     expect(logsOf(unpriced)[0]).toMatchObject({ detail: 'no_price_source' })
     const unsure = world({}, { value: { kind: 'store_unavailable', detail: 'verdict_read' } })

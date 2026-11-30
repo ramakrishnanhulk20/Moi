@@ -79,11 +79,12 @@ export type TokenWatch = Readonly<{ checkToken: (token: Address, block: ChainBlo
 /**
  * A gift's value at its creation block, in dollars with 8 decimals and integers rounding down (V3-C47, Q5): a
  * purchase is the stablecoin it spent (GiftBought.amountIn); a Base createGift gift is priced by Chainlink; a BNB
- * createGift gift is 'refuse' until a price source exists. The shape of @moi/base cachedGiftValue.
+ * createGift gift is 'refuse' until a price source exists. The shape of @moi/base cachedGiftValue. A refusal is
+ * `permanent` when no later reading of the same gift can answer differently, so the keeper may stop asking.
  */
 export type GiftValueReading =
   | Readonly<{ kind: 'priced'; perSlotUsd8: bigint; totalUsd8: bigint }>
-  | Readonly<{ kind: 'refuse'; detail: string }>
+  | Readonly<{ kind: 'refuse'; detail: string; permanent: boolean }>
   | Readonly<{ kind: 'store_unavailable'; detail: string }>
 
 export type GiftRef = Readonly<{ chainId: number; vault: Address; giftId: bigint }>

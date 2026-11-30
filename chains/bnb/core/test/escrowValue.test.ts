@@ -253,7 +253,7 @@ describe('bnbValueAtCreation', () => {
     const node = historyNode(createdAt(9n, BLOCK), [createdLog(9n, BLOCK), boughtLog(8n, BLOCK, 5n * DOLLAR, { tx: TX_B })])
     const value = bnbValueAtCreation({ history: node.client, vault: VAULT })
     const reading = await value(giftOf(), ref(9n))
-    expect(reading).toEqual({ kind: 'refuse', detail: 'created_without_purchase' })
+    expect(reading).toEqual({ kind: 'refuse', detail: 'created_without_purchase', permanent: true })
     expect(capsDecision(1, reading)).toEqual({ allowed: false, reason: 'malformed_value' })
   })
 
@@ -262,6 +262,7 @@ describe('bnbValueAtCreation', () => {
     expect(await bnbValueAtCreation({ history: node.client, vault: VAULT })(giftOf(), ref(9n))).toEqual({
       kind: 'refuse',
       detail: 'created_without_purchase',
+      permanent: true,
     })
   })
 
@@ -283,7 +284,7 @@ describe('bnbValueAtCreation', () => {
     const node = historyNode(() => 1n)
     const value = bnbValueAtCreation({ history: node.client, vault: VAULT })
     for (const other of [{ ...ref(9n), chainId: 8453 }, { ...ref(9n), vault: OLD_VAULT }, { ...ref(9n), vault: SENDER }]) {
-      expect(await value(giftOf(), other)).toEqual({ kind: 'refuse', detail: 'not_this_vault' })
+      expect(await value(giftOf(), other)).toEqual({ kind: 'refuse', detail: 'not_this_vault', permanent: true })
     }
     expect(node.reads).toEqual([])
     expect(() => bnbValueAtCreation({ history: node.client, vault: OLD_VAULT })).toThrow(/version 3 BNB vault/)

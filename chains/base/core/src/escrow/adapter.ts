@@ -321,7 +321,8 @@ export function baseEscrowAdapter(deps: BaseEscrowAdapterDeps): ChainAdapter {
     // exactly the slots the gift owes, the rest having gone back to the payer.
     const { payer, amountIn, received, remainder } = log.args
     if (!isAddressEqual(payer, gift.sender) || amountIn <= 0n || received - remainder !== gift.amountPerSlot * BigInt(gift.slots)) {
-      return { kind: 'refuse', detail: 'purchase_does_not_match_gift' }
+      // The log and the gift are both fixed at the creation block, so a later read finds the same mismatch.
+      return { kind: 'refuse', detail: 'purchase_does_not_match_gift', permanent: true }
     }
     const written = await writeOnce(key, amountIn.toString())
     return written === 'written' ? priced(gift, amountIn) : unavailable(`purchase_${written}`)
@@ -335,7 +336,7 @@ export function baseEscrowAdapter(deps: BaseEscrowAdapterDeps): ChainAdapter {
     const verdict = await cachedGiftValue({ store, mainnetClient: client, client, deployBlock: DEPLOY_BLOCK }, gift, giftRef)
     if (verdict.kind === 'priced') return { kind: 'priced', perSlotUsd8: verdict.perSlotUsd8, totalUsd8: verdict.totalUsd8 }
     if (verdict.kind === 'store_unavailable') return unavailable(verdict.detail)
-    return { kind: 'refuse', detail: `${verdict.reason}: ${verdict.detail}` }
+    return { kind: 'refuse', detail: `${verdict.reason}: ${verdict.detail}`, permanent: verdict.permanent }
   }
 
   const walletProof: WalletProof = Object.freeze({

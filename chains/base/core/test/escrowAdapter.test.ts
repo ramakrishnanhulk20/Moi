@@ -371,13 +371,32 @@ describe('baseEscrowAdapter: the value at creation', () => {
 
   it('refuses a GiftBought log that does not describe the gift, and answers store_unavailable when the store fails', async () => {
     const mismatch = setup({ bought: { amountIn: 16_000_000n, remainder: 0n, payer: RECIPIENT } })
-    expect(await mismatch.adapter.valueAtCreation(mismatch.w.gift, ref)).toEqual({ kind: 'refuse', detail: 'purchase_does_not_match_gift' })
+    expect(await mismatch.adapter.valueAtCreation(mismatch.w.gift, ref)).toEqual({
+      kind: 'refuse',
+      detail: 'purchase_does_not_match_gift',
+      permanent: true,
+    })
     const failing = setup({ bought: { amountIn: 16_000_000n, remainder: 0n } })
     failing.redis.failing.add('get')
     expect(await failing.adapter.valueAtCreation(failing.w.gift, ref)).toEqual({ kind: 'store_unavailable', detail: 'purchase_read' })
     const malformed = setup()
     malformed.redis.strings.set(`moi:t:{g:${BASE}:${VAULT.toLowerCase()}:${GIFT_ID}}:buy`, '-5')
     expect(await malformed.adapter.valueAtCreation(malformed.w.gift, ref)).toEqual({ kind: 'store_unavailable', detail: 'purchase_malformed' })
+  })
+
+  it('a Chainlink refusal keeps its own permanent flag: a token we never price for good, a failed price read for now', async () => {
+    const unlisted = setup({ gift: { ...world().gift, token: getAddress('0x00000000000000000000000000000000000a11ce') } })
+    expect(await unlisted.adapter.valueAtCreation(unlisted.w.gift, ref)).toMatchObject({ kind: 'refuse', permanent: true })
+    const w = world()
+    const store: Store = { redis: new FakeRedis() as unknown as StoreRedis, prefix: 'moi:t:' }
+    const down = {
+      ...client(w),
+      multicall: async () => {
+        throw new Error('rpc down')
+      },
+    } as unknown as BaseEscrowClient
+    const adapter = baseEscrowAdapter({ client: down, store, approverAccount: approver, relayer })
+    expect(await adapter.valueAtCreation(w.gift, ref)).toEqual({ kind: 'refuse', detail: 'price_refused: upstream_error', permanent: false })
   })
 })
 
