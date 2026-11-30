@@ -104,7 +104,7 @@ const REASONS: Readonly<Record<OwnReason, RefusalWords>> = {
   approval_failed: words('The USDT approval did not go through on BNB Chain. Check your wallet holds a little BNB for the fee, then try again.', true),
   challenge_mismatch: words("Moi's ownership check did not match this wallet, so your wallet was not asked to sign it. Nothing was spent. Reload the page and try again.", false),
   proof_refused: words('You said no to the ownership check. It is free and moves nothing. Press Send again to sign it.', true),
-  no_typed_data: words('This wallet cannot sign the ownership check Moi needs. Use another wallet, such as MetaMask.', false),
+  no_typed_data: words('This wallet cannot sign the messages Moi needs for a gift. Use another wallet, such as MetaMask.', false),
   lost_touch: words('This page lost touch with Moi before it heard back. Try again in a minute.', true),
   order_mismatch: words("Moi's answer did not match the gift you set up, so your wallet was not asked to pay. Nothing was spent. Reload the page and try again.", false),
   batch_refused: words('You said no in your wallet.', true),

@@ -26,17 +26,11 @@ export const BNB_GUIDE_LINES: readonly Readonly<{ text: string; link?: Readonly<
 /** What each shortfall of bnbAfford says. */
 export const BNB_AFFORD_WORDS: Readonly<Record<Exclude<BnbAffordance, 'ok'>, string>> = {
   short_money: 'This wallet holds less USDT on BNB Chain than the gift. Add USDT on BNB Chain and check again.',
-  short_gas: 'This wallet needs a little BNB for the network fee, about 0.0005 BNB.',
+  short_gas: 'This wallet needs a little BNB to pay the approval fee, well under a cent. Add a little BNB and try again.',
 }
 
 /** What to say when the balances could not be read. Nothing has been asked of the wallet. */
 export const BNB_NO_BALANCES_WORDS = 'Moi could not read your balances on BNB Chain just now. Try again in a minute.'
-
-/**
- * Said above the progress list from the moment a gift is sent as one batch. A wallet that upgrades its account does
- * so by its own prompt, and Moi never asks for it.
- */
-export const BNB_UPGRADE_WORDS = 'Your wallet may first ask to upgrade this account to a smart account, so it can do the whole gift in one step. That request comes from your wallet, not from Moi.'
 
 /** The line shown while a BNB Chain gift is priced and the wallet's USDT is read. Neither asks the wallet for anything. */
 export const BNB_CHECKING_WORDS = 'Moi is getting the price for this gift and checking your wallet holds enough USDT. Nothing is spent by checking.'
@@ -44,9 +38,12 @@ export const BNB_CHECKING_WORDS = 'Moi is getting the price for this gift and ch
 /** The sender's own words for the dollars they pay, in the checked gift and the preview: `$25 in USDT`. */
 export const usdtText = (dollars: string): string => `${dollars} in USDT`
 
-/** Said before Send on BNB Chain: what a wallet that cannot pay in one step is asked first, and what it costs. */
+/**
+ * Said before Send on BNB Chain, in place of the line Base shows there: every prompt the wallet may show, what each
+ * costs, and that Moi sends the purchase privately.
+ */
 export const BNB_PERMIT2_WORDS =
-  'If your wallet cannot pay in one step, it first asks you to let Permit2, a payment contract many apps use, spend exactly this gift\'s USDT. That costs a little BNB. Then the payment is a free signature, and Moi sends the purchase for you.'
+  "Your wallet asks you up to three times: to let Permit2, a payment contract many apps use, spend exactly this gift's USDT (a tiny BNB fee, skipped if it already can), then a free signature that proves this wallet is yours, then a free signature for the payment. Moi then sends the purchase privately, so trading bots can't see it coming, and pays its fee. The gift's link is made in this browser, so keep this tab open until the link shows."
 
 /** Said under the BNB Chain stock list, for the two stocks the list leaves out. */
 export const BNB_NOT_SOLD_WORDS = 'SPYB and QQQB are not on this list yet: Moi buys a stock only when it has a second price to check Binance against.'
@@ -64,13 +61,8 @@ export function bnbBuyRowLabel(id: BnbBuyRow, naming: Readonly<{ name: string; d
     case 'relay':
     case 'read':
       return buyRowLabel(id, naming.name, naming.dollars)
-    case 'together':
-    case 'buy':
-      return `Buy ${naming.name} and seal the gift`
     case 'sign_payment':
       return `Sign the ${naming.dollars} USDT payment (free)`
-    case 'allow_vault':
-      return `Allow ${naming.dollars} of USDT for the purchase`
   }
 }
 

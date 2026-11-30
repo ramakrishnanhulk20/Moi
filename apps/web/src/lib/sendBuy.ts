@@ -380,9 +380,9 @@ export function applyBuyRow(rows: readonly BuySheetRow[], row: BuyRow): readonly
 
 /**
  * The BNB Chain list after one of runBnbBuy's events. A 'path' event starts the list over with its lines, all
- * waiting: the run names its lines once it knows the way it pays, and again when it changes way. A 'row' event
- * moves that line on, keeping its hash when the event brings none; a row the list does not hold changes nothing.
- * Returns a new list.
+ * waiting: the run names its lines once it knows whether the Permit2 approval comes first. A 'row' event moves that
+ * line on, keeping its hash when the event brings none; a row the list does not hold changes nothing. Returns a new
+ * list.
  */
 export function applyBnbBuyEvent(rows: readonly BnbSheetRow[] | null, event: BnbBuyEvent): readonly BnbSheetRow[] | null {
   if (event.kind === 'path') return event.rows.map((id): BnbSheetRow => ({ id, state: 'waiting', hash: null }))

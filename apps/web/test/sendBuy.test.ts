@@ -516,16 +516,16 @@ describe('the sheet reducers', () => {
   })
 
   it('the sheet reducers: BNB starts over on each path and moves only the lines it holds', () => {
-    const first = applyBnbBuyEvent(null, { kind: 'path', path: 'allowance', rows: ['prove', 'price', 'together', 'read'] })
-    expect(first).toEqual(['prove', 'price', 'together', 'read'].map((id) => ({ id, state: 'waiting', hash: null })))
-    const moved = applyBnbBuyEvent(applyBnbBuyEvent(first, { kind: 'row', row: 'prove', state: 'done' }), { kind: 'row', row: 'together', state: 'done', hash: HASH })
-    expect(states(moved)).toEqual(['prove:done', 'price:waiting', 'together:done', 'read:waiting'])
-    expect(moved?.find((row) => row.id === 'together')?.hash).toBe(HASH)
-    expect(applyBnbBuyEvent(moved, { kind: 'row', row: 'together', state: 'failed' })?.find((row) => row.id === 'together')).toEqual({ id: 'together', state: 'failed', hash: HASH })
-    // A batch the wallet could not send moves to Permit2: the list starts over with that path's lines.
-    const fallback = applyBnbBuyEvent(moved, { kind: 'path', path: 'permit2', rows: ['allow_permit2', 'sign_payment', 'relay', 'read'] })
-    expect(states(fallback)).toEqual(['allow_permit2:waiting', 'sign_payment:waiting', 'relay:waiting', 'read:waiting'])
-    expect(states(applyBnbBuyEvent(fallback, { kind: 'row', row: 'buy', state: 'done' }))).toEqual(states(fallback))
+    const first = applyBnbBuyEvent(null, { kind: 'path', path: 'permit2', rows: ['allow_permit2', 'prove', 'price', 'sign_payment', 'relay', 'read'] })
+    expect(first).toEqual(['allow_permit2', 'prove', 'price', 'sign_payment', 'relay', 'read'].map((id) => ({ id, state: 'waiting', hash: null })))
+    const moved = applyBnbBuyEvent(applyBnbBuyEvent(first, { kind: 'row', row: 'prove', state: 'done' }), { kind: 'row', row: 'allow_permit2', state: 'done', hash: HASH })
+    expect(states(moved)).toEqual(['allow_permit2:done', 'prove:done', 'price:waiting', 'sign_payment:waiting', 'relay:waiting', 'read:waiting'])
+    expect(moved?.find((row) => row.id === 'allow_permit2')?.hash).toBe(HASH)
+    expect(applyBnbBuyEvent(moved, { kind: 'row', row: 'allow_permit2', state: 'failed' })?.find((row) => row.id === 'allow_permit2')).toEqual({ id: 'allow_permit2', state: 'failed', hash: HASH })
+    // A new 'path' event starts the list over with its own lines, and a row the list does not hold changes nothing.
+    const again = applyBnbBuyEvent(moved, { kind: 'path', path: 'permit2', rows: ['prove', 'price', 'sign_payment', 'relay', 'read'] })
+    expect(states(again)).toEqual(['prove:waiting', 'price:waiting', 'sign_payment:waiting', 'relay:waiting', 'read:waiting'])
+    expect(states(applyBnbBuyEvent(again, { kind: 'row', row: 'allow_permit2', state: 'done' }))).toEqual(states(again))
     expect(applyBnbBuyEvent(null, { kind: 'row', row: 'prove', state: 'working' })).toBeNull()
   })
 })
@@ -717,11 +717,8 @@ describe('the words the page adds', () => {
     allow_permit2: 'Let Permit2 spend exactly $25 of USDT',
     prove: 'Prove this wallet is yours (a free signature)',
     price: "Get Moi's price and check it",
-    together: 'Buy Apple and seal the gift',
     sign_payment: 'Sign the $25 USDT payment (free)',
     relay: 'Moi sends the purchase and pays its fee',
-    allow_vault: 'Allow $25 of USDT for the purchase',
-    buy: 'Buy Apple and seal the gift',
     read: 'Read the gift back and make its link',
   } as const satisfies Record<BnbBuyRow, string>
 
@@ -733,7 +730,7 @@ describe('the words the page adds', () => {
     NO_COUNT: 'The chain did not answer, so the shares in this gift could not be counted. Nothing was spent. Try again in a minute.',
     NOTE_UNSTORABLE: 'The note has characters that cannot be stored. Remove any unusual symbols.',
     BNB_PERMIT2_WORDS:
-      "If your wallet cannot pay in one step, it first asks you to let Permit2, a payment contract many apps use, spend exactly this gift's USDT. That costs a little BNB. Then the payment is a free signature, and Moi sends the purchase for you.",
+      "Your wallet asks you up to three times: to let Permit2, a payment contract many apps use, spend exactly this gift's USDT (a tiny BNB fee, skipped if it already can), then a free signature that proves this wallet is yours, then a free signature for the payment. Moi then sends the purchase privately, so trading bots can't see it coming, and pays its fee. The gift's link is made in this browser, so keep this tab open until the link shows.",
     BNB_CHECKING_WORDS: 'Moi is getting the price for this gift and checking your wallet holds enough USDT. Nothing is spent by checking.',
     BNB_NOT_SOLD_WORDS: 'SPYB and QQQB are not on this list yet: Moi buys a stock only when it has a second price to check Binance against.',
   }
@@ -763,7 +760,7 @@ describe('the words the page adds', () => {
   it('no new word holds an em-dash', () => {
     const card = CHAIN_CARDS.find((entry) => entry.chain === 'bnb')
     const texts = [...Object.values(said), ...Object.values(BASE_LABELS), ...Object.values(BNB_LABELS), card?.who ?? '', card?.said ?? '']
-    expect(texts.length).toBe(28)
+    expect(texts.length).toBe(25)
     for (const text of texts) expect(text).not.toContain(EM_DASH)
   })
 })

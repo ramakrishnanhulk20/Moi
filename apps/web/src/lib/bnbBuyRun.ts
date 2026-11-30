@@ -1,38 +1,30 @@
 import { publicNote, sealNote } from '@moi/base/note'
-import { batchAllowed, type BatchWallet } from '@moi/bnb/client/batch'
 import { offeredForPurchase } from '@moi/bnb/escrow/value'
-import { BNB_USDT, PERMIT2, permit2BuyTypedData, type GiftTerms } from '@moi/escrow/typedData'
+import { BNB_USDT, PERMIT2, type GiftTerms } from '@moi/escrow/typedData'
 import type { ConnectedWallet } from '@privy-io/react-auth'
 import { createWalletClient, custom, encodeFunctionData, erc20Abi, zeroAddress, type Address, type EIP1193Provider, type Hex } from 'viem'
 import { generatePrivateKey, privateKeyToAddress } from 'viem/accounts'
-import { bnbBuyAfford, bnbGasFloor, usdtForDollars, type BnbAffordance } from './bnbAfford.ts'
-import { bnbBatchWallet } from './bnbBatchWallet.ts'
-import { BNB_APPROVER, PERMIT2_ROUTE_MOST_BYTES, checkBnbOrder, type BnbPermit2TypedData, type CheckedBnbOrder } from './bnbBuyCheck.ts'
+import { bnbBuyAfford, usdtForDollars, type BnbAffordance } from './bnbAfford.ts'
+import { BNB_APPROVER, checkBnbOrder, type BnbPermit2TypedData, type CheckedBnbOrder } from './bnbBuyCheck.ts'
 import { bnbBuyChain, type BnbBuyChain } from './bnbBuyChain.ts'
-import { bnbChallenge, bnbPrice, bnbQuote, bnbRelay, type BnbCall, type BnbPath, type BnbRefused, type BnbUnreachable } from './bnbBuyRequest.ts'
+import { bnbChallenge, bnbPrice, bnbQuote, bnbRelay, type BnbRefused, type BnbUnreachable } from './bnbBuyRequest.ts'
 import { BNB_CHAIN_ID, bsc } from './bnbChain.ts'
 import { bnbSigner } from './bnbSigner.ts'
-import { FALLBACK_ROOM_SECONDS, LANDS_BEFORE_START_SECONDS, addressOf, hexBytes, payerProofLooksRight, signKeyProof, type PayerProofTypedData } from './buyCommon.ts'
+import { LANDS_BEFORE_START_SECONDS, addressOf, hexBytes, payerProofLooksRight, signKeyProof, type PayerProofTypedData } from './buyCommon.ts'
 import { vaultGiftLink } from './giftLink.ts'
 import type { RowState } from './sendRun.ts'
 import { dropMaking, finishMaking, keepMaking, storageWorks, type MakingGift } from './sentGifts.ts'
-import { PASSKEY_WALLET } from './sponsor.ts'
 import { DROP_MAX_PEOPLE, currentVaultOn } from './vaults.ts'
 import { walletFault, type WalletFault } from './walletFault.ts'
 
 // A gift bought into BNB Chain's version 3 vault, from the moment the sender presses Send to the moment its link
 // exists. The order is fixed by four rules. The claim key is saved before the wallet is asked for anything. Every
-// order Moi answers passes the page check before any part of it reaches the wallet. A wallet that batches pays in one
-// confirmation; any other signs a Permit2 message for exactly the gift's amount and Moi sends the purchase. And the
-// gift counts as made only once the receipt and the vault's own record agree on it. The payment signature, the
-// ServerOk and the buy session are never written anywhere: the browser's record holds only what asMaking keeps.
+// order Moi answers passes the page check before any part of it reaches the wallet. Every purchase is paid by a
+// Permit2 signature for exactly the gift's amount and sent by Moi through its private sender, so it never waits in
+// the public queue where trading bots could see it and trade around it. And the gift counts as made only once the
+// receipt and the vault's own record agree on it. The payment signature, the ServerOk and the buy session are never
+// written anywhere: the browser's record holds only what asMaking keeps.
 
-/** How long the wallet has to say what it can batch before the run takes it as a wallet that cannot. */
-const CAPABILITIES_WAIT_MS = 10_000
-/** A batch is asked about this often, this many times (two minutes), each ask given at most STATUS_CALL_WAIT_MS. */
-const STATUS_POLL_MS = 1_500
-const STATUS_POLLS = 80
-const STATUS_CALL_WAIT_MS = 10_000
 /**
  * The least time left on a deadline for Moi to send a signed purchase: the relayer may wait up to 15 s for its send
  * lock (bnbBuy.ts RELAYER_LOCK_WAIT_MS), and one sent later reverts on the vault and costs Moi its fee.
@@ -40,10 +32,6 @@ const STATUS_CALL_WAIT_MS = 10_000
 export const RELAY_LEAST_SECONDS = 15
 // A Permit2 signature is at least r and s; anything shorter is not one the relay route takes.
 const LEAST_SIGNATURE_BYTES = 64
-// EIP-5792 lets a batch id be up to 4096 bytes of plain text; anything else is not one.
-const BATCH_ID = /^[\x21-\x7e]{1,4096}$/
-const TX_HASH = /^0x[0-9a-fA-F]{64}$/
-const TIMED_OUT = Symbol('timed out')
 // A whole private key only giftLink reads, so the page's origin is checked by the same function that writes the link.
 const PROBE_KEY: Hex = `0x${'00'.repeat(31)}01`
 
@@ -56,12 +44,10 @@ export type BnbTypedData = PayerProofTypedData | BnbPermit2TypedData
 /** The sender's wallet as the run uses it. bnbBuyWallet builds it for the page; tests hand in stand-ins. */
 export type BnbBuyWallet = Readonly<{
   address: Address
-  /** The wallet's own batch requests, or null for a wallet the page never offers a batch: Privy's own and the passkey wallet. */
-  batch: BatchWallet | null
   /** eth_signTypedData_v4 on the run's own copy. Throws what the wallet threw. */
   signTypedData: (typedData: BnbTypedData) => Promise<Hex>
-  /** Sends one call with no coin, with `gas` as its limit when Moi names one, and answers its hash. Throws what the wallet threw. */
-  sendTransaction: (tx: Readonly<{ to: Address; data: Hex; gas?: bigint }>) => Promise<Hex>
+  /** Sends one call with no coin and answers its hash: only ever the exact approval to Permit2. Throws what the wallet threw. */
+  sendTransaction: (tx: Readonly<{ to: Address; data: Hex }>) => Promise<Hex>
 }>
 
 export type BnbBuyServer = Readonly<{ price: typeof bnbPrice; challenge: typeof bnbChallenge; quote: typeof bnbQuote; relay: typeof bnbRelay }>
@@ -82,7 +68,6 @@ export type BnbBuyPorts = Readonly<{
   /** The page's own origin: gift links are written for it. */
   origin: string
   newKey: () => Hex
-  sleep: (ms: number) => Promise<void>
   /** The vault approver every ServerOk must recover to. */
   approver: Address
 }>
@@ -101,16 +86,18 @@ export type BnbBuyInput = Readonly<{
 }>
 
 /** One line of the progress list. */
-export type BnbBuyRow = 'allow_permit2' | 'prove' | 'price' | 'together' | 'sign_payment' | 'relay' | 'allow_vault' | 'buy' | 'read'
+export type BnbBuyRow = 'allow_permit2' | 'prove' | 'price' | 'sign_payment' | 'relay' | 'read'
 
-/** 'allowance': one batch from the wallet. 'permit2': one signature, and Moi sends. 'two_transactions': the approval, then the purchase. */
-export type BnbBuyPath = 'allowance' | 'permit2' | 'two_transactions'
+/** 'permit2': the payment is one signature, and Moi sends the purchase through its private sender. The only way a BNB purchase is paid. */
+export type BnbBuyPath = 'permit2'
 
 /** A 'path' event starts the list over with its lines; a 'row' event moves one line on. */
 export type BnbBuyEvent =
   | Readonly<{ kind: 'path'; path: BnbBuyPath; rows: readonly BnbBuyRow[] }>
   | Readonly<{ kind: 'row'; row: BnbBuyRow; state: RowState; hash?: Hex }>
 
+// batch_refused, batch_failed, unconfirmed and transaction_refused belonged to the retired wallet-sent paths and are no
+// longer reached. They stay while bnbBuyWords.ts still keys its words on this list.
 export type BnbBuyStopReason =
   | 'no_storage'
   | 'bad_input'
@@ -161,60 +148,6 @@ type Stopped = Extract<BnbBuyOutcome, { kind: 'stopped' }>
 const stopped = (reason: BnbBuyStopReason, keySaved: boolean, code?: string): Stopped => ({ kind: 'stopped', reason, keySaved, ...(code === undefined ? {} : { code }) })
 const isStop = (value: object): value is Stopped => 'kind' in value && value.kind === 'stopped'
 
-const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
-
-// A wallet that never answers counts as one that said nothing, not a wait without end.
-async function within<T>(promise: Promise<T>, ms: number): Promise<T | typeof TIMED_OUT> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  promise.catch(() => undefined)
-  try {
-    return await Promise.race([promise, new Promise<typeof TIMED_OUT>((resolve) => (timer = setTimeout(() => resolve(TIMED_OUT), ms)))])
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
-async function batches(batch: BatchWallet | null): Promise<boolean> {
-  if (batch === null) return false
-  try {
-    const reply = await within(batch.capabilities(), CAPABILITIES_WAIT_MS)
-    return reply !== TIMED_OUT && batchAllowed(reply)
-  } catch {
-    return false
-  }
-}
-
-function batchIdOf(reply: unknown): string | null {
-  const id = typeof reply === 'string' ? reply : typeof reply === 'object' && reply !== null ? (reply as { id?: unknown }).id : undefined
-  return typeof id === 'string' && BATCH_ID.test(id) ? id : null
-}
-
-// The one chain id reader for wallet replies (batch.ts chainIdOf): 56, "0x38", "56" and "eip155:56" are chain 56.
-function chainIdOf(value: unknown): number | null {
-  if (typeof value === 'number') return Number.isSafeInteger(value) && value > 0 ? value : null
-  if (typeof value !== 'string') return null
-  const hex = /^0x([0-9a-fA-F]{1,13})$/.exec(value)
-  if (hex?.[1] !== undefined) return Number.parseInt(hex[1], 16)
-  const decimal = /^(?:eip155:)?([1-9][0-9]{0,14})$/.exec(value)
-  return decimal?.[1] === undefined ? null : Number(decimal[1])
-}
-
-type BatchStatus = Readonly<{ kind: 'pending' }> | Readonly<{ kind: 'confirmed'; hash: Hex }> | Readonly<{ kind: 'failed' }>
-
-/**
- * One wallet_getCallsStatus reply, read as a lead (V3-C57). 1xx or no code is pending; 200 counts only for chain 56,
- * atomic, with exactly one receipt whose hash parses; any other code or shape is final and failed.
- */
-function readStatus(reply: unknown): BatchStatus {
-  if (typeof reply !== 'object' || reply === null) return { kind: 'pending' }
-  const r = reply as { status?: unknown; statusCode?: unknown; chainId?: unknown; atomic?: unknown; receipts?: unknown }
-  const code = Number.isInteger(r.status) ? (r.status as number) : Number.isInteger(r.statusCode) ? (r.statusCode as number) : null
-  if (code === null || (code >= 100 && code < 200)) return { kind: 'pending' }
-  if (code !== 200 || chainIdOf(r.chainId) !== BNB_CHAIN_ID || r.atomic !== true || !Array.isArray(r.receipts) || r.receipts.length !== 1) return { kind: 'failed' }
-  const hash: unknown = (r.receipts[0] as { transactionHash?: unknown } | null)?.transactionHash
-  return typeof hash === 'string' && TX_HASH.test(hash) ? { kind: 'confirmed', hash: hash.toLowerCase() as Hex } : { kind: 'failed' }
-}
-
 function inputLooksRight(input: BnbBuyInput): boolean {
   return (
     typeof input.dollars === 'bigint' &&
@@ -235,21 +168,19 @@ const approveData = (spender: Address, amount: bigint): Hex => encodeFunctionDat
 const faultReason = (fault: WalletFault, refused: BnbBuyStopReason): BnbBuyStopReason => (fault === 'refused' ? refused : fault === 'no_fee' ? 'no_fee' : 'wallet_failed')
 
 /**
- * Makes one BNB Chain gift in the version 3 vault and answers how it ended; nothing is thrown. In order: the browser
- * keeps records, the vault is currentVaultOn(56), the input is whole and its stock is offered for purchase (SPYB and
- * QQQB never are); the path: a wallet the page offers a batch whose capabilities pass batchAllowed takes 'allowance',
- * any other 'permit2'; the balances on Moi's reader against bnbBuyAfford for that path ('short'); then the claim key
- * and its record, saved with landsBefore at chain time + LANDS_BEFORE_START_SECONDS before any prompt. On 'permit2'
- * with less BSC-USD allowed to Permit2 than the gift, an approval of exactly the gift's amount to Permit2, mined and
- * read back, before the challenge. Then the payer proof (challenge, chain time read again, payerProofLooksRight, the
- * wallet's signature), the quote, chain time read again and checkBnbOrder; the record is saved again with landsBefore
- * at the order's deadline. Then the payment: the batch, or the Permit2 signature on the page's own copy and Moi's
- * relay. A batch the wallet cannot send (no_batch) moves to Permit2 with the same ServerOk while at least
- * FALLBACK_ROOM_SECONDS remain and the route fits the relay, else with a fresh proof and quote. A wallet that cannot
- * sign the Permit2 message sends the allowance order as two transactions. Last, readBack on Moi's reader, the sent
- * list, and the link. The key is dropped at once only when no payment was asked for or sent; after a batch prompt, a
- * purchase transaction or the relay POST it stays until landsBefore. Anything that throws on the way ends the run as
- * 'unexpected', with a saved key kept.
+ * Makes one BNB Chain gift in the version 3 vault and answers how it ended; nothing is thrown. Every gift takes the
+ * 'permit2' path, whatever the wallet could batch. In order: the browser keeps records, the vault is
+ * currentVaultOn(56), the input is whole and its stock is offered for purchase (SPYB and QQQB never are); the
+ * balances and the BSC-USD allowed to Permit2, on Moi's reader, against bnbBuyAfford ('permit2_approve' when the
+ * allowance is short of the gift, else 'permit2', which needs no BNB: answers 'short'); then the claim key and its
+ * record, saved with landsBefore at chain time + LANDS_BEFORE_START_SECONDS before any prompt. With less allowed to
+ * Permit2 than the gift, an approval of exactly the gift's amount to Permit2, mined and read back, before the
+ * challenge. Then the payer proof (challenge, chain time read again, payerProofLooksRight, the wallet's signature),
+ * the quote, chain time read again and checkBnbOrder; the record is saved again with landsBefore at the order's
+ * deadline. Then the Permit2 signature on the page's own copy and Moi's relay through its private sender. A wallet
+ * that cannot sign typed data, the payer proof or the payment, stops at 'no_typed_data'. Last, readBack on Moi's
+ * reader, the sent list, and the link. The key is dropped at once unless the relay POST was made; after it the key
+ * stays until landsBefore. Anything that throws on the way ends the run as 'unexpected', with a saved key kept.
  */
 export async function runBnbBuy(input: BnbBuyInput, ports: BnbBuyPorts, onRow: (event: BnbBuyEvent) => void): Promise<BnbBuyOutcome> {
   const saved = { key: false }
@@ -281,18 +212,17 @@ async function buy(input: BnbBuyInput, ports: BnbBuyPorts, onRow: (event: BnbBuy
   const token = addressOf(input.token)
   const amountIn = usdtForDollars(input.dollars)
 
-  const batchable = await batches(wallet.batch)
   let now: bigint
   let usdt: bigint
   let bnb: bigint
   let allowed: bigint
   try {
-    ;[now, usdt, bnb, allowed] = await Promise.all([chain.chainTime(), chain.bscUsdBalance(payer), chain.bnbBalance(payer), batchable ? 0n : chain.permit2Allowance(payer)])
+    ;[now, usdt, bnb, allowed] = await Promise.all([chain.chainTime(), chain.bscUsdBalance(payer), chain.bnbBalance(payer), chain.permit2Allowance(payer)])
   } catch {
     return stopped('chain_silent', false)
   }
-  const approvalFirst = !batchable && allowed < amountIn
-  const answer = bnbBuyAfford({ usdt, bnb }, amountIn, batchable ? 'allowance' : approvalFirst ? 'permit2_approve' : 'permit2')
+  const approvalFirst = allowed < amountIn
+  const answer = bnbBuyAfford({ usdt, bnb }, amountIn, approvalFirst ? 'permit2_approve' : 'permit2')
   if (answer !== 'ok') return { kind: 'short', answer }
 
   const key = ports.newKey()
@@ -360,7 +290,8 @@ async function buy(input: BnbBuyInput, ports: BnbBuyPorts, onRow: (event: BnbBuy
     return enough ? null : stop('approval_failed')
   }
 
-  const proveAndQuote = async (path: BnbPath): Promise<CheckedBnbOrder | Stopped> => {
+  const proveAndQuote = async (): Promise<CheckedBnbOrder | Stopped> => {
+    const path = 'permit2'
     row('prove', 'working')
     const challenge = await server.challenge({ vault, payer })
     if (challenge.kind !== 'challenge') {
@@ -415,69 +346,19 @@ async function buy(input: BnbBuyInput, ports: BnbBuyPorts, onRow: (event: BnbBuy
     return checked
   }
 
-  const readBack = async (hash: Hex, minStockOut: bigint, reverted: BnbBuyStopReason): Promise<BnbBuyOutcome> => {
+  const readBack = async (hash: Hex, minStockOut: bigint): Promise<BnbBuyOutcome> => {
     row('read', 'working')
     const found = await chain.readBack(hash, { vault, payer, claimKey: terms.claimKey, token, slots: input.people, amountIn, minStockOut })
     if (found.kind !== 'found') {
       row('read', 'failed')
-      return stop(found.kind === 'reverted' ? reverted : 'not_read_back')
+      return stop(found.kind === 'reverted' ? 'purchase_failed' : 'not_read_back')
     }
     const kept = store.finish(making, found.giftId)
     row('read', 'done')
     return { kind: 'sent', giftId: found.giftId, link: vaultGiftLink(ports.origin, BNB_CHAIN_ID, vault, found.giftId, key), kept, received: found.received, perSlot: found.perSlot }
   }
 
-  type Permit2Payment = Readonly<{ deadline: bigint; minStockOut: bigint; routeHash: Hex; serverOk: Hex; nonce: bigint; typedData: BnbPermit2TypedData }>
-
-  const twoTransactions = async (): Promise<BnbBuyOutcome> => {
-    startPath('two_transactions', ['prove', 'price', 'allow_vault', 'buy', 'read'])
-    try {
-      if ((await chain.bnbBalance(payer)) < bnbGasFloor('two_transactions')) return stop('no_fee')
-    } catch {
-      return stop('chain_silent')
-    }
-    const order = await proveAndQuote('allowance')
-    if (isStop(order)) return order
-    if (order.path !== 'allowance') return stop('order_mismatch', 'wrong_path')
-    const [approve, buy] = order.calls
-    row('allow_vault', 'in_wallet')
-    let hash: Hex
-    try {
-      hash = hexBytes(await wallet.sendTransaction({ to: approve.to, data: approve.data }), 32)
-    } catch (error) {
-      row('allow_vault', 'failed')
-      return stop(faultReason(walletFault(error), 'transaction_refused'))
-    }
-    row('allow_vault', 'confirming', hash)
-    if ((await chain.mined(hash)).status !== 'success') {
-      row('allow_vault', 'failed', hash)
-      return stop('approval_failed')
-    }
-    row('allow_vault', 'done', hash)
-    try {
-      if (order.deadline - (await chain.chainTime()) < BigInt(RELAY_LEAST_SECONDS)) return stop('deadline_passed')
-    } catch {
-      return stop('chain_silent')
-    }
-    row('buy', 'in_wallet')
-    paying = true
-    try {
-      hash = hexBytes(await wallet.sendTransaction({ to: buy.to, data: buy.data, gas: order.gasLimit }), 32)
-    } catch (error) {
-      row('buy', 'failed')
-      return stop(faultReason(walletFault(error), 'transaction_refused'))
-    }
-    row('buy', 'confirming', hash)
-    const mined = await chain.mined(hash)
-    if (mined.status !== 'success') {
-      row('buy', 'failed', hash)
-      return stop(mined.status === 'reverted' ? 'purchase_failed' : 'unconfirmed')
-    }
-    row('buy', 'done', hash)
-    return readBack(hash, order.minStockOut, 'purchase_failed')
-  }
-
-  const payPermit2 = async (payment: Permit2Payment): Promise<BnbBuyOutcome> => {
+  const payPermit2 = async (payment: Extract<CheckedBnbOrder, { path: 'permit2' }>): Promise<BnbBuyOutcome> => {
     row('sign_payment', 'in_wallet')
     let permitSignature: Hex
     try {
@@ -486,7 +367,7 @@ async function buy(input: BnbBuyInput, ports: BnbBuyPorts, onRow: (event: BnbBuy
     } catch (error) {
       row('sign_payment', 'failed')
       const fault = walletFault(error)
-      return fault === 'no_batch' ? twoTransactions() : stop(faultReason(fault, 'signature_refused'))
+      return stop(fault === 'no_batch' ? 'no_typed_data' : faultReason(fault, 'signature_refused'))
     }
     row('sign_payment', 'done')
     try {
@@ -512,96 +393,15 @@ async function buy(input: BnbBuyInput, ports: BnbBuyPorts, onRow: (event: BnbBuy
       return relayed.kind === 'refused' ? stop('relay_refused', relayed.code) : stop('lost_touch')
     }
     row('relay', 'done', relayed.hash)
-    return readBack(relayed.hash, payment.minStockOut, 'purchase_failed')
+    return readBack(relayed.hash, payment.minStockOut)
   }
 
-  // Ruling 4: the wallet could not batch, and so sent nothing. The same ServerOk goes on the Permit2 path while it has
-  // room to land; otherwise a fresh proof and quote.
-  const afterNoBatch = async (order: Extract<CheckedBnbOrder, { path: 'allowance' }>): Promise<BnbBuyOutcome> => {
-    let held: bigint
-    try {
-      held = await chain.permit2Allowance(payer)
-    } catch {
-      return stop('chain_silent')
-    }
-    startPath('permit2', [...(held < amountIn ? (['allow_permit2'] as const) : []), 'sign_payment', 'relay', 'read'])
-    if (held < amountIn) {
-      const refused = await allowPermit2()
-      if (refused !== null) return refused
-    }
-    let at: bigint
-    try {
-      at = await chain.chainTime()
-    } catch {
-      return stop('chain_silent')
-    }
-    if (order.deadline - at >= BigInt(FALLBACK_ROOM_SECONDS) && order.routeBytes <= PERMIT2_ROUTE_MOST_BYTES) {
-      let nonce: bigint
-      try {
-        nonce = await chain.freshPermit2Nonce(payer)
-      } catch {
-        return stop('chain_silent')
-      }
-      return payPermit2({ ...order, nonce, typedData: permit2BuyTypedData(vault, order.purchase, nonce) })
-    }
-    startPath('permit2', ['prove', 'price', 'sign_payment', 'relay', 'read'])
-    const fresh = await proveAndQuote('permit2')
-    if (isStop(fresh)) return fresh
-    return fresh.path === 'permit2' ? payPermit2(fresh) : stop('order_mismatch', 'wrong_path')
-  }
-
-  const payBatch = async (order: Extract<CheckedBnbOrder, { path: 'allowance' }>, batch: BatchWallet): Promise<BnbBuyOutcome> => {
-    row('together', 'in_wallet')
-    paying = true
-    let reply: unknown
-    try {
-      reply = await batch.sendCalls(order.calls)
-    } catch (error) {
-      const fault = walletFault(error)
-      row('together', 'failed')
-      return fault === 'no_batch' ? afterNoBatch(order) : stop(faultReason(fault, 'batch_refused'))
-    }
-    const id = batchIdOf(reply)
-    if (id === null) {
-      row('together', 'failed')
-      return stop('unconfirmed')
-    }
-    row('together', 'confirming')
-    for (let poll = 0; poll < STATUS_POLLS; poll += 1) {
-      let answer: unknown = null
-      try {
-        const status = await within(batch.callsStatus(id), STATUS_CALL_WAIT_MS)
-        answer = status === TIMED_OUT ? null : status
-      } catch {
-        answer = null
-      }
-      const read = readStatus(answer)
-      if (read.kind === 'confirmed') {
-        row('together', 'done', read.hash)
-        return readBack(read.hash, order.minStockOut, 'batch_failed')
-      }
-      if (read.kind === 'failed') {
-        row('together', 'failed')
-        return stop('batch_failed')
-      }
-      await ports.sleep(STATUS_POLL_MS)
-    }
-    row('together', 'failed')
-    return stop('unconfirmed')
-  }
-
-  if (batchable && wallet.batch !== null) {
-    startPath('allowance', ['prove', 'price', 'together', 'read'])
-    const order = await proveAndQuote('allowance')
-    if (isStop(order)) return order
-    return order.path === 'allowance' ? payBatch(order, wallet.batch) : stop('order_mismatch', 'wrong_path')
-  }
   startPath('permit2', [...(approvalFirst ? (['allow_permit2'] as const) : []), 'prove', 'price', 'sign_payment', 'relay', 'read'])
   if (approvalFirst) {
     const refused = await allowPermit2()
     if (refused !== null) return refused
   }
-  const order = await proveAndQuote('permit2')
+  const order = await proveAndQuote()
   if (isStop(order)) return order
   return order.path === 'permit2' ? payPermit2(order) : stop('order_mismatch', 'wrong_path')
 }
@@ -637,26 +437,22 @@ export const bnbBuyStore: BnbBuyStore = { works: storageWorks, keep: keepMaking,
 export const bnbBuyServer: BnbBuyServer = { price: bnbPrice, challenge: bnbChallenge, quote: bnbQuote, relay: bnbRelay }
 
 /**
- * The sender's wallet for a run, switched to BNB Chain first (bnbSigner). Only a wallet the sender brought is offered
- * a batch: Privy's own wallet and the passkey wallet are not. A purchase sent as its own transaction carries the gas
- * limit Moi's simulation gave it. Throws what the wallet threw when it will not switch.
+ * The sender's wallet for a run, switched to BNB Chain first (bnbSigner). It is never asked what it can batch: every
+ * purchase is a Permit2 signature that Moi sends. Throws what the wallet threw when it will not switch.
  */
 export async function bnbBuyWallet(wallet: ConnectedWallet): Promise<BnbBuyWallet> {
   const signer = await bnbSigner(wallet)
-  const offered = wallet.walletClientType !== 'privy' && wallet.walletClientType !== PASSKEY_WALLET
-  const batch = offered ? await bnbBatchWallet(wallet) : null
   const provider = (await wallet.getEthereumProvider()) as EIP1193Provider
   const client = createWalletClient({ account: signer.address, chain: bsc, transport: custom(provider) })
   return {
     address: signer.address,
-    batch,
     // The BNB package carries its own copy of viem's types; the typed data is the same object at run time.
     signTypedData: (typedData) => signer.signTypedData(typedData as unknown as Parameters<typeof signer.signTypedData>[0]),
-    sendTransaction: (tx) => client.sendTransaction({ account: signer.address, chain: bsc, to: tx.to, data: tx.data, value: 0n, ...(tx.gas === undefined ? {} : { gas: tx.gas }) }),
+    sendTransaction: (tx) => client.sendTransaction({ account: signer.address, chain: bsc, to: tx.to, data: tx.data, value: 0n }),
   }
 }
 
 /** The live ports for a wallet, on the page at `origin`: Moi's own reader, Moi's routes, this browser's storage. */
 export function bnbBuyPorts(wallet: BnbBuyWallet, origin: string): BnbBuyPorts {
-  return { wallet, chain: bnbBuyChain(), server: bnbBuyServer, store: bnbBuyStore, origin, newKey: generatePrivateKey, sleep: pause, approver: BNB_APPROVER }
+  return { wallet, chain: bnbBuyChain(), server: bnbBuyServer, store: bnbBuyStore, origin, newKey: generatePrivateKey, approver: BNB_APPROVER }
 }

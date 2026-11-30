@@ -1,7 +1,7 @@
 import { isAddressEqual, isHex, keccak256, maxUint256, maxUint64, zeroAddress, type Address, type Hex } from 'viem'
 import { checkLimits, type Limiters } from '@moi/base/ratelimit'
 import type { Store } from '@moi/base/store'
-import { allowanceBatch, permit2Purchase, type BnbAllowanceBatch, type BnbBuyOrder, type BnbBuySimulation } from '@moi/bnb/escrow/buyCalls'
+import { permit2Purchase, type BnbAllowanceBatch, type BnbBuyOrder, type BnbBuySimulation } from '@moi/bnb/escrow/buyCalls'
 import type { BuyToRelay, EscrowRelayer } from '@moi/bnb/escrow/relayer'
 import { checkRoute } from '@moi/bnb/escrow/routeCheck'
 import type { VaultBuyQuote, VaultBuyRequest, VaultBuyResult } from '@moi/bnb/escrow/routeQuote'
@@ -18,12 +18,12 @@ import type { SignatureLog } from './signatureLog.ts'
 
 // The three purchase routes of BNB Chain's version 3 vault. buy-challenge hands the browser a one-time payer proof
 // under its buy session; buy-quote turns one request into a route, Moi's signed ServerOk at the route's own block,
-// and either the payer's allowance batch (run first as a whole simulation) or the Permit2 message the payer signs;
-// buy-relay sends a signed Permit2 purchase through the private RPC, only for a ServerOk Moi's own log holds. The
-// router bytes are kept on the server by their hash: buy-relay names the hash and the server loads the bytes, and
-// the only reply that carries them is the allowance batch, inside the buyAndGift call the payer's own wallet sends.
-// Each route takes null deps while the purchase settings are not set up (bnbDeps.ts BnbDeps.buy) and answers
-// 'unavailable' with 503, so the claims and hand-backs beside them never wait on those settings.
+// and the Permit2 message the payer signs; buy-relay sends a signed Permit2 purchase through the private RPC, only
+// for a ServerOk Moi's own log holds. Every BNB purchase goes that way, so none waits in the public queue where
+// trading bots could trade around it: the allowance path, where the payer's own wallet sent the purchase, is retired
+// and refused. The router bytes are kept on the server by their hash and never leave it: buy-relay names the hash
+// and the server loads the bytes. Each route takes null deps while the purchase settings are not set up (bnbDeps.ts
+// BnbDeps.buy) and answers 'unavailable' with 503, so the claims and hand-backs beside them never wait on those settings.
 
 const CHAIN_ID = 56
 /** How long the route bytes a quote names stay on the server for buy-relay (ruling 20): longer than the ServerOk's 300 seconds. */
@@ -33,7 +33,7 @@ export const RELAYER_LOCK_WAIT_MS = 15_000
 /**
  * The longest route the relayer sends (relayer.ts MAX_ROUTER_CALL_BYTES, which it does not export; a test holds the
  * two equal through buyAndGiftCallData). A Permit2 purchase over it would be signed here and then refused at relay, so
- * it is refused at the quote. The allowance path is the payer's own send and keeps checkRoute's 16,384.
+ * it is refused at the quote.
  */
 export const PERMIT2_ROUTE_MAX_BYTES = 8_192
 /**
@@ -79,6 +79,7 @@ export type BnbBuyDeps = Readonly<{
   approver: Address
   quote: (request: VaultBuyRequest) => Promise<VaultBuyResult>
   serverOkChain: (quote: VaultBuyQuote) => ServerOkChain
+  /** No route calls it since the allowance path was retired; it stays while bnbDeps.ts still builds it. */
   simulate: (batch: BnbAllowanceBatch) => Promise<BnbBuySimulation>
   relayer: Pick<EscrowRelayer, 'withRelayerLock' | 'relayBuy'>
   log: (line: object) => void
@@ -257,6 +258,7 @@ type QuoteBody = Readonly<{
   declarationHash: Hex
   payerProof?: Readonly<{ nonce: Hex; signature: Hex }>
   keyProof: Hex
+  /** 'allowance' is still read, so a page from before its retirement is told so by its own code rather than a parse failure. */
   path: 'allowance' | 'permit2'
 }>
 
@@ -307,25 +309,25 @@ function sameQuote(quote: VaultBuyQuote, want: Readonly<{ token: Address; amount
 
 /**
  * POST /api/bnb/buy-quote: the ServerOk body without minStockOut and route (Moi picks both), plus `keyProof` and
- * `path` ('allowance' or 'permit2'). Refuses at the first failure, in this order:
+ * `path`, which must be 'permit2'. Refuses at the first failure, in this order:
  * 1. the place ('blocked_place'), then the send ceiling ('rate_limited', 'store_unavailable');
  * 2. the buy session cookie ('no_buy_session' without one: buy-challenge issues it);
- * 3. the body, strictly, for chain 56 and the version 3 BNB vault ('bad_request');
+ * 3. the body, strictly, for chain 56 and the version 3 BNB vault ('bad_request'), then the retired 'allowance' path
+ *    ('quote:bad_request'), before anything is read or asked;
  * 4. the stock is offered for purchase ('quote:bad_token', 'quote:no_independent_price' for SPYB and QQQB);
  * 5. the payer holds at least amountIn BSC-USD ('quote:insufficient_balance');
  * 6. the key proof recovers to terms.claimKey for this payer ('quote:bad_key_proof'), and the claim key was never used
  *    on the vault ('quote:key_used');
- * 7. quoteVaultBuy ('quote:<its code>'); on the Permit2 path, route bytes no longer than PERMIT2_ROUTE_MAX_BYTES
- *    ('quote:route_too_long'); the quote's block at most QUOTE_BLOCK_MAX_AGE_SECONDS behind the server's clock
- *    ('quote:stale_block'); and the bStock watch at the quote's block ('quote:token_under_review');
+ * 7. quoteVaultBuy ('quote:<its code>'); route bytes no longer than PERMIT2_ROUTE_MAX_BYTES ('quote:route_too_long');
+ *    the quote's block at most QUOTE_BLOCK_MAX_AGE_SECONDS behind the server's clock ('quote:stale_block'); and the
+ *    bStock watch at the quote's block ('quote:token_under_review');
  * 8. decideServerOk with a ServerOkChain pinned to the quote's block ('approval:<its code>');
  * 9. checkRoute again on the same bytes against the deadline the ServerOk carries ('quote:route_refused');
  * 10. the route bytes stored by their hash for ROUTE_BYTES_TTL_SECONDS ('store_unavailable');
- * 11. 'allowance': the batch, run as a whole simulation from the payer ('simulate:<failure>'); 'permit2': an unused
- *     random Permit2 nonce, the typed data, and the payer's BSC-USD allowance to Permit2 beside what is needed.
- * A chain read that fails is 'quote:chain_unavailable'. Answers { kind: 'order', path, block, deadline, amountIn,
- * minStockOut, stockOut, routeHash, termsHash, serverOk, then calls and gas, or typedData, nonce and permit2Allowance }.
- * A reply holds no route bytes except inside the batch's buyAndGift call, which the payer's own wallet must send.
+ * 11. an unused random Permit2 nonce, the typed data, and the payer's BSC-USD allowance to Permit2 beside what is needed.
+ * A chain read that fails is 'quote:chain_unavailable'. Answers { kind: 'order', path: 'permit2', block, deadline,
+ * amountIn, minStockOut, stockOut, routeHash, termsHash, serverOk, typedData, nonce, permit2Allowance }. No reply
+ * holds the route bytes.
  */
 export async function handleBnbBuyQuote(deps: BnbBuyDeps | null, body: unknown, context: RouteContext): Promise<Handled> {
   if (deps === null) return UNAVAILABLE_ANSWER
@@ -355,6 +357,7 @@ async function quote(deps: BnbBuyDeps, body: unknown, { request, meta }: RouteCo
   const { payer, terms, amountIn, path } = b
   const { vault, reader } = deps
   trail.fields.path = path
+  if (path !== 'permit2') return refusal(trail, 'quote:bad_request', 'path_retired')
   if (!offeredForPurchase(terms.token)) return refusal(trail, bStockByToken(terms.token) === undefined ? 'quote:bad_token' : 'quote:no_independent_price')
 
   trail.onThrow = 'quote:chain_unavailable'
@@ -370,7 +373,7 @@ async function quote(deps: BnbBuyDeps, body: unknown, { request, meta }: RouteCo
   }
   const q = quoted.quote
   if (!sameQuote(q, { token: terms.token, amountIn, payer, vault })) return refusal(trail, 'quote:quote_refused', 'quote_mismatch')
-  if (path === 'permit2' && (q.routerCallData.length - 2) / 2 > PERMIT2_ROUTE_MAX_BYTES) return refusal(trail, 'quote:route_too_long')
+  if ((q.routerCallData.length - 2) / 2 > PERMIT2_ROUTE_MAX_BYTES) return refusal(trail, 'quote:route_too_long')
   trail.fields.block = q.block.number.toString()
   trail.fields.routeHash = q.routeHash
   if (deps.payerProof.serverClock() - q.block.timestamp > QUOTE_BLOCK_MAX_AGE_SECONDS) return refusal(trail, 'quote:stale_block')
@@ -433,13 +436,6 @@ async function quote(deps: BnbBuyDeps, body: unknown, { request, meta }: RouteCo
     routeHash: q.routeHash,
     termsHash: termsHash(terms, b.note),
     serverOk: signed.serverOk,
-  }
-  if (path === 'allowance') {
-    trail.onThrow = 'simulate:upstream_error'
-    const batch = allowanceBatch(order)
-    const simulated = await deps.simulate(batch)
-    if (!simulated.ok) return refusal(trail, `simulate:${simulated.failure}`, simulated.revert ?? simulated.reason)
-    return { ...reply, calls: batch.calls, gas: simulated.gas }
   }
   trail.onThrow = 'quote:chain_unavailable'
   const [nonce, current] = await Promise.all([reader.permit2Nonce(payer), reader.permit2Allowance(payer)])

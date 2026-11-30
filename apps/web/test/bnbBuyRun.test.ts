@@ -3,10 +3,9 @@
 // wallet signs with a real key; the chain is an object that lands a purchase only when the wallet or the relay sent
 // one; the browser's records are the real sentGifts functions over an in-memory localStorage. These tests prove the
 // run's order and its promises: the key before any prompt, the exact Permit2 approval before the challenge, the page
-// check before the wallet, the path a wallet takes, the fallback on a wallet that cannot batch, what is kept after a
-// payment may be on its way, and that no signature or ServerOk reaches storage.
-import { bStockGiftVaultAbi } from '@moi/bnb/escrow/abi'
-import type { BatchCall } from '@moi/bnb/client/batch'
+// check before the wallet, that every purchase takes the Permit2 path whatever the wallet says about batching, the
+// stop for a wallet that cannot sign typed data, what is kept after a payment may be on its way, and that no
+// signature or ServerOk reaches storage.
 import { payerProofTypedData } from '@moi/escrow/payerProof'
 import { BNB_USDT, PERMIT2, moiDomain, permit2BuyTypedData, serverOkDigest, termsHash, type GiftTerms, type Purchase } from '@moi/escrow/typedData'
 import { decodeFunctionData, encodeFunctionData, erc20Abi, getAddress, keccak256, toHex, type Address, type Hex } from 'viem'
@@ -33,7 +32,6 @@ const NOW = BigInt(nvdab.block.timestamp)
 const STOCK_OUT = 6_610_307_176_409_894n
 const FLOOR = (STOCK_OUT * 99n + 99n) / 100n
 const NONCE: Hex = `0x${'ab'.repeat(32)}`
-const BATCH_TX = keccak256(toHex('batch'))
 const RELAY_TX = keccak256(toHex('relay'))
 const ORIGIN = 'https://moi.example'
 
@@ -54,8 +52,7 @@ type World = {
   posted: Posted[]
   serverOks: Hex[]
   signatures: Hex[]
-  sent: { to: Address; data: Hex; gas?: bigint }[]
-  batchCalls: (readonly BatchCall[])[]
+  sent: { to: Address; data: Hex }[]
   landed: Map<Hex, Address>
   writes: string[]
   events: BnbBuyEvent[]
@@ -110,24 +107,28 @@ async function serve(path: string, init: RequestInit): Promise<Response> {
     return json(200, { kind: 'challenge', typedData: payerProofTypedData(moiDomain(56, VAULT), PAYER, NONCE, expires) })
   }
   if (path === '/api/bnb/buy-quote') {
+    // As Moi's own route: the allowance path is retired and refused.
+    if (body.path !== 'permit2') return json(400, { kind: 'refused', code: 'quote:bad_request' })
     const terms = termsOf(body.terms as Record<string, unknown>)
     const note = body.note as Hex
     const purchase: Purchase = { payer: PAYER, terms: termsHash(terms, note), amountIn: AMOUNT_IN, minStockOut: FLOOR, route: keccak256(ROUTE), deadline: world.time + 300n }
     const serverOk = (await APPROVER.sign({ hash: serverOkDigest(moiDomain(56, VAULT), purchase) })).toLowerCase() as Hex
     world.serverOks.push(serverOk)
-    const fields = { kind: 'order', path: body.path, block: 1n, deadline: purchase.deadline, amountIn: AMOUNT_IN, minStockOut: FLOOR, stockOut: STOCK_OUT, routeHash: purchase.route, termsHash: purchase.terms, serverOk }
-    const buy = { payer: PAYER, amountIn: AMOUNT_IN, minStockOut: FLOOR, deadline: purchase.deadline }
-    const order =
-      body.path === 'allowance'
-        ? {
-            ...fields,
-            calls: [
-              { to: BSC_USD, data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [VAULT, AMOUNT_IN] }), value: 0n },
-              { to: VAULT, data: encodeFunctionData({ abi: bStockGiftVaultAbi, functionName: 'buyAndGift', args: [terms, note, body.keyProof as Hex, buy, ROUTE, '0x', serverOk] }), value: 0n },
-            ],
-            gas: { estimate: 800_000n, limit: 1_040_000n, used: 700_000n, approveUsed: 46_000n },
-          }
-        : { ...fields, typedData: permit2BuyTypedData(VAULT, purchase, 77n), nonce: 77n, permit2Allowance: { needed: AMOUNT_IN, current: world.permit2Allowance } }
+    const order = {
+      kind: 'order',
+      path: body.path,
+      block: 1n,
+      deadline: purchase.deadline,
+      amountIn: AMOUNT_IN,
+      minStockOut: FLOOR,
+      stockOut: STOCK_OUT,
+      routeHash: purchase.route,
+      termsHash: purchase.terms,
+      serverOk,
+      typedData: permit2BuyTypedData(VAULT, purchase, 77n),
+      nonce: 77n,
+      permit2Allowance: { needed: AMOUNT_IN, current: world.permit2Allowance },
+    }
     return json(200, world.tamper === null ? order : world.tamper(JSON.parse(JSON.stringify(order, (_k, v: unknown) => (typeof v === 'bigint' ? v.toString() : v)))))
   }
   if (path === '/api/bnb/buy-relay') {
@@ -157,7 +158,7 @@ const chain = (): BnbBuyChain => ({
   recovery: { keyUsed: async () => false, nextGiftId: async () => 7n, giftAt: async () => null },
 })
 
-type WalletPlan = Readonly<{ batch?: 'supported' | 'unsupported'; batchFault?: () => unknown; permitFault?: unknown }>
+type WalletPlan = Readonly<{ proofFault?: unknown; permitFault?: unknown }>
 
 function wallet(plan: WalletPlan = {}): BnbBuyWallet {
   const account = privateKeyToAccount(PAYER_KEY)
@@ -167,42 +168,34 @@ function wallet(plan: WalletPlan = {}): BnbBuyWallet {
   }
   return {
     address: PAYER,
-    batch:
-      plan.batch === undefined
-        ? null
-        : {
-            capabilities: async () => ({ '0x38': { atomic: { status: plan.batch } } }),
-            sendCalls: async (calls) => {
-              prompt('batch')
-              world.batchCalls.push(calls)
-              if (plan.batchFault !== undefined) throw plan.batchFault()
-              const decoded = decodeFunctionData({ abi: bStockGiftVaultAbi, data: calls[1]?.data ?? '0x' })
-              world.landed.set(BATCH_TX, getAddress((decoded.args[0] as GiftTerms).claimKey))
-              return { id: 'batch-1' }
-            },
-            callsStatus: async () => ({ status: 200, chainId: '0x38', atomic: true, receipts: [{ transactionHash: BATCH_TX }] }),
-          },
     signTypedData: async (typedData) => {
       prompt(`sign:${typedData.primaryType}`)
+      if (typedData.primaryType === 'PayerProof' && plan.proofFault !== undefined) throw plan.proofFault
       if (typedData.primaryType === 'PermitWitnessTransferFrom' && plan.permitFault !== undefined) throw plan.permitFault
       const signature = await account.signTypedData(typedData as Parameters<typeof account.signTypedData>[0])
       world.signatures.push(signature.toLowerCase() as Hex)
       return signature
     },
+    // Only an approval to Permit2 changes anything here: a purchase the wallet sent itself would land nowhere.
     sendTransaction: async (tx) => {
       prompt(`tx:${tx.data.slice(0, 10)}`)
       world.sent.push(tx)
-      const hash = keccak256(toHex(`tx-${world.sent.length}`))
       if (getAddress(tx.to) === BSC_USD) {
         const { args } = decodeFunctionData({ abi: erc20Abi, data: tx.data })
         if (getAddress(String(args[0])) === getAddress(PERMIT2)) world.permit2Allowance = args[1] as bigint
-      } else {
-        const decoded = decodeFunctionData({ abi: bStockGiftVaultAbi, data: tx.data })
-        world.landed.set(hash, getAddress((decoded.args[0] as GiftTerms).claimKey))
       }
-      return hash
+      return keccak256(toHex(`tx-${world.sent.length}`))
     },
   }
+}
+
+// A wallet that would batch if asked, answering `status` for chain 56. Every batch request it gets is written down.
+function batching(status: 'supported' | 'ready' | 'unsupported') {
+  const asked = (what: string) => async () => {
+    world.trace.push(`batch:${what}`)
+    return what === 'capabilities' ? { '0x38': { atomic: { status } } } : { id: 'batch-1' }
+  }
+  return Object.assign(wallet(), { batch: { capabilities: asked('capabilities'), sendCalls: asked('sendCalls'), callsStatus: asked('callsStatus') } })
 }
 
 const ports = (w: BnbBuyWallet): BnbBuyPorts => ({
@@ -218,7 +211,6 @@ const ports = (w: BnbBuyWallet): BnbBuyPorts => ({
   },
   origin: ORIGIN,
   newKey: () => CLAIM_KEY,
-  sleep: async () => undefined,
   approver: APPROVER.address,
 })
 
@@ -240,7 +232,6 @@ beforeEach(() => {
     serverOks: [],
     signatures: [],
     sent: [],
-    batchCalls: [],
     landed: new Map(),
     writes: [],
     events: [],
@@ -284,6 +275,8 @@ describe('runBnbBuy', () => {
 
   it('no approval when the allowance already covers the gift', async () => {
     world.permit2Allowance = AMOUNT_IN
+    // Moi pays the purchase's fee, so a wallet holding no BNB at all still sends.
+    world.bnb = 0n
     const outcome = await run(wallet())
     expect(outcome.kind).toBe('sent')
     expect(world.sent).toEqual([])
@@ -304,40 +297,35 @@ describe('runBnbBuy', () => {
     expect(reread).toBeLessThan(firstIndex('prompt:sign:PayerProof'))
   })
 
-  it('a batching wallet takes the allowance path', async () => {
-    const outcome = await run(wallet({ batch: 'supported' }))
-    expect(outcome).toMatchObject({ kind: 'sent', giftId: 7n, received: STOCK_OUT })
-    expect(quotes().map((post) => post.body.path)).toEqual(['allowance'])
-    expect(world.batchCalls).toHaveLength(1)
-    expect(world.sent).toEqual([])
-    expect(world.events[0]).toEqual({ kind: 'path', path: 'allowance', rows: ['prove', 'price', 'together', 'read'] })
-    // A wallet that says it cannot batch atomically, or one the page never offers a batch, pays by Permit2.
-    world.permit2Allowance = AMOUNT_IN
-    world.posted = []
-    await run(wallet({ batch: 'unsupported' }))
-    expect(quotes().map((post) => post.body.path)).toEqual(['permit2'])
+  it('every BNB purchase takes the Permit2 path, whatever the wallet answers about batching', async () => {
+    for (const status of ['supported', 'ready', 'unsupported'] as const) {
+      world.permit2Allowance = 0n
+      world.posted = []
+      world.events = []
+      world.sent = []
+      expect(await run(batching(status))).toMatchObject({ kind: 'sent', giftId: 7n, received: STOCK_OUT })
+      expect(quotes().map((post) => post.body.path)).toEqual(['permit2'])
+      expect(relays()).toHaveLength(1)
+      expect(world.events.filter((event) => event.kind === 'path')).toEqual([{ kind: 'path', path: 'permit2', rows: ['allow_permit2', 'prove', 'price', 'sign_payment', 'relay', 'read'] }])
+      // The one transaction the wallet sends itself is the exact approval to Permit2, never the purchase.
+      expect(world.sent.map((tx) => getAddress(tx.to))).toEqual([BSC_USD])
+    }
+    expect(world.trace.filter((entry) => entry.startsWith('batch:'))).toEqual([])
   })
 
-  it('no_batch with 120 s left reuses the same ServerOk on permit2', async () => {
+  it('a wallet that cannot sign typed data stops at no_typed_data, and nothing is bought', async () => {
     world.permit2Allowance = AMOUNT_IN
-    const lagging = (left: bigint) => () => {
-      world.time = NOW + 300n - left
-      return Object.assign(new Error('wallet_sendCalls is not supported'), { code: 5700 })
-    }
-    const outcome = await run(wallet({ batch: 'supported', batchFault: lagging(120n) }))
-    expect(outcome).toMatchObject({ kind: 'sent', giftId: 7n })
+    const unsupported = Object.assign(new Error('eth_signTypedData_v4 is not supported'), { code: 4200 })
+    // At the payment, after the ownership proof went through.
+    expect(await run(wallet({ permitFault: unsupported }))).toEqual({ kind: 'stopped', reason: 'no_typed_data', keySaved: false })
     expect(quotes()).toHaveLength(1)
-    expect(relays()[0]?.body).toMatchObject({ serverOk: world.serverOks[0], permitNonce: '4242', buy: { deadline: String(NOW + 300n) } })
-    expect(world.trace.filter((entry) => entry === 'prompt:sign:PayerProof')).toHaveLength(1)
-
-    // One second less and the run takes a fresh proof and quote on the Permit2 path instead.
+    // At the ownership proof, before Moi is asked for a price.
     world.posted = []
-    world.serverOks = []
-    world.time = NOW
-    const fresh = await run(wallet({ batch: 'supported', batchFault: lagging(119n) }))
-    expect(fresh.kind).toBe('sent')
-    expect(quotes().map((post) => post.body.path)).toEqual(['allowance', 'permit2'])
-    expect(relays()[0]?.body.serverOk).toBe(world.serverOks[1])
+    expect(await run(wallet({ proofFault: unsupported }))).toEqual({ kind: 'stopped', reason: 'no_typed_data', keySaved: false })
+    expect(quotes()).toEqual([])
+    expect(relays()).toEqual([])
+    expect(world.sent).toEqual([])
+    expect(listMaking()).toEqual([])
   })
 
   it('the route bytes never leave the server on permit2', async () => {
@@ -346,11 +334,6 @@ describe('runBnbBuy', () => {
     await run(wallet())
     expect(relays()).toHaveLength(1)
     expect(relays()[0]?.body.routeHash).toBe(keccak256(ROUTE))
-    for (const post of world.posted) expect(post.text.includes(bytes)).toBe(false)
-    // After a batch the wallet could not send, the bytes the allowance reply carried are not posted back either.
-    world.posted = []
-    await run(wallet({ batch: 'supported', batchFault: () => Object.assign(new Error('no'), { code: -32601 }) }))
-    expect(relays()).toHaveLength(1)
     for (const post of world.posted) expect(post.text.includes(bytes)).toBe(false)
   })
 
@@ -361,14 +344,6 @@ describe('runBnbBuy', () => {
     expect(outcome).toEqual({ kind: 'stopped', reason: 'order_mismatch', code: 'loose_floor', keySaved: false })
     expect(world.trace.filter((entry) => entry.startsWith('prompt:'))).toEqual(['prompt:sign:PayerProof'])
     expect(listMaking()).toEqual([])
-    // The same for a batch whose approval asks for more than the gift.
-    world.trace = []
-    world.tamper = (order) => {
-      const calls = order.calls as { data: Hex }[]
-      return { ...order, calls: [{ ...calls[0], data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [VAULT, AMOUNT_IN * 2n] }) }, calls[1]] }
-    }
-    expect(await run(wallet({ batch: 'supported' }))).toMatchObject({ kind: 'stopped', reason: 'order_mismatch', code: 'wrong_approve' })
-    expect(world.batchCalls).toEqual([])
   })
 
   it('after the relay POST the key is kept until landsBefore', async () => {
@@ -385,7 +360,7 @@ describe('runBnbBuy', () => {
 
   it('the payment signature and ServerOk are never written to storage', async () => {
     await run(wallet())
-    await run(wallet({ batch: 'supported' }))
+    await run(wallet())
     expect(world.signatures.length).toBeGreaterThanOrEqual(3)
     expect(world.serverOks).toHaveLength(2)
     expect(world.writes.length).toBeGreaterThan(0)
@@ -418,7 +393,7 @@ describe('runBnbBuy', () => {
 describe('bnbCheck', () => {
   it('the automatic check opens no wallet', async () => {
     const touched: string[] = []
-    const watched = new Proxy(wallet({ batch: 'supported' }), {
+    const watched = new Proxy(batching('supported'), {
       get(target, name) {
         touched.push(String(name))
         return Reflect.get(target, name)

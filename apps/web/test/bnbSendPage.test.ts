@@ -1,16 +1,26 @@
-// Not covered here: the screens themselves, a real wallet, the BNB server or a live node. These tests prove the
-// pure parts of the BNB Chain send page: how BNB's stock list becomes the page's list (and how a token's price
-// becomes a share's), the limits both chains share and every sentence the page adds, the words for each answer of
-// the balance check, the label of every step in the progress list, and that the old BNB send is gone from the words.
-import { describe, expect, it } from 'vitest'
+// Not covered here: the screens beyond the checked-gift panel, a click, a real wallet, the BNB server or a live
+// node. These tests prove the pure parts of the BNB Chain send page: how BNB's stock list becomes the page's list
+// (and how a token's price becomes a share's), the limits both chains share and every sentence the page adds, the
+// line the checked-gift panel shows before Send on each chain, the words for each answer of the balance check, the
+// label of every step in the progress list, and that the old BNB send and the retired one-step batch are gone from
+// the words.
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it, vi } from 'vitest'
+import { CheckedBuy } from '../src/components/send/SendPanels.tsx'
 import { LEAST_GAS_BNB, bnbAfford, type BnbAffordance, type BnbBalances } from '../src/lib/bnbAfford.ts'
 import type { BnbBuyRow } from '../src/lib/bnbBuyRun.ts'
 import * as words from '../src/lib/bnbSendWords.ts'
-import { BNB_AFFORD_WORDS, BNB_GUIDE_LINES, BNB_NOT_SOLD_WORDS, BNB_PERMIT2_WORDS, BNB_RECOVERY_WORDS, BNB_UPGRADE_WORDS, bnbBuyRowLabel } from '../src/lib/bnbSendWords.ts'
+import { BNB_AFFORD_WORDS, BNB_GUIDE_LINES, BNB_NOT_SOLD_WORDS, BNB_PERMIT2_WORDS, BNB_RECOVERY_WORDS, bnbBuyRowLabel } from '../src/lib/bnbSendWords.ts'
 import * as terms from '../src/lib/sendTerms.ts'
 import { BASE_LIMITS, WAITS, checkTerms, waitsWithin } from '../src/lib/sendTerms.ts'
 import { TERMS_WORDS } from '../src/lib/sendWords.ts'
 import { BNB_CHAIN, STOCK_SOURCES, pricePerShare8, readStockReply, sortStocks, type StockChoice, type StockSource } from '../src/lib/stockFeed.ts'
+
+// Vitest here has no "@/" alias, so each module the panel imports that way is handed the real file by its own path.
+vi.mock('@/lib/bnbSendWords.ts', () => import('../src/lib/bnbSendWords.ts'))
+vi.mock('@/lib/sendTerms.ts', () => import('../src/lib/sendTerms.ts'))
+vi.mock('@/lib/sendWords.ts', () => import('../src/lib/sendWords.ts'))
 
 const bnbSource: StockSource = { chain: 'BNB Chain', chainId: BNB_CHAIN, path: '/api/bnb/stocks' }
 const baseSource: StockSource = { chain: 'Base', chainId: 8453, path: '/api/base/stocks' }
@@ -175,10 +185,16 @@ describe('the sentences the page adds for BNB Chain', () => {
     expect(words.usdtText('$25')).toBe('$25 in USDT')
   })
 
-  it('says what a wallet may ask before a one-step gift, and whose ask it is', () => {
-    expect(BNB_UPGRADE_WORDS).toBe(
-      'Your wallet may first ask to upgrade this account to a smart account, so it can do the whole gift in one step. That request comes from your wallet, not from Moi.',
-    )
+  it('no longer says anything about a one-step batch or a smart-account upgrade', () => {
+    expect(Object.keys(words)).not.toContain('BNB_UPGRADE_WORDS')
+    const strings: string[] = []
+    const collect = (value: unknown) => {
+      if (typeof value === 'string') strings.push(value)
+      else if (Array.isArray(value)) value.forEach(collect)
+      else if (typeof value === 'object' && value !== null) Object.values(value).forEach(collect)
+    }
+    collect(words)
+    for (const text of strings) expect(text).not.toMatch(/one step|smart account|upgrade/i)
   })
 
   it('has no gift wrap anywhere in its exports or its sentences', () => {
@@ -209,8 +225,28 @@ describe('the sentences the page adds for BNB Chain', () => {
   it('tells a Base passkey wallet that it works on Base only, and a BNB sender what Permit2 is before Send', () => {
     expect(words.BNB_BASE_ONLY_WORDS).toBe('This wallet works on Base only. Use another wallet for BNB Chain.')
     expect(BNB_PERMIT2_WORDS).toBe(
-      "If your wallet cannot pay in one step, it first asks you to let Permit2, a payment contract many apps use, spend exactly this gift's USDT. That costs a little BNB. Then the payment is a free signature, and Moi sends the purchase for you.",
+      "Your wallet asks you up to three times: to let Permit2, a payment contract many apps use, spend exactly this gift's USDT (a tiny BNB fee, skipped if it already can), then a free signature that proves this wallet is yours, then a free signature for the payment. Moi then sends the purchase privately, so trading bots can't see it coming, and pays its fee. The gift's link is made in this browser, so keep this tab open until the link shows.",
     )
+  })
+
+  it('the BNB send panel says up to three times and privately', () => {
+    const textOf = (html: string) => html.replace(/<[^>]*>/g, ' ').replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/\s+/g, ' ')
+    const panel = (bnb: boolean) =>
+      textOf(
+        renderToStaticMarkup(
+          createElement(CheckedBuy, { name: 'NVIDIA Corp', total: 25_000_000n, people: 1, sharesAtLeast: '0.1642', bnb, moved: false, busy: false, agreed: true, onSend: () => undefined }),
+        ),
+      )
+    const bnb = panel(true)
+    expect(bnb.split(BNB_PERMIT2_WORDS)).toHaveLength(2)
+    expect(bnb).toContain('Your wallet asks you up to three times')
+    expect(bnb).toContain('Moi then sends the purchase privately')
+    expect(bnb).not.toContain('asks you twice')
+    expect(bnb.match(/keep this tab open/g)).toHaveLength(1)
+    // Base keeps its own line, which names no Permit2 step and no private sending.
+    const base = panel(false)
+    expect(base).toContain('Your wallet asks you twice: first a free signature that proves this wallet is yours, then the payment.')
+    expect(base).not.toMatch(/permit2|three times|privately/i)
   })
 
   it('has no em-dash and no promise of a return by itself anywhere in its sentences', () => {
@@ -221,7 +257,7 @@ describe('the sentences the page adds for BNB Chain', () => {
       else if (typeof value === 'object' && value !== null) Object.values(value).forEach(collect)
     }
     collect(words)
-    expect(strings.length).toBeGreaterThan(20)
+    expect(strings.length).toBeGreaterThanOrEqual(20)
     for (const text of strings) {
       expect(text).not.toContain(EM_DASH)
       expect(text).not.toMatch(/by itself/i)
@@ -241,14 +277,14 @@ describe('the answers of the balance check', () => {
 
   it('says each shortfall in its own words', () => {
     expect(BNB_AFFORD_WORDS.short_money).toBe('This wallet holds less USDT on BNB Chain than the gift. Add USDT on BNB Chain and check again.')
-    expect(BNB_AFFORD_WORDS.short_gas).toBe('This wallet needs a little BNB for the network fee, about 0.0005 BNB.')
+    expect(BNB_AFFORD_WORDS.short_gas).toBe('This wallet needs a little BNB to pay the approval fee, well under a cent. Add a little BNB and try again.')
     expect(words.BNB_NO_BALANCES_WORDS).toBe('Moi could not read your balances on BNB Chain just now. Try again in a minute.')
   })
 
   it('finds the words that match what bnbAfford answers, for each shortfall in the order it checks', () => {
     const cases: [BnbBalances, BnbAffordance, string][] = [
       [nothing, 'short_money', 'This wallet holds less USDT on BNB Chain than the gift.'],
-      [held({ bnb: 0n }), 'short_gas', 'This wallet needs a little BNB for the network fee'],
+      [held({ bnb: 0n }), 'short_gas', 'This wallet needs a little BNB to pay the approval fee'],
     ]
     for (const [balances, expected, start] of cases) {
       const answer = bnbAfford(balances, GIFT)
@@ -267,11 +303,8 @@ describe('the progress list of a BNB Chain purchase', () => {
       allow_permit2: 'Let Permit2 spend exactly $25 of USDT',
       prove: 'Prove this wallet is yours (a free signature)',
       price: "Get Moi's price and check it",
-      together: 'Buy NVIDIA Corp and seal the gift',
-      buy: 'Buy NVIDIA Corp and seal the gift',
       sign_payment: 'Sign the $25 USDT payment (free)',
       relay: 'Moi sends the purchase and pays its fee',
-      allow_vault: 'Allow $25 of USDT for the purchase',
       read: 'Read the gift back and make its link',
     }
     for (const [id, label] of Object.entries(labels)) expect(bnbBuyRowLabel(id as BnbBuyRow, naming)).toBe(label)

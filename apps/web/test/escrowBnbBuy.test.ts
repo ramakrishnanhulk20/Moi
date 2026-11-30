@@ -258,7 +258,7 @@ describe('the BNB purchase routes', () => {
   it('buy-quote refuses SPYB and QQQB', async () => {
     for (const token of [SPYB, QQQB]) {
       const h = harness()
-      const { body, cookie } = await signedQuote(h, 'allowance', token)
+      const { body, cookie } = await signedQuote(h, 'permit2', token)
       expect(outcome(await handleBnbBuyQuote(h.deps, body, context({ cookie })))).toEqual({ kind: 'refused', code: 'quote:no_independent_price' })
       expect(h.calls.quotes).toEqual([])
       expect(h.calls.approverAt).toEqual([])
@@ -267,7 +267,7 @@ describe('the BNB purchase routes', () => {
 
   it('buy-quote refuses without a session cookie', async () => {
     const h = harness()
-    const { body } = await signedQuote(h, 'allowance')
+    const { body } = await signedQuote(h, 'permit2')
     for (const cookie of [undefined, 'moi_buy_session=not-one-moi-issued', 'other=1']) {
       const reply = outcome(await handleBnbBuyQuote(h.deps, body, context(cookie === undefined ? {} : { cookie })))
       expect(reply).toEqual({ kind: 'refused', code: 'no_buy_session' })
@@ -277,8 +277,8 @@ describe('the BNB purchase routes', () => {
 
   it("buy-quote signs ServerOk at the quote's own block", async () => {
     const h = harness()
-    const reply = await order(h, 'allowance')
-    expect(reply).toMatchObject({ kind: 'order', path: 'allowance', block: BLOCK.number, deadline: BLOCK.timestamp + 300n, amountIn: AMOUNT_IN, stockOut: STOCK_OUT, routeHash: ROUTE_HASH })
+    const reply = await order(h, 'permit2')
+    expect(reply).toMatchObject({ kind: 'order', path: 'permit2', block: BLOCK.number, deadline: BLOCK.timestamp + 300n, amountIn: AMOUNT_IN, stockOut: STOCK_OUT, routeHash: ROUTE_HASH })
     // The approver in effect was read at the quote's block and no other, and the ServerOk covers that block's route.
     expect(h.calls.approverAt).toEqual([BLOCK.number])
     const signer = await recoverStrict(serverOkDigest(moiDomain(56, VAULT), purchaseOf(h, reply)), reply.serverOk)
@@ -289,14 +289,33 @@ describe('the BNB purchase routes', () => {
     const key = routeBytesKey(h.store, VAULT, ROUTE_HASH)
     expect(h.redis.strings.get(key)).toBe(ROUTE)
     expect(h.redis.expiries.get(key)).toBe(ROUTE_BYTES_TTL_SECONDS)
-    expect(h.calls.simulations).toBe(1)
+    expect(h.calls.simulations).toBe(0)
+  })
+
+  it('BNB buy-quote refuses the allowance path', async () => {
+    const h = harness()
+    const { body, cookie } = await signedQuote(h, 'allowance')
+    expect(outcome(await handleBnbBuyQuote(h.deps, body, context({ cookie })))).toEqual({ kind: 'refused', code: 'quote:bad_request' })
+    // Refused before Moi read the chain, asked Binance, signed, stored or tried anything for it.
+    expect(h.calls.quotes).toEqual([])
+    expect(h.calls.approverAt).toEqual([])
+    expect(h.calls.simulations).toBe(0)
+    expect(await h.log.entriesFor(56, VAULT)).toEqual([])
+    expect(h.redis.strings.has(routeBytesKey(h.store, VAULT, ROUTE_HASH))).toBe(false)
+    expect(h.lines).toContainEqual(expect.objectContaining({ event: 'bnb_buy_quote', outcome: 'refused', code: 'quote:bad_request', path: 'allowance' }))
+    // Any other path is a body the route cannot read at all.
+    for (const path of ['two_transactions', 'PERMIT2', '']) {
+      expect(outcome(await handleBnbBuyQuote(h.deps, { ...body, path }, context({ cookie })))).toEqual({ kind: 'refused', code: 'bad_request' })
+    }
+    // The same request on the Permit2 path goes through.
+    expect(outcome(await handleBnbBuyQuote(h.deps, { ...body, path: 'permit2' }, context({ cookie })))).toMatchObject({ kind: 'order', path: 'permit2' })
   })
 
   it('buy-quote checks the route again against the signed deadline', async () => {
     // The route's bytes end at ROUTE_DEADLINE; a quote block this late gives a ServerOk that runs past them.
     const late = Object.freeze({ number: BLOCK.number + 700n, timestamp: ROUTE_DEADLINE - 200n })
     const h = harness({ block: late })
-    expect(await order(h, 'allowance')).toEqual({ kind: 'refused', code: 'quote:route_refused' })
+    expect(await order(h, 'permit2')).toEqual({ kind: 'refused', code: 'quote:route_refused' })
     const [entry] = (await h.log.entriesFor(56, VAULT)) as ReadonlyArray<{ deadline: bigint }>
     expect(entry?.deadline).toBe(late.timestamp + 300n)
     expect(entry !== undefined && entry.deadline > ROUTE_DEADLINE).toBe(true)
@@ -308,7 +327,7 @@ describe('the BNB purchase routes', () => {
   it('a BNB quote older than 60 s refuses quote:stale_block', async () => {
     expect(QUOTE_BLOCK_MAX_AGE_SECONDS).toBe(60n)
     const late = harness({ clock: BLOCK.timestamp + 61n })
-    expect(await order(late, 'allowance')).toEqual({ kind: 'refused', code: 'quote:stale_block' })
+    expect(await order(late, 'permit2')).toEqual({ kind: 'refused', code: 'quote:stale_block' })
     // Refused before Moi signed or stored anything for it.
     expect(late.calls.approverAt).toEqual([])
     expect(await late.log.entriesFor(56, VAULT)).toEqual([])
@@ -325,14 +344,7 @@ describe('the BNB purchase routes', () => {
     expect(signed).toMatchObject({ kind: 'order', path: 'permit2', nonce: 42n, permit2Allowance: { needed: AMOUNT_IN, current: 0n } })
     expect((signed.typedData as { message: { witness: { route: Hex } } }).message.witness.route).toBe(ROUTE_HASH)
     expect(toJson(signed)).not.toContain(tail)
-    // The payer's own wallet sends the allowance batch, so its buyAndGift must carry the bytes; nothing else does.
-    const batch = await order(h, 'allowance')
-    const calls = batch.calls as ReadonlyArray<{ data: Hex }>
-    expect(calls[1]?.data).toContain(tail)
-    const { calls: _, ...rest } = batch
-    expect(toJson(rest)).not.toContain(tail)
-    expect(toJson(calls[0])).not.toContain(tail)
-    for (const reply of [signed, batch]) expect(Object.keys(reply)).not.toContain('routerCallData')
+    expect(Object.keys(signed)).not.toContain('routerCallData')
   })
 
   it('buy-relay refuses an unknown or expired routeHash', async () => {
@@ -397,8 +409,6 @@ describe('the BNB purchase routes', () => {
     expect(await order(h, 'permit2')).toEqual({ kind: 'refused', code: 'quote:route_too_long' })
     // Refused before Moi signed anything for it.
     expect(await h.log.entriesFor(56, VAULT)).toEqual([])
-    // The payer's own allowance send is not held to the relayer's cap: it goes on to the route check.
-    expect(await order(h, 'allowance')).toEqual({ kind: 'refused', code: 'quote:route_refused' })
     expect(await order(harness({ route: longest }), 'permit2')).toEqual({ kind: 'refused', code: 'quote:route_refused' })
   })
 

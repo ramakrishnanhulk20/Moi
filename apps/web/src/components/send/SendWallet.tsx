@@ -19,7 +19,6 @@ import {
   BNB_CHECKING_WORDS,
   BNB_NO_BALANCES_WORDS,
   BNB_NO_PRICE_WORDS,
-  BNB_UPGRADE_WORDS,
   BNB_WALLET_WORDS,
   bnbBuyRowLabel,
 } from '@/lib/bnbSendWords.ts'
@@ -516,7 +515,6 @@ function Steps({ stock, total, people, note, waitSeconds, agreed, held, priceKey
     const explorerTx = currentVaultOn(naming.chainId)?.explorerTx
     return (
       <div className="send-wallet">
-        {sheet?.chain === 'bnb' && sheet.rows.some((row) => row.id === 'together' && row.state !== 'waiting') ? <p className="send-said">{BNB_UPGRADE_WORDS}</p> : null}
         {sheet === null ? (
           <p className="send-status" role="status">
             Getting the gift ready for your wallet.
@@ -535,13 +533,7 @@ function Steps({ stock, total, people, note, waitSeconds, agreed, held, priceKey
             label={(row) => bnbBuyRowLabel(row.id, naming)}
             chain={naming.chain}
             explorerTx={explorerTx}
-            ask={(row) =>
-              row.id === 'together'
-                ? 'batch'
-                : row.id === 'allow_permit2' || row.id === 'allow_vault'
-                  ? { amount: formatUnits(usdtForDollars(naming.total), 18), symbol: 'USDT' }
-                  : null
-            }
+            ask={(row) => (row.id === 'allow_permit2' ? { amount: formatUnits(usdtForDollars(naming.total), 18), symbol: 'USDT' } : null)}
           />
         )}
         {naming.phase === 'stopped' ? <StoppedBuy words={naming.words} onBack={back} /> : <p className="send-said">Keep this tab open. If it closes now, the gift&rsquo;s key is still saved in this browser and this page picks the gift up again.</p>}
