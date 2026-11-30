@@ -37,6 +37,25 @@ describe("store keys added for nonce gaps and b402 wrapping", () => {
   });
 });
 
+describe("version 3 relayer keys", () => {
+  const escrowVault = "0x550b6daa1559d044440dcb64403047698b7fdb37";
+  const payer = "0x70997970c51812dc3a010c7d01b50e0d17dc79c8";
+  it("keys the day spend, the purchase share, a sender's share and the purchase record by chain and vault", () => {
+    const v = getAddress(escrowVault);
+    expect(keys.escrowSpent(escrowVault, "2026-11-30")).toBe(`moi:v1:56:${v}:escrowspent:2026-11-30`);
+    expect(keys.escrowPurchaseSpent(escrowVault, "2026-11-30")).toBe(`moi:v1:56:${v}:escrowbuyspent:2026-11-30`);
+    expect(keys.escrowSenderSpent(escrowVault, payer, "2026-11-30")).toBe(`moi:v1:56:${v}:escrowsenderspent:${getAddress(payer)}-2026-11-30`);
+    expect(keys.escrowPurchase(escrowVault, payer)).toBe(`moi:v1:56:${v}:escrowbuy:${getAddress(payer)}`);
+    expect(keys.escrowSpent(escrowVault, "2026-11-30")).not.toBe(keys.escrowSpent(vault, "2026-11-30"));
+    expect(keys.escrowSenderSpent(escrowVault, payer, "2026-11-30")).not.toBe(keys.relayerSenderSpent(relayer, payer, "2026-11-30"));
+  });
+  it("refuses bad days and addresses", () => {
+    expect(() => keys.escrowSpent(escrowVault, "2026-02-30")).toThrow(RangeError);
+    expect(() => keys.escrowSenderSpent(escrowVault, "0x1234" as `0x${string}`, "2026-11-30")).toThrow(RangeError);
+    expect(() => keys.escrowPurchase("0xnotanaddress" as `0x${string}`, payer)).toThrow(RangeError);
+  });
+});
+
 describe("judge gift keys", () => {
   const h = `0x${"cd".repeat(32)}`;
   it("builds canonical judge keys scoped to the vault", () => {

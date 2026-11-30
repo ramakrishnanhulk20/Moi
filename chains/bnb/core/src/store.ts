@@ -167,6 +167,22 @@ export const keys = {
   rateLimit(scope: "global" | "client", clientHash: string, window: string): StoreKey {
     return key(zeroAddress, "ratelimit", rateLimitValue(scope, clientHash, window));
   },
+  // The version 3 relayer's day spend (V3-C27), keyed by chain and vault so each vault has its own caps: everything
+  // it sent for the vault that day, its purchases, and one sending wallet's share. The wallet's nonce and send lock
+  // stay keyed by the relayer above, because one wallet serves both BNB vaults (Q10).
+  escrowSpent(vault: Address, dayUtc: string): StoreKey {
+    return key(canonicalAddress(vault), "escrowspent", canonicalDay(dayUtc));
+  },
+  escrowPurchaseSpent(vault: Address, dayUtc: string): StoreKey {
+    return key(canonicalAddress(vault), "escrowbuyspent", canonicalDay(dayUtc));
+  },
+  escrowSenderSpent(vault: Address, sender: Address, dayUtc: string): StoreKey {
+    return key(canonicalAddress(vault), "escrowsenderspent", `${canonicalAddress(sender)}-${canonicalDay(dayUtc)}`);
+  },
+  // One relayed purchase per claim key: a second request for the same key finds the first send's record.
+  escrowPurchase(vault: Address, claimKey: Address): StoreKey {
+    return key(canonicalAddress(vault), "escrowbuy", canonicalAddress(claimKey));
+  },
 } as const;
 
 /**
