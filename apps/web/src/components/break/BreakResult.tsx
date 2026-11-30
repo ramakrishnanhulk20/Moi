@@ -112,6 +112,12 @@ export function BreakResult({ outcome, gift, checked }: Props) {
         The vault sends {amount} back to the sender {whoText}. Anyone can send this once the time is up, and the shares can only go to the sender.
       </>
     )
+  } else if (outcome.result === 'unavailable' && outcome.reason === 'disagreement') {
+    // The node did answer here, so "try again in a minute" would be untrue: the chain refused for a reason this row
+    // does not test, or the token's list and the simulation disagreed.
+    tone = 'pending'
+    chip = 'Not shown'
+    sentence = <>The chain answered with a refusal this test does not check, so this run shows nothing.</>
   } else if (outcome.result === 'unavailable') {
     tone = 'pending'
     chip = 'No answer'

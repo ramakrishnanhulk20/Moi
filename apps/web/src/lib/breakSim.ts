@@ -51,10 +51,11 @@ export type BreakMove = Readonly<{ token: Address; from: Address; to: Address; a
  * What one simulated run showed.
  * - `result`: 'paid' when the vault emitted its claim event and the token moved to the recipient; 'returned'
  *   when the vault emitted its refund event and the token moved to the gift's stored sender; 'refused' when the
- *   call reverted; 'unavailable' when nothing trustworthy could be shown.
- * - `reason`: for 'refused', the revert's error name (GiftExpired, NotSender, BadKeySignature, PolicyForbids,
- *   UserSanctioned, ...) or 'unknown'; for 'unavailable', GiftNotOpen when the gift is no longer open, otherwise
- *   which case it was (no_gift, rate_limited, timeout, method_refused, ...); null for 'paid' and 'returned'.
+ *   call reverted with one of the refusals its scenario tests (EXPECTED_REFUSALS); 'unavailable' when nothing
+ *   trustworthy could be shown, a revert for any other reason included.
+ * - `reason`: for 'refused', the revert's error name, always one of EXPECTED_REFUSALS[scenario]; for 'unavailable',
+ *   GiftNotOpen when the gift is no longer open, otherwise which case it was (no_gift, rate_limited, timeout,
+ *   method_refused, disagreement, ...); null for 'paid' and 'returned'.
  * - `block`: the real block whose state the run used (B3); null only when no block was read.
  * - `blockTime`: the clock the vault saw inside the simulation, in Unix seconds.
  * - `recipient`: where the payout was aimed: the claim's recipient, the stored sender for a refund or a hand-back,
@@ -236,6 +237,24 @@ const REFUSALS: Readonly<Record<BreakChain, Abi>> = {
 const STAND_IN_FAILURES: ReadonlySet<string> = new Set(['BadKeySignature', 'BadApproval', 'ApprovalExpired', 'ApprovalWindowTooLong'])
 // The token's own list refusing an address: Base's policy registry, BNB's compliance contract.
 const LIST_REFUSALS: ReadonlySet<string> = new Set(['PolicyForbids', 'UserSanctioned', 'UserBlocked'])
+
+/**
+ * Per scenario, the only refusals that prove its attack was stopped. Any other refusal is the chain saying no for a
+ * reason the row does not test, so it is never shown as that attack failing. An ordinary claim and a refund after
+ * expiry should go through, so no refusal counts for them. One set serves both chains because each chain decodes
+ * reverts with its own ABI (REFUSALS): Base can only name PolicyForbids of the list errors, BNB only UserSanctioned
+ * and UserBlocked.
+ */
+export const EXPECTED_REFUSALS: Readonly<Record<BreakScenario, ReadonlySet<string>>> = Object.freeze({
+  claim_ok: new Set<string>(),
+  claim_sanctioned: LIST_REFUSALS,
+  claim_expired: new Set(['GiftExpired']),
+  refund_after_expiry: new Set<string>(),
+  take_back_stranger: new Set(['NotSender']),
+  decline_wrong_key: new Set(['BadKeySignature']),
+})
+
+const OFF_TARGET_NOTE = 'The chain refused for a reason this test does not check, so nothing is shown.'
 
 const TRANSFER_TOPIC = encodeEventTopics({ abi: tokenAbi, eventName: 'Transfer' })[0]
 
@@ -650,6 +669,8 @@ function verdict(
   if (door === 'refund' && name === 'GiftNotExpired' && sim.time >= snap.gift.expiry) throw refuse('bad_answer')
   // B4: a list refusal for an address the list itself calls clear would be made up, so it is never shown.
   if (scenario === 'claim_sanctioned' && listBlocked === false && LIST_REFUSALS.has(name)) throw refuse('disagreement')
+  // The page calls a refusal the attack being stopped, so a refusal for any other reason must not reach it as one.
+  if (!EXPECTED_REFUSALS[scenario].has(name)) throw new BreakUnavailable('disagreement', OFF_TARGET_NOTE)
   return { result: 'refused', reason: name, moved: Object.freeze([]) }
 }
 

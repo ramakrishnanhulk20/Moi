@@ -1,8 +1,11 @@
 // Not covered here: a real node, a real run, the page in a browser or its layout. These tests prove the words the
 // break page prints for each answer the engine can give, the amount and time formats, the hand-backs section
 // with and without a record, and the two states a card shows before it has read a gift.
+import { readFileSync } from 'node:fs'
+import { bStockGiftVaultAbi } from '@moi/bnb/escrow/abi'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { decodeFunctionResult, encodeAbiParameters, encodeErrorResult, encodeFunctionResult, parseAbi, type Hex } from 'viem'
 import { describe, expect, it, vi } from 'vitest'
 import { BreakCard, BreakFacts, chainClock } from '../src/components/break/BreakCard.tsx'
 import { BreakHow } from '../src/components/break/BreakHow.tsx'
@@ -10,7 +13,7 @@ import { BreakLive, BreakResult, formatAmount, unavailableWords, utcClock, utcDa
 import { BreakTakeBacks } from '../src/components/break/BreakTakeBacks.tsx'
 import { BREAK_GIFTS as CARD_GIFTS } from '@/lib/breakGifts.ts'
 import { BREAK_GIFTS, type BreakRecord } from '../src/lib/breakGifts.ts'
-import { ORDINARY_RECIPIENT, type BreakGiftRead, type BreakOutcome } from '../src/lib/breakSim.ts'
+import { ORDINARY_RECIPIENT, runBreakOn, type BreakGiftRead, type BreakOutcome, type BreakTarget } from '../src/lib/breakSim.ts'
 
 // Vitest here has no "@/" alias, so each module the page imports that way is handed the real file by its own path.
 vi.mock('@/components/proof/Rise.tsx', () => import('../src/components/proof/Rise.tsx'))
@@ -159,6 +162,62 @@ describe('the result of one run', () => {
     for (const result of ['paid', 'refused', 'returned', 'unavailable'] as const) {
       expect(shown({ result, reason: 'unknown' })).not.toContain(EM_DASH)
     }
+  })
+})
+
+describe('a sanctioned claim during an approver stop, run through the engine', () => {
+  type Exchange = { method: string; status: number; body: string }
+  type Recorded = { target: Omit<BreakTarget, 'giftId'> & { giftId: string }; exchanges: Exchange[] }
+  const aggregate3 = parseAbi([
+    'function aggregate3((address target, bool allowFailure, bytes callData)[] calls) view returns ((bool success, bytes returnData)[] returnData)',
+  ])
+  // BNB gift 2's sanctioned run as the node answered it on 30 November 2026: the gift read, two list reads, then a
+  // simulation the token refused with UserSanctioned.
+  const recorded = JSON.parse(readFileSync(new URL('./fixtures/break/bnb-claim_sanctioned.json', import.meta.url), 'utf8')) as Recorded
+  const USER_SANCTIONED = encodeErrorResult({ abi: parseAbi(['error UserSanctioned()']), errorName: 'UserSanctioned' })
+  const APPROVER_STOPPED = encodeErrorResult({ abi: bStockGiftVaultAbi, errorName: 'ApproverStopped' })
+
+  // The gift read's sixth answer is approverStopped(), so a vault under a stop reads true there.
+  function stoppedRead(exchange: Exchange): Exchange {
+    const reply = JSON.parse(exchange.body) as { result: Hex }
+    const answers = decodeFunctionResult({ abi: aggregate3, functionName: 'aggregate3', data: reply.result })
+    const changed = answers.map((answer, i) => (i === 5 ? { ...answer, returnData: encodeAbiParameters([{ type: 'bool' }], [true]) } : answer))
+    return { ...exchange, body: JSON.stringify({ ...reply, result: encodeFunctionResult({ abi: aggregate3, functionName: 'aggregate3', result: changed }) }) }
+  }
+
+  async function rendered(stopped: boolean): Promise<Readonly<{ outcome: BreakOutcome; text: string }>> {
+    const [read, ...rest] = recorded.exchanges
+    if (read === undefined || rest.length !== 3) throw new Error('the recorded run is not a gift read, two list reads and a simulation')
+    const replies = stopped
+      ? [stoppedRead(read), ...rest.slice(0, 2), ...rest.slice(2).map((sim) => ({ ...sim, body: sim.body.replaceAll(USER_SANCTIONED, APPROVER_STOPPED) }))]
+      : recorded.exchanges
+    let calls = 0
+    const fetchFn: typeof fetch = async (_input, init) => {
+      const next = replies[calls]
+      calls += 1
+      const method = (JSON.parse(String(init?.body)) as { method: string }).method
+      if (next === undefined || next.method !== method) throw new Error(`unexpected call ${calls}: ${method}`)
+      return new Response(next.body, { status: next.status, headers: { 'content-type': 'application/json' } })
+    }
+    const outcome = await runBreakOn({ ...recorded.target, giftId: BigInt(recorded.target.giftId) }, 'claim_sanctioned', { fetchFn })
+    const html = renderToStaticMarkup(createElement(BreakResult, { outcome, gift, checked: { address: BLOCKED, blocked: true } }))
+    return { outcome, text: textOf(html) }
+  }
+
+  it('shows the token refusing the address when the token is what refused', async () => {
+    const { outcome, text } = await rendered(false)
+    expect(outcome).toMatchObject({ result: 'refused', reason: 'UserSanctioned' })
+    expect(text).toContain('Refused, as it should be Refused by the stock token: UserSanctioned.')
+  })
+
+  it('never renders "Refused by the stock token" for an ApproverStopped answer', async () => {
+    const { outcome, text } = await rendered(true)
+    expect(outcome).toMatchObject({ result: 'unavailable', reason: 'disagreement' })
+    expect(text).not.toContain('Refused by the stock token')
+    expect(text).not.toContain('Refused, as it should be')
+    expect(text).not.toContain('ApproverStopped')
+    expect(text).toContain('Not shown The chain answered with a refusal this test does not check, so this run shows nothing.')
+    expect(text).not.toContain('did not answer just now')
   })
 })
 

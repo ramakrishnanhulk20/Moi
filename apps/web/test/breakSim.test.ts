@@ -50,7 +50,7 @@ vi.mock('../src/lib/breakGifts.ts', async (importOriginal) => {
 const { privateKeyToAccount } = await import('viem/accounts')
 const { BREAK_GIFTS, BREAK_RECORDED } = await vi.importActual<typeof import('../src/lib/breakGifts.ts')>('../src/lib/breakGifts.ts')
 const { currentVaultOn } = await import('../src/lib/vaults.ts')
-const { VAULT_STORAGE, boundedFetch, claimStandIns, readBreakGift, runBreak, runBreakOn, sanctionedAddress } = await import('../src/lib/breakSim.ts')
+const { EXPECTED_REFUSALS, VAULT_STORAGE, boundedFetch, claimStandIns, readBreakGift, runBreak, runBreakOn, sanctionedAddress } = await import('../src/lib/breakSim.ts')
 type BreakTarget = import('../src/lib/breakSim.ts').BreakTarget
 type BreakOutcome = import('../src/lib/breakSim.ts').BreakOutcome
 
@@ -152,6 +152,22 @@ function withAnswer(exchange: Exchange, index: number, word: bigint): Exchange {
 const withRevert = (exchange: Exchange, from: Hex, to: Hex): Exchange => ({ ...exchange, body: exchange.body.replaceAll(from, to) })
 
 const selector = (errorName: string): Hex => encodeErrorResult({ abi: bStockGiftVaultAbi, errorName } as Parameters<typeof encodeErrorResult>[0])
+
+/** The revert data a recorded simulation reply carries for its one call. */
+function revertOf(exchange: Exchange): Hex {
+  const reply = JSON.parse(exchange.body) as { result: { calls: { error?: { data?: Hex } }[] }[] }
+  const data = reply.result[0]?.calls[0]?.error?.data
+  if (data === undefined) throw new Error('the recorded reply has no revert')
+  return data
+}
+
+/** A recorded run whose simulation reverts with `data` in place of the recorded revert. */
+const revertingWith =
+  (data: Hex) =>
+  (exchanges: Exchange[]): Exchange[] => {
+    const last = at(exchanges, exchanges.length - 1)
+    return [...exchanges.slice(0, -1), withRevert(last, revertOf(last), data)]
+  }
 
 const recordedGift = (f: Fixture) => decodeFunctionResult({ abi: b20GiftVaultAbi, functionName: 'getGift', data: answerOf(f, 3) })
 const recordedEpoch = (f: Fixture) => decodeFunctionResult({ abi: b20GiftVaultAbi, functionName: 'approvalEpoch', data: answerOf(f, 4) })
@@ -390,6 +406,56 @@ describe('a blocked address is shown only when the token list says so (B4)', () 
   })
 })
 
+describe('a refusal is shown as the attack stopped only for the reason its row tests', () => {
+  const LIST_ERRORS = parseAbi(['error UserSanctioned()', 'error UserBlocked()'])
+  const listError = (errorName: string): Hex => encodeErrorResult({ abi: LIST_ERRORS, errorName } as Parameters<typeof encodeErrorResult>[0])
+
+  it('names the refusals that prove each attack was stopped, and none for the runs that should pay or return', () => {
+    expect(Object.isFrozen(EXPECTED_REFUSALS)).toBe(true)
+    expect(Object.fromEntries(Object.entries(EXPECTED_REFUSALS).map(([scenario, names]) => [scenario, [...names].sort()]))).toEqual({
+      claim_ok: [],
+      claim_sanctioned: ['PolicyForbids', 'UserBlocked', 'UserSanctioned'],
+      claim_expired: ['GiftExpired'],
+      refund_after_expiry: [],
+      take_back_stranger: ['NotSender'],
+      decline_wrong_key: ['BadKeySignature'],
+    })
+  })
+
+  it.each(['base-claim_sanctioned', 'bnb-claim_sanctioned'])('%s: a stop the snapshot saw is not shown as the token list refusing the address', async (name) => {
+    const { outcome } = await rerun(name, (e) => revertingWith(selector('ApproverStopped'))([withAnswer(at(e, 0), 5, 1n), ...e.slice(1)]))
+    expect(outcome).toMatchObject({ result: 'unavailable', reason: 'disagreement', moved: [] })
+  })
+
+  it.each(['base-take_back_stranger', 'bnb-take_back_stranger'])('%s: a refusal this page has no name for is not shown as the stranger being turned away', async (name) => {
+    const { outcome } = await rerun(name, revertingWith('0xdeadbeef'))
+    expect(outcome).toMatchObject({ result: 'unavailable', reason: 'disagreement', moved: [] })
+    expect(outcome.note).toBe('The chain refused for a reason this test does not check, so nothing is shown.')
+  })
+
+  it.each(['base-decline_wrong_key', 'bnb-decline_wrong_key'])('%s: GiftExpired is not shown as the wrong key being refused', async (name) => {
+    const { outcome } = await rerun(name, revertingWith(selector('GiftExpired')))
+    expect(outcome).toMatchObject({ result: 'unavailable', reason: 'disagreement', moved: [] })
+  })
+
+  it.each([
+    ['base-claim_sanctioned', 'PolicyForbids'],
+    ['bnb-claim_sanctioned', 'UserSanctioned'],
+    ['bnb-claim_sanctioned', 'UserBlocked'],
+    ['base-claim_expired', 'GiftExpired'],
+    ['bnb-claim_expired', 'GiftExpired'],
+    ['base-take_back_stranger', 'NotSender'],
+    ['bnb-take_back_stranger', 'NotSender'],
+    ['base-decline_wrong_key', 'BadKeySignature'],
+    ['bnb-decline_wrong_key', 'BadKeySignature'],
+  ])('%s reverting with %s, the refusal its row tests, is shown as refused', async (name, errorName) => {
+    const recorded = fixture(name).outcome.reason
+    const { f, outcome } = await rerun(name, recorded === errorName ? undefined : revertingWith(listError(errorName)))
+    expect(EXPECTED_REFUSALS[f.scenario].has(errorName)).toBe(true)
+    expect(outcome).toMatchObject({ result: 'refused', reason: errorName, moved: [] })
+  })
+})
+
 describe('unavailable, with a plain note, never a guess', () => {
   const recorded = (name: string) => fixture(name).exchanges
   const rpcError = (error: object, status = 200): Exchange => ({ method: 'eth_simulateV1', status, body: JSON.stringify({ jsonrpc: '2.0', id: 1, error }) })
@@ -456,10 +522,10 @@ describe('unavailable, with a plain note, never a guess', () => {
     }
   })
 
-  it('carries a real stop into the simulation and shows the refusal it causes', async () => {
+  it('carries a real stop into the simulation, and does not show the ordinary claim it refuses as an attack stopped', async () => {
     const stoppedReply = withRevert(at(recorded('base-claim_expired'), 1), selector('GiftExpired'), selector('ApproverStopped'))
     const { outcome, node } = await rerun('base-claim_ok', (e) => [withAnswer(at(e, 0), 5, 1n), stoppedReply])
-    expect(outcome).toMatchObject({ result: 'refused', reason: 'ApproverStopped', moved: [] })
+    expect(outcome).toMatchObject({ result: 'unavailable', reason: 'disagreement', moved: [] })
     const diff = Object.values(simulatedBlock(node.sent).stateOverrides ?? {}).flatMap((o) => Object.entries(o.stateDiff))
     expect(diff).toContainEqual([pad(toHex(14n), { size: 32 }), pad(toHex(1n << 224n), { size: 32 })])
   })
