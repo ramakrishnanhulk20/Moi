@@ -73,9 +73,10 @@ export type MoiBackResult = Readonly<{ kind: 'confirmed' }> | Readonly<{ kind: '
 
 /**
  * Asks Moi to hand a personal gift back to its sender and pay the fee, then waits for the vault's own GiftDeclined for
- * this gift and sender. 'not_sponsored' is Moi saying it does not cover a gift this small: the row then offers the
- * sender's own wallet. The request signs with the key itself, so the key never leaves the browser. Never throws.
- * `reader` is Moi's reader for the chain, handed in by tests.
+ * this gift and sender. 'not_sponsored' is Moi saying it does not cover a gift this small. 'refused' is every other
+ * refusal, a hand-back mined and undone, and no answer from Moi at all. After either the row offers the sender's own
+ * wallet. The request signs with the key itself, so the key never leaves the browser. Never throws. `reader` is Moi's
+ * reader for the chain, handed in by tests.
  */
 export async function runMoiHandBack(run: Readonly<{ place: VaultPlace; claimKey: Hex; sender: Address; onConfirming?: () => void; reader?: VaultReader }>): Promise<MoiBackResult> {
   const { place } = run
@@ -159,14 +160,18 @@ function linkOrNull(origin: string, place: VaultPlace | null, claimKey: Hex | nu
 /**
  * One gift in a version 3 vault, on Base or BNB Chain: what it is, where it stands, its link while it can still be
  * opened, and the ways back while one exists. A personal gift goes back by Moi's paid hand-back when this browser holds
- * its key and Moi covers the fee, and by the sending wallet otherwise; a drop is closed by the sending wallet; a gift
- * that ran out is brought back by any wallet. Each way says before the tap who pays, and counts only when the vault
- * writes its own event. `begin` is where a test starts the row; the page never sets it.
+ * its key and Moi covers the fee, and by the sending wallet otherwise, or once Moi turns the hand-back down or does not
+ * answer; a drop is closed by the sending wallet; a gift that ran out is brought back by any wallet. Each way says
+ * before the tap who pays, and counts only when the vault writes its own event. `begin` is where a test starts the
+ * row; the page never sets it.
  */
 export function VaultSentRow({ sent, readings, onChanged, begin }: { sent: SentGift; readings: VaultSentReadings | undefined; onChanged: () => void; begin?: Readonly<{ back?: Back; fellBack?: boolean }> }) {
   const [back, setBack] = useState<Back>(begin?.back ?? { step: 'idle' })
-  // True once Moi said it does not cover this gift's fee: the way after Moi's is then the one offered.
+  // True once Moi did not hand the gift back, for any reason: the way after Moi's is then the one offered, because the
+  // sending wallet's own way needs nothing from Moi.
   const [fellBack, setFellBack] = useState(begin?.fellBack ?? false)
+  // Moi's words for why it did not, kept above the wallet's offer so the sender knows why a wallet now opens.
+  const [refusal, setRefusal] = useState<string | null>(null)
   const [copied, setCopied] = useState<'no' | 'yes' | 'by_hand'>('no')
   const timer = useRef<number | null>(null)
   const origin = useSyncExternalStore(
@@ -198,12 +203,13 @@ export function VaultSentRow({ sent, readings, onChanged, begin }: { sent: SentG
   const isDrop = ours !== undefined && ours.gift.slots > 1
   const ways = ours === undefined || place === null ? [] : vaultTakeBackWays(ours.gift, { holdsKey, sponsored: slotSponsored(sent), chainNow: ours.chainNow, isDrop })
   const offered = (fellBack ? ways[1] : undefined) ?? ways[0] ?? null
-  const note = fellBack ? VAULT_SENT_WORDS.notSponsored : vaultWayNote(ways, { holdsKey, isDrop })
+  const note = fellBack ? (refusal === null ? VAULT_SENT_WORDS.notSponsored : VAULT_SENT_WORDS.fellBack) : vaultWayNote(ways, { holdsKey, isDrop })
   const link = linkOrNull(origin, place, sent.claimKey)
   const shares = ours === undefined || ours.sharesPerSlot === null || ours.token.decimals === null ? null : sharesText(ours.sharesPerSlot, ours.token.decimals)
-  const keeper = ours === undefined ? null : keeperLine(sent, ours.gift, ours.chainNow, dayText(ours.gift.expiry))
+  const keeper = ours === undefined ? null : keeperLine(sent, ours.gift, ours.chainNow, dayText(ours.gift.expiry), isDrop)
   const endedAs: FinalState | null = back.step === 'ended' ? back.final : (sent.final ?? (ours?.gift.state === 'TakenBack' ? 'taken_back' : null))
-  const showWay = offered !== null && (back.step === 'idle' || back.step === 'asking' || back.step === 'sending' || back.step === 'wallet')
+  const beforeSend = back.step === 'idle' || back.step === 'asking' || back.step === 'sending' || back.step === 'wallet'
+  const showWay = offered !== null && beforeSend
 
   const copy = async () => {
     if (link === null) return
@@ -231,7 +237,11 @@ export function VaultSentRow({ sent, readings, onChanged, begin }: { sent: SentG
     } else if (result.kind === 'unseen') {
       setBack({ step: 'said', text: VAULT_SENT_WORDS.notConfirmed, alert: false })
     } else {
-      setBack({ step: 'said', text: result.text, alert: true })
+      setFellBack(true)
+      setRefusal(result.text)
+      setBack({ step: 'idle' })
+      // Read again so a gift that was opened or ended meanwhile offers no wallet call the vault would refuse.
+      onChanged()
     }
   }
 
@@ -283,6 +293,11 @@ export function VaultSentRow({ sent, readings, onChanged, begin }: { sent: SentG
         {endedAs === 'taken_back' ? <p className="sent-facts">{VAULT_SENT_WORDS.takenBack}</p> : null}
         {snapshot === undefined ? <p className="sent-facts">The chain did not answer for this one. Look again in a minute.</p> : null}
         {notOurs ? <p className="sent-facts">{NOT_FROM_THIS_WALLET}</p> : null}
+        {refusal !== null && beforeSend ? (
+          <p className="sent-alert" role="alert">
+            {refusal}
+          </p>
+        ) : null}
         {showWay && note !== null ? <p className="sent-facts">{note}</p> : null}
         {open && !holdsKey && note === null ? <p className="sent-facts">{NO_LINK}</p> : null}
 

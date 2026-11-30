@@ -491,18 +491,27 @@ describe('what a row says', () => {
 
   it('the keeper line shows only at $0.50 a slot or more', () => {
     const line = `If nobody opens it by ${DAY}, Moi sends it back to you by itself.`
-    const keeper = (patch: Partial<SentGift>, gift: Pick<VaultGiftSnapshot['gift'], 'state' | 'expiry'> = open, at = NOW) => keeperLine(sent({ vault: BASE_V3, ...patch }), gift, at, DAY)
+    const dropLine = `Whatever nobody has opened by ${DAY}, Moi sends back to you by itself.`
+    const keeper = (patch: Partial<SentGift>, gift: Pick<VaultGiftSnapshot['gift'], 'state' | 'expiry'> = open, at = NOW) =>
+      keeperLine(sent({ vault: BASE_V3, ...patch }), gift, at, DAY, (patch.people ?? 1) > 1)
     expect(keeper({ usdcIn: '500000' })).toBe(line)
     expect(keeper({ usdcIn: '499999' })).toBeNull()
-    expect(keeper({ usdcIn: '1500000', people: 3 })).toBe(line)
+    expect(keeper({ usdcIn: '1500000', people: 3 })).toBe(dropLine)
     expect(keeper({ usdcIn: '1499999', people: 3 })).toBeNull()
     expect(keeper({ usdcIn: '0' })).toBeNull()
     expect(keeper({ chainId: 56, vault: BNB_V3 })).toBe(line)
-    expect(keeperLine(sent(), open, NOW, DAY)).toBeNull()
-    expect(keeperLine(sent({ chainId: 56 }), open, NOW, DAY)).toBeNull()
+    expect(keeperLine(sent(), open, NOW, DAY, false)).toBeNull()
+    expect(keeperLine(sent({ chainId: 56 }), open, NOW, DAY, false)).toBeNull()
     expect(keeper({}, { state: 'TakenBack', expiry: EXPIRY })).toBeNull()
     expect(keeper({}, open, EXPIRY)).toBeNull()
-    expect(line).not.toMatch(/within a day/)
+    expect(`${line}\n${dropLine}`).not.toMatch(/within a day/)
+  })
+
+  it('words the keeper line for one person, and for a drop by what is left unopened', () => {
+    expect(VAULT_SENT_WORDS.keeper(DAY, false)).toBe(`If nobody opens it by ${DAY}, Moi sends it back to you by itself.`)
+    expect(VAULT_SENT_WORDS.keeper(DAY, true)).toBe(`Whatever nobody has opened by ${DAY}, Moi sends back to you by itself.`)
+    expect(keeperLine(sent({ vault: BNB_V3, chainId: 56, usdcIn: '5000000', people: 5 }), open, NOW, DAY, true)).toBe(VAULT_SENT_WORDS.keeper(DAY, true))
+    expect(keeperLine(sent({ vault: BNB_V3, chainId: 56 }), open, NOW, DAY, false)).toBe(VAULT_SENT_WORDS.keeper(DAY, false))
   })
 
   it('says before the tap who pays: Moi for its own hand-back, the sending wallet in ETH or BNB for every other way', () => {
@@ -573,7 +582,7 @@ describe('what a row says', () => {
     expect(VAULT_TAKE_BACK_WORDS.close).toEqual(TAKE_BACK_WORDS.close)
     const everything = [
       ...Object.values(VAULT_TAKE_BACK_WORDS).flatMap((words) => Object.values(words)),
-      ...Object.values(VAULT_SENT_WORDS).map((line) => (typeof line === 'string' ? line : line('x'))),
+      ...Object.values(VAULT_SENT_WORDS).flatMap((line) => (typeof line === 'string' ? [line] : [false, true].map((drop) => (line as (text: string, drop: boolean) => string)('x', drop)))),
       ...['NotSender', 'GiftExpired', 'PayoutMismatch', 'BalanceReadGasTooLow', 'GiftNotOpen', 'GiftNotExpired', 'NotADrop', 'NotPersonalGift', 'BadKeySignature'].map(vaultBackRevertWords),
       giftLabel(sent()),
     ].join('\n')

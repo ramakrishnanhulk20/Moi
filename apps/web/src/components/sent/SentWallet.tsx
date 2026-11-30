@@ -5,12 +5,13 @@ import { useState } from 'react'
 import { getAddress, type Address, type Hex } from 'viem'
 import { OwnWallet } from '@/components/wallet/OwnWallet.tsx'
 import { usePayingWallet } from '@/components/wallet/usePayingWallet.ts'
-import { BNB_CHAIN_ID } from '@/lib/bnbChain.ts'
+import { BNB_CHAIN_ID, bnbReader } from '@/lib/bnbChain.ts'
 import { bnbRevertName, waitBnbMined } from '@/lib/bnbSentRead.ts'
 import { bnbSigner } from '@/lib/bnbSigner.ts'
+import { readerFor } from '@/lib/giftRead.ts'
 import { revertName, waitMined } from '@/lib/sendChain.ts'
-import { backFaultWords, backRevertWords, VAULT_SENT_WORDS, vaultBackRevertWords } from '@/lib/sentWords.ts'
-import type { WalletCall } from '@/lib/takeBack.ts'
+import { backFaultWords, backRevertDataWords, backRevertWords, VAULT_SENT_WORDS, vaultBackRevertWords } from '@/lib/sentWords.ts'
+import { checkBeforeWallet, dryRunOn, type WalletCall } from '@/lib/takeBack.ts'
 import { shortAddress } from '@/lib/vaults.ts'
 import { walletFault } from '@/lib/walletFault.ts'
 import { openWallet } from '@/lib/walletPort.ts'
@@ -38,7 +39,7 @@ type Props = Readonly<{
 function Sender({ chainId, chain, call, must, coin, yes, onDone, onCancel, revertNamer, personal }: Props) {
   const { ready } = usePrivy()
   const { wallet, ready: walletsReady, connect } = usePayingWallet({ must })
-  const [busy, setBusy] = useState<'no' | 'wallet' | 'chain'>('no')
+  const [busy, setBusy] = useState<'no' | 'checking' | 'wallet' | 'chain'>('no')
   const [said, setSaid] = useState<string | null>(null)
 
   if (!ready || !walletsReady) {
@@ -84,6 +85,17 @@ function Sender({ chainId, chain, call, must, coin, yes, onDone, onCancel, rever
 
   const send = async () => {
     setSaid(null)
+    setBusy('checking')
+    const v3 = revertNamer !== undefined
+    // Moi's own reader for the chain, the one the Sent page reads gifts with: a gift opened since that read stops
+    // here, before the sender pays a fee for a call the vault would undo.
+    const reader = chainId === BNB_CHAIN_ID ? bnbReader() : readerFor(chainId)
+    const before = await checkBeforeWallet(dryRunOn(reader), call, getAddress(wallet.address), (data) => backRevertDataWords(chainId, v3, data))
+    if (!before.go) {
+      setSaid(before.words)
+      setBusy('no')
+      return
+    }
     setBusy('wallet')
     let hash: Hex
     try {
@@ -130,7 +142,10 @@ function Sender({ chainId, chain, call, must, coin, yes, onDone, onCancel, rever
   )
 }
 
-/** One call to the vault from the visitor's own wallet: connect it, confirm, and wait for the chain. */
+/**
+ * One call to the vault from the visitor's own wallet: connect it, check the call on Moi's reader, confirm, and wait for
+ * the chain. A call the vault would undo stops at the check with its words, and no wallet opens.
+ */
 export function SentWallet(props: Props) {
   return (
     <OwnWallet>

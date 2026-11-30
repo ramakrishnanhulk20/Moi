@@ -288,9 +288,10 @@ describe('what a BNB Chain row says', () => {
     expect(everything).not.toContain(LONG_DASH)
   })
 
-  it('leaves the words Base rows use exactly as they were', () => {
+  it('keeps the words Base rows use, and never promises a day', () => {
     expect(TAKE_BACK_WORDS.refund.offer).toBe('Bring it back now')
-    expect(TAKE_BACK_WORDS.refund.ask).toContain('by itself within a day')
+    expect(TAKE_BACK_WORDS.refund.ask).toContain('by itself')
+    expect(TAKE_BACK_WORDS.refund.ask).not.toContain('within a day')
     expect(TAKE_BACK_WORDS.refund.yes).toBe('Bring it back now')
   })
 })

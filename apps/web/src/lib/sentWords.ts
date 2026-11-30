@@ -1,10 +1,11 @@
 import type { Gift } from '@moi/base/vault'
 import type { Gift as BnbGift } from '@moi/bnb/vault'
+import type { Hex } from 'viem'
 import type { RefusalWords } from './claimWords.ts'
 import { giftStanding, vaultGiftStanding } from './giftView.ts'
 import { dollarsText } from './sendTerms.ts'
 import type { SentGift } from './sentGifts.ts'
-import { slotSponsored, VAULT_WAYS, type TakeBackWay, type VaultTakeBackWay } from './takeBack.ts'
+import { backErrorName, slotSponsored, VAULT_WAYS, type TakeBackWay, type VaultTakeBackWay } from './takeBack.ts'
 import { v3VaultAddress, type VaultGift, type VaultGiftSnapshot } from './vaultGiftRead.ts'
 import { shortAddress } from './vaults.ts'
 import type { WalletFault } from './walletFault.ts'
@@ -68,7 +69,7 @@ export const TAKE_BACK_WORDS: Readonly<Record<TakeBackWay, Readonly<{ offer: str
   },
   refund: {
     offer: 'Bring it back now',
-    ask: 'This gift ran out of time. It comes back to the wallet that sent it by itself within a day, or any wallet can bring it back now by paying the network fee.',
+    ask: 'This gift ran out of time. It comes back to the wallet that sent it by itself, or any wallet can bring it back now by paying the network fee.',
     yes: 'Bring it back now',
   },
 }
@@ -198,10 +199,13 @@ export const VAULT_SENT_WORDS = {
   moiPays: 'Moi pays the fee. No wallet opens.',
   walletPays: (coin: string) => `Your wallet opens and pays a small ${coin} fee.`,
   takenBack: 'You took this gift back. The stock is in your wallet.',
-  keeper: (day: string) => `If nobody opens it by ${day}, Moi sends it back to you by itself.`,
+  // A drop may be partly opened by then, so its line promises back only what is left.
+  keeper: (day: string, isDrop: boolean) =>
+    isDrop ? `Whatever nobody has opened by ${day}, Moi sends back to you by itself.` : `If nobody opens it by ${day}, Moi sends it back to you by itself.`,
   noKey: "This browser doesn't hold this gift's link, so only the wallet that sent it can take it back.",
   wrongWallet: (sender: string) => `This isn't the wallet that sent this gift. Connect ${shortAddress(sender)} to take it back.`,
   notSponsored: "Moi doesn't cover the fee for a gift this small. Your wallet can take it back instead.",
+  fellBack: 'Your wallet can take it back instead.',
   confirming: 'Waiting for the chain to confirm.',
   notConfirmed: 'Sent, but not confirmed yet. Reload in a minute.',
 } as const
@@ -214,12 +218,13 @@ export function whoPaysLine(way: VaultTakeBackWay, coin: string): string {
 /**
  * The line that promises a gift comes back by itself, or null wherever that would not be true (ruling L): only a gift
  * saved in a version 3 vault, whose slot was worth at least $0.50 when it was made (slotSponsored), while it is open
- * and before its expiry by the chain's clock. `day` is the expiry as the row writes dates.
+ * and before its expiry by the chain's clock. `day` is the expiry as the row writes dates; `isDrop` is the vault's own
+ * test for a drop, two or more slots.
  */
-export function keeperLine(sent: Pick<SentGift, 'chainId' | 'vault' | 'usdcIn' | 'people'>, gift: Pick<VaultGift, 'state' | 'expiry'>, chainNow: bigint, day: string): string | null {
+export function keeperLine(sent: Pick<SentGift, 'chainId' | 'vault' | 'usdcIn' | 'people'>, gift: Pick<VaultGift, 'state' | 'expiry'>, chainNow: bigint, day: string, isDrop: boolean): string | null {
   if (v3VaultAddress(sent.chainId, sent.vault) === null || !slotSponsored(sent)) return null
   if (gift.state !== 'Open' || chainNow >= gift.expiry) return null
-  return VAULT_SENT_WORDS.keeper(day)
+  return VAULT_SENT_WORDS.keeper(day, isDrop)
 }
 
 /**
@@ -262,4 +267,13 @@ const VAULT_BACK_WORDS: Readonly<Record<string, string>> = {
 /** The words for a version 3 take-back the chain undid. `name` is the vault's error, when it could be read. */
 export function vaultBackRevertWords(name: string | undefined): string {
   return name !== undefined && Object.hasOwn(VAULT_BACK_WORDS, name) ? (VAULT_BACK_WORDS[name] as string) : 'The chain turned that down. Nothing changed.'
+}
+
+/**
+ * The words for a take-back the vault would undo, from the data it answered with: a version 3 vault's own words when
+ * `v3`, the first vaults' otherwise, and the plain fallback for an error neither names.
+ */
+export function backRevertDataWords(chainId: number, v3: boolean, revertData: Hex): string {
+  const name = backErrorName(chainId, v3, revertData)
+  return v3 ? vaultBackRevertWords(name) : backRevertWords(name)
 }

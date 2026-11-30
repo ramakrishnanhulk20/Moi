@@ -6,7 +6,7 @@ import { bStockGiftVaultAbi } from '@moi/bnb/escrow/abi'
 import { giftVaultAbi as bnbGiftVaultAbi } from '@moi/bnb/generated/giftVaultAbi'
 import type { Gift as BnbGift } from '@moi/bnb/vault'
 import type { GiftState as EscrowGiftState } from '@moi/escrow/state'
-import { encodeFunctionData, type Abi, type Address, type Hex } from 'viem'
+import { BaseError, decodeErrorResult, encodeFunctionData, isHex, type Abi, type Address, type Hex, type PublicClient } from 'viem'
 import type { FinalState, SentGift } from './sentGifts.ts'
 import { giftIdInRange, v3VaultAddress, type TakeBackEvent, type VaultChainId, type VaultGift } from './vaultGiftRead.ts'
 
@@ -178,6 +178,65 @@ export function slotSponsored(sent: Pick<SentGift, 'usdcIn' | 'people'>): boolea
   if (typeof sent.usdcIn !== 'string' || !DOLLARS.test(sent.usdcIn)) return false
   if (!Number.isSafeInteger(sent.people) || sent.people < 1) return false
   return BigInt(sent.usdcIn) >= SPONSOR_FLOOR_MICRO_USD * BigInt(sent.people)
+}
+
+/** What a call would do if sent now: go through, be undone by the vault with `revertData`, or unknown, because the read failed. */
+export type DryRun = Readonly<{ ok: true }> | Readonly<{ ok: false; revertData: Hex }> | Readonly<{ failed: true }>
+
+/** A call to run unsent, from the wallet that would send it. */
+export type DryRunRequest = Readonly<{ from: Address; to: Address; data: Hex }>
+
+/** Whether the wallet may open for a take-back, or the words that say why not. */
+export type BeforeWallet = Readonly<{ go: true }> | Readonly<{ go: false; words: string }>
+
+/**
+ * Runs calls unsent at the latest block on `reader`, Moi's own reader for the chain. A call counts as undone only when
+ * the node hands back revert data, read from the error as the revert namers read it; any other failure, or no reader,
+ * is 'failed'. The answer never throws.
+ */
+export function dryRunOn(reader: Pick<PublicClient, 'call'> | undefined): (request: DryRunRequest) => Promise<DryRun> {
+  return async ({ from, to, data }) => {
+    if (reader === undefined) return { failed: true }
+    try {
+      await reader.call({ account: from, to, data })
+      return { ok: true }
+    } catch (error) {
+      if (!(error instanceof BaseError)) return { failed: true }
+      const inner = error.walk() as { data?: unknown }
+      const found = typeof inner.data === 'object' && inner.data !== null ? (inner.data as { data?: unknown }).data : inner.data
+      return typeof found === 'string' && isHex(found) ? { ok: false, revertData: found } : { failed: true }
+    }
+  }
+}
+
+/**
+ * Runs a take-back call unsent before any wallet opens, so a sender never pays a fee for a call the vault would undo
+ * (V3-C32). An undone call stops with `explain`'s words for the vault's answer. A call that would go through opens the
+ * wallet, and so does a read that failed: Moi's reader being down must never block a sender's own way back, and the
+ * wallet checks the call again itself. Never throws unless `explain` does.
+ */
+export async function checkBeforeWallet(read: (request: DryRunRequest) => Promise<DryRun>, call: WalletCall, from: Address, explain: (revertData: Hex) => string): Promise<BeforeWallet> {
+  let answer: DryRun
+  try {
+    answer = await read({ from, to: call.to, data: call.data })
+  } catch {
+    return { go: true }
+  }
+  if ('failed' in answer || answer.ok) return { go: true }
+  return { go: false, words: explain(answer.revertData) }
+}
+
+/**
+ * The name of the vault's own error in `revertData`, read with the ABI of the vault a take-back goes to: the version 3
+ * vault's on that chain when `v3`, the first vault's otherwise. Undefined when the data is none of that vault's errors.
+ */
+export function backErrorName(chainId: number, v3: boolean, revertData: Hex): string | undefined {
+  const abi: Abi = chainId === 56 ? (v3 ? bStockGiftVaultAbi : bnbGiftVaultAbi) : v3 ? b20GiftVaultAbi : giftVaultAbi
+  try {
+    return decodeErrorResult({ abi, data: revertData }).errorName
+  } catch {
+    return undefined
+  }
 }
 
 /** How a version 3 gift ended, from its state's name, or null while it can still change. */

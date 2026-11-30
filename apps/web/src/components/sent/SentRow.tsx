@@ -154,7 +154,7 @@ function BaseSentRow({ sent, reading, chainNow, vault, onChanged }: { sent: Sent
           {dollarsText(BigInt(sent.usdcIn))} {sent.people === 1 ? 'for one friend' : `between ${sent.people.toLocaleString('en-US')} people`} · sent {dayText(sent.madeAt)} on {where}
         </p>
         {open && ours !== undefined ? <p className="sent-facts">Waits until {dayText(ours.gift.expiry)}. After that, what is left comes back to your wallet by itself.</p> : null}
-        {ours !== undefined && chip.tone === 'over' ? <p className="sent-facts">It comes back to the wallet that sent it by itself, within a day.</p> : null}
+        {ours !== undefined && chip.tone === 'over' ? <p className="sent-facts">It comes back to the wallet that sent it by itself.</p> : null}
         {reading === undefined || chainNow === undefined ? <p className="sent-facts">The chain did not answer for this one. Look again in a minute.</p> : null}
         {notOurs ? <p className="sent-facts">{NOT_FROM_THIS_WALLET}</p> : null}
 

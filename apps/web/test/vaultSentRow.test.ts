@@ -1,11 +1,13 @@
-// Not covered here: a click, a wallet, a real node, Moi's real servers, or how a row looks. Rows are drawn with a
+// Not covered here: a browser, a wallet, a real node, Moi's real servers, or how a row looks. Rows are drawn with a
 // static render from a saved record and a reading of the vault, and the steps behind each button are run on their
-// own with a stand-in server and a stand-in receipt. These tests prove which way back each kind of gift offers, what
-// the row says before the tap about who pays, that a take-back counts only on the vault's own event, and that every
-// row, old or new, names its gift in visible text.
+// own with a stand-in server and a stand-in receipt. A few rows are tapped through their own buttons with the row's
+// hooks held by this file instead of React, so what React does between renders is not covered either. These tests
+// prove which way back each kind of gift offers, what the row says before the tap about who pays, that the sending
+// wallet's own way stays reachable after Moi turns a hand-back down or goes quiet, that a take-back counts only on
+// the vault's own event, and that every row, old or new, names its gift in visible text.
 import { b20GiftVaultAbi } from '@moi/base/escrow/abi'
 import { bStockGiftVaultAbi } from '@moi/bnb/escrow/abi'
-import { createElement } from 'react'
+import { createElement, isValidElement, type ReactElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { BaseError, encodeAbiParameters, encodeErrorResult, encodeEventTopics, getAddress, type Abi, type AbiEvent, type Address, type Hex } from 'viem'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -15,10 +17,49 @@ import { BNB_VAULT } from '../src/lib/bnbChain.ts'
 import { declineRefusal } from '../src/lib/claimWords.ts'
 import { listSent, sentGiftKey, type SentGift } from '../src/lib/sentGifts.ts'
 import type { ChainReading, VaultSentReadings } from '../src/lib/sentRead.ts'
-import { giftLabel, TAKE_BACK_WORDS, VAULT_SENT_WORDS, VAULT_TAKE_BACK_WORDS, vaultBackRevertWords } from '../src/lib/sentWords.ts'
-import { closeCall, refundCall, takeBackCall } from '../src/lib/takeBack.ts'
-import type { VaultChainId, VaultGiftSnapshot, VaultReader } from '../src/lib/vaultGiftRead.ts'
+import { BACK_LOST_TOUCH, giftLabel, TAKE_BACK_WORDS, VAULT_SENT_WORDS, VAULT_TAKE_BACK_WORDS, vaultBackRevertWords } from '../src/lib/sentWords.ts'
+import { closeCall, refundCall, takeBackCall, type WalletCall } from '../src/lib/takeBack.ts'
+import { requestVaultDecline } from '../src/lib/vaultClaimRequest.ts'
+import { confirmVaultDecline, type VaultChainId, type VaultGiftSnapshot, type VaultReader } from '../src/lib/vaultGiftRead.ts'
 import { currentVaultOn, firstVaultOn } from '../src/lib/vaults.ts'
+
+// This suite has no browser to tap in, so a tapped row runs with its hooks held here: each hook call takes the next
+// cell, and the next drawing reads what the last tap left in them. Outside a tapped drawing every hook is React's own.
+const held = vi.hoisted(() => ({ cells: null as { value: unknown }[] | null, at: 0 }))
+
+vi.mock('react', async (importOriginal) => {
+  const real = await importOriginal<typeof import('react')>()
+  const cell = (first: () => unknown): { value: unknown } => {
+    const cells = held.cells as { value: unknown }[]
+    const index = held.at++
+    if (index === cells.length) cells.push({ value: first() })
+    return cells[index] as { value: unknown }
+  }
+  const useState = (start: unknown) => {
+    if (held.cells === null) return real.useState(start)
+    const one = cell(() => (typeof start === 'function' ? (start as () => unknown)() : start))
+    const set = (next: unknown) => {
+      one.value = typeof next === 'function' ? (next as (was: unknown) => unknown)(one.value) : next
+    }
+    return [one.value, set]
+  }
+  const useRef = (start: unknown) => (held.cells === null ? real.useRef(start) : cell(() => ({ current: start })).value)
+  const useEffect = (...args: Parameters<typeof real.useEffect>) => (held.cells === null ? real.useEffect(...args) : undefined)
+  // The server's answer: a tapped row has no window to read an origin from, as a row drawn on the server has none.
+  const useSyncExternalStore = (...args: Parameters<typeof real.useSyncExternalStore<unknown>>) =>
+    held.cells === null ? real.useSyncExternalStore(...args) : (args[2] ?? args[1])()
+  return { ...real, useState, useRef, useEffect, useSyncExternalStore }
+})
+
+// The real request and receipt check, which a tapped row's test replaces for one call at a time.
+vi.mock('../src/lib/vaultClaimRequest.ts', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/lib/vaultClaimRequest.ts')>()
+  return { ...real, requestVaultDecline: vi.fn(real.requestVaultDecline) }
+})
+vi.mock('../src/lib/vaultGiftRead.ts', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/lib/vaultGiftRead.ts')>()
+  return { ...real, confirmVaultDecline: vi.fn(real.confirmVaultDecline) }
+})
 
 // Vitest here has no "@/" alias, so each module the rows import that way is handed the real file by its own path.
 vi.mock('@/lib/bnbChain.ts', () => import('../src/lib/bnbChain.ts'))
@@ -111,6 +152,62 @@ function drawAny(record: SentGift, chainRead: ChainReading | undefined): string 
 
 const v3Read = (chainId: VaultChainId, found: VaultGiftSnapshot | undefined): ChainReading => ({ chain: 'v3', readings: readingOf(chainId, found) })
 
+type Shown = ReactElement<{ children?: ReactNode; onClick?: () => void; call?: WalletCall; must?: Address | null }>
+
+function shownIn(node: ReactNode): Shown[] {
+  if (Array.isArray(node)) return node.flatMap(shownIn)
+  if (!isValidElement<{ children?: ReactNode }>(node)) return []
+  return [node as Shown, ...shownIn(node.props.children)]
+}
+
+function textOf(node: ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map(textOf).join('')
+  return isValidElement<{ children?: ReactNode }>(node) ? textOf(node.props.children) : ''
+}
+
+/** The words of every alert line in a drawn row. */
+const alertsIn = (html: string) => [...html.matchAll(/<p class="sent-alert"[^>]*>([^<]*)<\/p>/g)].map((found) => found[1])
+
+/**
+ * A row drawn from `record` and `found`, whose buttons can be tapped by their words. Each tap waits for every step
+ * the button started, then draws the row again. `reread` draws it from a new reading, as the page does after onChanged.
+ */
+function tapRow(chainId: VaultChainId, record: SentGift, found: VaultGiftSnapshot, onChanged: () => void = noop) {
+  const cells: { value: unknown }[] = []
+  let readings = readingOf(chainId, found)
+  let tree!: ReactElement
+  const draw = () => {
+    held.cells = cells
+    held.at = 0
+    try {
+      tree = VaultSentRow({ sent: record, readings, onChanged })
+    } finally {
+      held.cells = null
+    }
+  }
+  draw()
+  return {
+    tap: async (words: string) => {
+      const button = shownIn(tree).find((one) => one.type === 'button' && textOf(one) === words)
+      if (button?.props.onClick === undefined) throw new Error(`The row shows no "${words}" button.`)
+      button.props.onClick()
+      await new Promise((settle) => setTimeout(settle, 0))
+      draw()
+    },
+    reread: (next: VaultGiftSnapshot) => {
+      readings = readingOf(chainId, next)
+      draw()
+    },
+    html: () => renderToStaticMarkup(tree),
+    /** The call and the one wallet the wallet part was handed, or undefined while the row shows no wallet part. */
+    wallet: () => {
+      const part = shownIn(tree).find((one) => typeof one.type !== 'string' && one.props.call !== undefined)
+      return part === undefined ? undefined : { call: part.props.call, must: part.props.must }
+    },
+  }
+}
+
 const CHAINS = [8453, 56] as const
 
 describe('a version 3 row on either chain', () => {
@@ -149,6 +246,12 @@ describe('a version 3 row on either chain', () => {
     const small = drawAny(sent(8453, { usdcIn: '400000' }), v3Read(8453, snapshot('Open')))
     expect(small).not.toContain('If nobody opens it by')
     expect(small).toMatch(/Waits until [^<]+\./)
+  })
+
+  it.each(CHAINS)('a drop row promises back only what nobody has opened, on chain %i', (chainId) => {
+    const html = drawAny(sent(chainId, { people: 5, usdcIn: '25000000', claimKey: null }), v3Read(chainId, snapshot('Open', { slots: 5, claimed: 2 })))
+    expect(html).toMatch(/Whatever nobody has opened by [^<]+, Moi sends back to you by itself\./)
+    expect(html).not.toContain('If nobody opens it by')
   })
 
   it.each(CHAINS)('gas_not_sponsored falls back to the wallet way with its fee line, on chain %i', async (chainId) => {
@@ -261,6 +364,92 @@ describe('a version 3 row on either chain', () => {
     expect(stranger).toContain('The chain shows no gift with this number from this wallet.')
     expect(stranger).toContain('Remove from this list')
     expect(stranger).not.toContain('Take it back</button>')
+  })
+})
+
+describe('when Moi does not hand a gift back, the sending wallet still can', () => {
+  // A personal gift Moi covers: $1 for one person, its key in this browser, so Moi's hand-back is offered first.
+  const covered = (chainId: VaultChainId) => sent(chainId, { usdcIn: '1000000', people: 1 })
+  const FELL_BACK = 'Your wallet can take it back instead.'
+
+  async function askMoi(chainId: VaultChainId, onChanged: () => void = noop) {
+    const row = tapRow(chainId, covered(chainId), snapshot('Open'), onChanged)
+    expect(row.html()).toContain('Moi pays the fee. No wallet opens.')
+    await row.tap(TAKE_BACK_WORDS.decline.offer)
+    await row.tap(TAKE_BACK_WORDS.decline.yes)
+    return row
+  }
+
+  it("keeps Moi's refusal on screen, offers the sending wallet under it, and reads the gift again", async () => {
+    vi.mocked(requestVaultDecline).mockResolvedValueOnce({ kind: 'refused', code: 'relay_failed:daily_cap' })
+    const onChanged = vi.fn()
+    const row = await askMoi(8453, onChanged)
+    const html = row.html()
+    const refusal = declineRefusal('relay_failed:daily_cap').text
+    expect(alertsIn(html)).toEqual([asHtml(refusal)])
+    expect(html).toContain(FELL_BACK)
+    expect(html).toContain(`>${TAKE_BACK_WORDS.decline.offer}</button>`)
+    expect(html).toContain('Your wallet opens and pays a small ETH fee.')
+    expect(html).not.toContain('Moi pays the fee')
+    expect(html).not.toContain(asHtml(VAULT_SENT_WORDS.notSponsored))
+    expect(html.indexOf(asHtml(refusal))).toBeLessThan(html.indexOf(FELL_BACK))
+    expect(html.indexOf(FELL_BACK)).toBeLessThan(html.indexOf(`>${TAKE_BACK_WORDS.decline.offer}</button>`))
+    expect(onChanged).toHaveBeenCalledTimes(1)
+
+    await row.tap(TAKE_BACK_WORDS.decline.offer)
+    await row.tap(TAKE_BACK_WORDS.decline.yes)
+    expect(row.wallet()).toEqual({ call: takeBackCall(8453, BASE_V3, 41n), must: SENDER })
+  })
+
+  it('offers the sending wallet when Moi never answers, and nothing once the gift reads as no longer open', async () => {
+    vi.mocked(requestVaultDecline).mockResolvedValueOnce({ kind: 'unreachable' })
+    const onChanged = vi.fn()
+    const row = await askMoi(8453, onChanged)
+    const html = row.html()
+    expect(alertsIn(html)).toEqual([asHtml(BACK_LOST_TOUCH.text)])
+    expect(html).toContain(FELL_BACK)
+    expect(html).toContain(`>${TAKE_BACK_WORDS.decline.offer}</button>`)
+    expect(html).toContain('Your wallet opens and pays a small ETH fee.')
+    expect(onChanged).toHaveBeenCalledTimes(1)
+
+    row.reread(snapshot('Claimed', { claimed: 1 }))
+    const after = row.html()
+    expect(after).not.toContain(`>${TAKE_BACK_WORDS.decline.offer}</button>`)
+    expect(after).not.toContain('Your wallet opens')
+    expect(after).not.toContain(FELL_BACK)
+  })
+
+  it('names the BNB fee when the fallback is on BNB Chain', async () => {
+    vi.mocked(requestVaultDecline).mockResolvedValueOnce({ kind: 'refused', code: 'relay_failed:daily_cap' })
+    const row = await askMoi(56)
+    const html = row.html()
+    expect(alertsIn(html)).toEqual([asHtml(declineRefusal('relay_failed:daily_cap').text)])
+    expect(html).toContain(FELL_BACK)
+    expect(html).toContain(`>${TAKE_BACK_WORDS.decline.offer}</button>`)
+    expect(html).toContain('Your wallet opens and pays a small BNB fee.')
+    await row.tap(TAKE_BACK_WORDS.decline.offer)
+    await row.tap(TAKE_BACK_WORDS.decline.yes)
+    expect(row.wallet()).toEqual({ call: takeBackCall(56, BNB_V3, 41n), must: SENDER })
+  })
+
+  it('says only that it is not confirmed yet when Moi sent the hand-back and the page could not see it land', async () => {
+    vi.mocked(requestVaultDecline).mockResolvedValueOnce({ kind: 'relayed', hash: TX })
+    vi.mocked(confirmVaultDecline).mockResolvedValueOnce({ kind: 'not_seen' })
+    const html = (await askMoi(8453)).html()
+    expect(html).toContain('Sent, but not confirmed yet. Reload in a minute.')
+    expect(html).not.toContain(`>${TAKE_BACK_WORDS.decline.offer}</button>`)
+    expect(html).not.toContain('Your wallet opens')
+    expect(html).not.toContain(FELL_BACK)
+  })
+
+  it('still says Moi does not cover a gift this small, and offers the sending wallet, on gas_not_sponsored', async () => {
+    vi.mocked(requestVaultDecline).mockResolvedValueOnce({ kind: 'refused', code: 'gas_not_sponsored' })
+    const html = (await askMoi(8453)).html()
+    expect(html).toContain(asHtml(VAULT_SENT_WORDS.notSponsored))
+    expect(html).toContain(`>${TAKE_BACK_WORDS.decline.offer}</button>`)
+    expect(html).toContain('Your wallet opens and pays a small ETH fee.')
+    expect(html).not.toContain('Moi pays the fee')
+    expect(alertsIn(html)).toEqual([])
   })
 })
 
@@ -452,11 +641,11 @@ describe('old rows name their gift in visible text', () => {
     const { vault: _vault, ...rest } = sent(56, { giftId: '14', ticker: 'NVDAB', ...patch })
     return rest
   }
-  const baseRead = (): ChainReading => ({
+  const baseRead = (chainNow = NOW): ChainReading => ({
     chain: 'base',
     readings: {
       vault: BASE_FIRST,
-      chainNow: NOW,
+      chainNow,
       byId: new Map([['14', { gift: { token: STOCK, sender: SENDER, claimKey: OTHER, gateToken: ZERO, amountPerSlot: 1n, gateMin: 0n, opensAt: 0n, expiry: EXPIRY, slots: 1, claimed: 0, state: 1, sealedNote: '0x' }, sharesPerSlot: null, decimals: null }]]),
     } as never,
   })
@@ -483,6 +672,12 @@ describe('old rows name their gift in visible text', () => {
     expect(base).toContain('After that, what is left comes back to your wallet by itself.')
     expect(base).not.toContain('Moi pays the fee')
     expect(drawAny(oldBnb(), bnbRead())).toMatch(/Waits until .+\. After that you can take it back here\./)
+  })
+
+  it('an old Base gift that ran out says it comes back by itself, and never promises a day', () => {
+    const ranOut = drawAny(oldBase(), baseRead(EXPIRY + 5n))
+    expect(ranOut).toContain('It comes back to the wallet that sent it by itself.</p>')
+    expect(ranOut).not.toContain('within a day')
   })
 
   it('draws a record that names a first vault as an older row, and one that names a version 3 vault as a new row', () => {
