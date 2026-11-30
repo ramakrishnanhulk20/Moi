@@ -1,6 +1,16 @@
 import { DATA_SUFFIX } from '@moi/base/builderCode'
 import type { ConnectedWallet } from '@privy-io/react-auth'
-import { createWalletClient, custom, getAddress, type Address, type EIP1193Provider, type Hex, type Log } from 'viem'
+import {
+  createWalletClient,
+  custom,
+  getAddress,
+  type Address,
+  type EIP1193Provider,
+  type Hex,
+  type Log,
+  type TypedData,
+  type TypedDataDefinition,
+} from 'viem'
 import { base, baseSepolia } from 'viem/chains'
 import type { BatchLanding, SendWalletPort } from './sendRun.ts'
 
@@ -14,7 +24,23 @@ const BATCH_WAIT_MS = 120_000
 /** A call to send. With `gas`, the wallet is given that fee limit; without it, the wallet works out its own. */
 export type PortCall = Readonly<{ to: Address; data: Hex; gas?: bigint }>
 
-export type WalletPort = Omit<SendWalletPort, 'sendOne'> & Readonly<{ sendOne: (call: PortCall) => Promise<Hex> }>
+export type WalletPort = Omit<SendWalletPort, 'sendOne'> &
+  Readonly<{
+    sendOne: (call: PortCall) => Promise<Hex>
+    /**
+     * Asks the wallet to sign typed data with eth_signTypedData_v4 and answers the signature. Bigints in the
+     * message go to the wallet as decimal text. Throws what the wallet threw, and viem's error for typed data
+     * whose values do not fit their types, before the wallet is asked.
+     */
+    signTypedData: <const typedData extends TypedData | Record<string, unknown>, primaryType extends keyof typedData | 'EIP712Domain'>(
+      typedData: TypedDataDefinition<typedData, primaryType>,
+    ) => Promise<Hex>
+    /**
+     * The wallet's own wallet_getCapabilities answer for this chain, unread, or null when the wallet does not
+     * answer or names nothing for this chain. canBatch is the one reading of it the batch path relies on.
+     */
+    capabilities: () => Promise<Readonly<Record<string, unknown>> | null>
+  }>
 
 /** `paymasterUrl`, when set, is handed to the wallet with the batch so that Moi's paymaster can pay the network fee. */
 export type OpenOptions = Readonly<{ paymasterUrl?: string }>
@@ -82,6 +108,17 @@ export async function openWallet(wallet: ConnectedWallet, chainId: number, optio
     },
     sendOne(call) {
       return client.sendTransaction({ account: address, chain, to: call.to, data: call.data, ...(call.gas === undefined ? {} : { gas: call.gas }) })
+    },
+    signTypedData(typedData) {
+      return client.signTypedData({ ...typedData, account: address } as Parameters<typeof client.signTypedData>[0])
+    },
+    async capabilities() {
+      try {
+        const answer: unknown = await client.getCapabilities({ account: address, chainId })
+        return typeof answer === 'object' && answer !== null && !Array.isArray(answer) ? (answer as Readonly<Record<string, unknown>>) : null
+      } catch {
+        return null
+      }
     },
   }
 }

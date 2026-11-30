@@ -134,12 +134,17 @@ describe('the wallet port, the paymaster and the Builder Code', () => {
 
   type Request = Readonly<{ method: string; params: unknown }>
 
+  const SIGNATURE: Hex = `0x${'11'.repeat(64)}1b`
+
   // A wallet that records what it is asked and says the batch landed. It stands in for the whole wallet client.
-  function fakeWallet(requests: Request[]): ConnectedWallet {
+  // With `capabilities`, it answers wallet_getCapabilities with them; without, it does not know the method.
+  function fakeWallet(requests: Request[], capabilities?: unknown): ConnectedWallet {
     const provider = {
       async request({ method, params }: { method: string; params?: unknown }) {
         requests.push({ method, params })
         if (method === 'wallet_sendCalls') return { id: '0xabc123' }
+        if (method === 'eth_signTypedData_v4') return SIGNATURE
+        if (method === 'wallet_getCapabilities' && capabilities !== undefined) return capabilities
         if (method === 'wallet_getCallsStatus') {
           return {
             version: '2.0.0',
@@ -190,5 +195,35 @@ describe('the wallet port, the paymaster and the Builder Code', () => {
       expect(calls).toEqual(CALLS.map(({ to, data }) => ({ to, data })))
       for (const call of calls) expect(call.data.split(SUFFIX.slice(2))).toHaveLength(2)
     }
+  })
+
+  it('signTypedData passes bigints through', async () => {
+    const requests: Request[] = []
+    const port = await openWallet(fakeWallet(requests), 8453)
+    // Past Number's safe range, so a trip through a plain number would change it.
+    const expires = 2n ** 63n + 1n
+    const signature = await port.signTypedData({
+      domain: { name: 'Moi', version: '3', chainId: 8453, verifyingContract: '0x2222222222222222222222222222222222222222' },
+      types: { PayerProof: [{ name: 'payer', type: 'address' }, { name: 'nonce', type: 'bytes32' }, { name: 'expires', type: 'uint64' }] },
+      primaryType: 'PayerProof',
+      message: { payer: ADDRESS, nonce: `0x${'ab'.repeat(32)}`, expires },
+    })
+    expect(signature).toBe(SIGNATURE)
+    const asked = requests.filter((request) => request.method === 'eth_signTypedData_v4')
+    expect(asked).toHaveLength(1)
+    const [from, text] = asked[0]?.params as [string, string]
+    expect(from.toLowerCase()).toBe(ADDRESS)
+    const sent = JSON.parse(text) as { message: { expires: unknown }; primaryType: string; domain: { chainId: unknown } }
+    expect(sent.message.expires).toBe('9223372036854775809')
+    expect(sent.primaryType).toBe('PayerProof')
+    expect(sent.domain.chainId).toBe(8453)
+  })
+
+  it('answers the wallet capabilities for this chain as given, or null when it does not answer', async () => {
+    const forBase = { atomic: { status: 'supported' }, paymasterService: { supported: true } }
+    const port = await openWallet(fakeWallet([], { '0x2105': forBase }), 8453)
+    expect(await port.capabilities()).toEqual(forBase)
+    expect(await (await openWallet(fakeWallet([], { '0x1': forBase }), 8453)).capabilities()).toBeNull()
+    expect(await (await openWallet(fakeWallet([]), 8453)).capabilities()).toBeNull()
   })
 })
