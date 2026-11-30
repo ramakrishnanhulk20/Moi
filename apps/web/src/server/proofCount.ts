@@ -23,19 +23,23 @@ import { giftVaultAbi as baseVaultAbi } from '@moi/base/abi/giftVault'
 import { makeMainnetClient, makePublicClient } from '@moi/base/chain'
 import { loadMainnetDeployment } from '@moi/base/deployment'
 import { loadMainnetReadEnv, loadStoreEnv } from '@moi/base/env'
+import { b20GiftVaultAbi } from '@moi/base/escrow/abi'
 import { boundedFetch } from '@moi/base/http'
 import { MAX_LOCK_TTL_MS, SCRIPTS, makeStore, withLock, type Store } from '@moi/base/store'
 import { DEFAULT_BSC_RPC_URL } from '@moi/bnb/chain'
+import { bStockGiftVaultAbi } from '@moi/bnb/escrow/abi'
 import { giftVaultAbi as bnbVaultAbi } from '@moi/bnb/generated/giftVaultAbi'
 import historyFile from '../../../../chains/bnb/deployments/claims-history.json' with { type: 'json' }
 import teamFile from '../../../../chains/team-wallets.json' with { type: 'json' }
-import { VAULTS, vaultOn } from '../lib/vaults.ts'
+import { VAULTS, currentVaultOn, vaultOn } from '../lib/vaults.ts'
 
-// The proof number (threat model C33): for each chain Moi is live on, the distinct recipients in the vault's own
-// GiftClaimed events, less the published team wallet list, kept up to date by an incremental scan whose cursor
-// lives in the store. Recipients come from the event, never from who sent the transaction, so a relayer is never
-// a user. Not covered: a reorganisation deeper than a chain's confirmations, an endpoint that hides a log it was
-// asked for (a missing event is not counted), and wallets the team holds but has not listed.
+// The proof number (threat model C33): for each Moi vault, the first ones and the ones new gifts go to, the
+// distinct recipients in the vault's own GiftClaimed events, less the published team wallet list, kept up to date
+// by an incremental scan whose cursor lives in the store. Two vaults on one chain id keep apart by their address
+// in every key and lock, while a person who claimed from both is still one person. Recipients come from the
+// event, never from who sent the transaction, so a relayer is never a user. Not covered: a reorganisation deeper
+// than a chain's confirmations, an endpoint that hides a log it was asked for (a missing event is not counted),
+// and wallets the team holds but has not listed.
 
 /** How long one call may scan, for every chain together, before it answers from the store. */
 export const PROOF_BUDGET_MS = 5_000
@@ -642,7 +646,8 @@ async function advance(deps: ProofDeps, chain: ProofChain, latest: bigint, deadl
 
 type Scan = Readonly<{ latest?: bigint; reason?: IncompleteReason }>
 
-// One chain, under its own lock, so two requests never scan the same range at once.
+// One vault, under its own lock, so two requests never scan the same range at once. The lock names the vault as
+// well as the chain, since two vaults on one chain id keep separate cursors and must not wait on each other.
 async function scanChain(deps: ProofDeps, chain: ProofChain, budgetMs: number, deadline: number): Promise<Scan> {
   let latest: bigint
   try {
@@ -654,7 +659,7 @@ async function scanChain(deps: ProofDeps, chain: ProofChain, budgetMs: number, d
   }
   const ttl = Math.min(MAX_LOCK_TTL_MS, budgetMs + LOCK_MARGIN_MS)
   try {
-    const ran = await withLock(deps.store, `proof:${chain.chainId}`, ttl, (stillHeld) => advance(deps, chain, latest, deadline, stillHeld))
+    const ran = await withLock(deps.store, `proof:${chain.chainId}:${chain.vault.toLowerCase()}`, ttl, (stillHeld) => advance(deps, chain, latest, deadline, stillHeld))
     if (!ran.ran) return { latest, reason: ran.reason === 'busy' ? 'busy' : 'store_unavailable' }
     if (ran.lost && ran.value.reason === undefined) return { latest, reason: 'lock_lost' }
     return { latest, ...ran.value }
@@ -998,50 +1003,67 @@ async function tokenState(client: Pick<PublicClient, 'multicall'>, vault: Addres
 }
 
 const baseClaimEvent = getAbiItem({ abi: baseVaultAbi, name: 'GiftClaimed' }) as AbiEvent
+const b20ClaimEvent = getAbiItem({ abi: b20GiftVaultAbi, name: 'GiftClaimed' }) as AbiEvent
 const bnbClaimEvent = getAbiItem({ abi: bnbVaultAbi, name: 'GiftClaimed' }) as AbiEvent
+const bStockClaimEvent = getAbiItem({ abi: bStockGiftVaultAbi, name: 'GiftClaimed' }) as AbiEvent
 
-function baseChain(source: Record<string, string | undefined>): ProofChain | undefined {
-  const deployment = loadMainnetDeployment()
-  if (deployment === null) return undefined
+const BASE_CHAIN_ID = 8453
+
+// One set of Base clients for every Base vault, so both vaults share each endpoint's one chain id check.
+type BaseNetwork = Readonly<{ client: ReturnType<typeof makeMainnetClient>; chainId: () => Promise<number>; logs: ProofReader['logs'] }>
+
+function baseNetwork(source: Record<string, string | undefined>): BaseNetwork {
   const env = loadMainnetReadEnv(source)
   const client = makeMainnetClient(env)
-  const vault = deployment.vault
   const endpoints = [env.BASE_MAINNET_RPC, env.BASE_MAINNET_RPC_FALLBACK].flatMap((url) => {
     if (url === undefined) return []
     const single = makePublicClient('base', url)
     return [{ chainId: once(() => single.getChainId()), logs: (filter) => single.request({ method: 'eth_getLogs', params: [logsFilter(filter)] }, { retryCount: 0 }) } satisfies LogsEndpoint]
   })
+  return { client, chainId: once(() => client.getChainId()), logs: logsAcross(BASE_CHAIN_ID, endpoints) }
+}
+
+function baseChain(network: BaseNetwork, vault: Address, deployBlock: bigint, vaultAbi: Abi, claimEvent: AbiEvent): ProofChain {
+  const { client } = network
   return {
-    chainId: 8453,
+    chainId: BASE_CHAIN_ID,
     chain: 'Base',
     vault,
-    deployBlock: deployment.deployBlock,
+    deployBlock,
     confirmations: 10n,
     // Measured 25 November 2026: the Coinbase node answers eth_getLogs over 100,000 blocks, and the public node
     // refuses eth_getLogs at any range. Half the measured range leaves room under the reply size cap.
     maxRange: 50_000n,
-    claimEvent: baseClaimEvent,
+    claimEvent,
     reader: {
-      chainId: once(() => client.getChainId()),
+      chainId: network.chainId,
       latestBlock: () => client.getBlockNumber({ cacheTime: 0 }),
-      logs: logsAcross(8453, endpoints),
-      gifts: (giftIds) => Promise.all(giftIds.map((giftId) => client.readContract({ address: vault, abi: baseVaultAbi, functionName: 'getGift', args: [giftId] }))),
+      logs: network.logs,
+      gifts: (giftIds) => Promise.all(giftIds.map((giftId) => client.readContract({ address: vault, abi: vaultAbi, functionName: 'getGift', args: [giftId] }))),
     },
-    // What open gifts owe is the vault's own liabilities(token).
+    // What open gifts owe is the vault's own liabilities(token), in the first vault and in GiftEscrow alike.
     reserves: {
-      listedTokens: (blockNumber) => client.readContract({ address: vault, abi: baseVaultAbi, functionName: 'listedTokens', blockNumber }),
-      tokens: (tokens, blockNumber) => tokenState(client, vault, baseVaultAbi, tokens, blockNumber),
+      listedTokens: (blockNumber) => client.readContract({ address: vault, abi: vaultAbi, functionName: 'listedTokens', blockNumber }),
+      tokens: (tokens, blockNumber) => tokenState(client, vault, vaultAbi, tokens, blockNumber),
     },
   }
 }
 
+// The first Base vault once its deploy record names one, then the vault new gifts go to.
+function baseChains(source: Record<string, string | undefined>): ProofChain[] {
+  const network = baseNetwork(source)
+  const current = currentVaultOn(BASE_CHAIN_ID)
+  if (current === null || current.chainId !== BASE_CHAIN_ID) throw new Error('No Base vault for new gifts is listed.')
+  const escrow = baseChain(network, getAddress(current.address), BigInt(current.deployBlock), b20GiftVaultAbi, b20ClaimEvent)
+  const deployment = loadMainnetDeployment()
+  return deployment === null ? [escrow] : [baseChain(network, deployment.vault, deployment.deployBlock, baseVaultAbi, baseClaimEvent), escrow]
+}
+
 const BNB_CHAIN_ID = 56
 
-function bnbChain(source: Record<string, string | undefined>): ProofChain {
-  const record = vaultOn('BNB Chain')
-  if (record === undefined || record.chainId !== BNB_CHAIN_ID || !record.live) throw new Error('No live BNB Chain vault is listed.')
-  const vault = getAddress(record.address)
-  const deployBlock = BigInt(record.deployBlock)
+// One set of BNB clients for every BNB vault (the logs endpoint, the archive node and the official node), so both
+// vaults share each endpoint's one chain id check.
+function bnbNetwork(source: Record<string, string | undefined>) {
   const setting = source.BNB_LOGS_RPC
   const url = setting === undefined || setting === '' ? DEFAULT_BNB_LOGS_RPC : setting
   let parsed: URL | undefined
@@ -1057,38 +1079,65 @@ function bnbChain(source: Record<string, string | undefined>): ProofChain {
   const archive = createPublicClient({ chain: bsc, transport: http(BNB_ARCHIVE_RPC, { ...bounded, retryCount: 1 }) })
   const official = createPublicClient({ chain: bsc, transport: http(DEFAULT_BSC_RPC_URL, { ...bounded, retryCount: 1 }) })
   const chainId = once(() => client.getChainId())
+  const confirm: ReceiptReader = {
+    chainId: once(() => official.getChainId()),
+    receipt: (hash) => official.request({ method: 'eth_getTransactionReceipt', params: [hash] }),
+  }
+  const logs = logsAcross(BNB_CHAIN_ID, [{ chainId, logs: (filter) => client.request({ method: 'eth_getLogs', params: [logsFilter(filter)] }) }])
+  return { client, chainId, logs, archive, archiveChainId: once(() => archive.getChainId()), confirm }
+}
+
+type BnbNetwork = ReturnType<typeof bnbNetwork>
+
+function bnbChain(network: BnbNetwork, vault: Address, deployBlock: bigint, vaultAbi: Abi, claimEvent: AbiEvent): ProofChain {
+  const { client } = network
   return {
     chainId: BNB_CHAIN_ID,
-    chain: record.chain,
+    chain: 'BNB Chain',
     vault,
     deployBlock,
     confirmations: 15n,
     maxRange: 5_000n,
     logsWindow: BNB_LOGS_WINDOW,
-    claimEvent: bnbClaimEvent,
+    claimEvent,
     reader: {
-      chainId,
+      chainId: network.chainId,
       latestBlock: () => client.getBlockNumber({ cacheTime: 0 }),
-      logs: logsAcross(BNB_CHAIN_ID, [{ chainId, logs: (filter) => client.request({ method: 'eth_getLogs', params: [logsFilter(filter)] }) }]),
-      gifts: (giftIds) => Promise.all(giftIds.map((giftId) => client.readContract({ address: vault, abi: bnbVaultAbi, functionName: 'getGift', args: [giftId] }))),
+      logs: network.logs,
+      gifts: (giftIds) => Promise.all(giftIds.map((giftId) => client.readContract({ address: vault, abi: vaultAbi, functionName: 'getGift', args: [giftId] }))),
     },
-    history: parseClaimsHistory(historyFile, { chainId: BNB_CHAIN_ID, address: vault, deployBlock }),
-    archive: {
-      chainId: once(() => archive.getChainId()),
-      nextGiftId: (blockNumber) => archive.readContract({ address: vault, abi: bnbVaultAbi, functionName: 'nextGiftId', blockNumber }),
-    },
-    confirm: {
-      chainId: once(() => official.getChainId()),
-      receipt: (hash) => official.request({ method: 'eth_getTransactionReceipt', params: [hash] }),
-    },
-    // The BNB vault keeps its own liabilities(token), the sum of open gift amounts per token (chains/bnb/contracts
-    // GiftVault.sol), raised by createGift and lowered by claim and refund. So what is owed is that view, the
-    // same as on Base, and no gift is read one by one.
+    confirm: network.confirm,
+    // Both BNB vaults keep their own liabilities(token), the sum of open gift amounts per token (GiftVault.sol in
+    // chains/bnb/contracts, GiftEscrow.sol in chains/vault-core), raised when a gift is made and lowered when it
+    // pays out or goes back. So what is owed is that view, the same as on Base, and no gift is read one by one.
     reserves: {
-      listedTokens: (blockNumber) => client.readContract({ address: vault, abi: bnbVaultAbi, functionName: 'listedTokens', blockNumber }),
-      tokens: (tokens, blockNumber) => tokenState(client, vault, bnbVaultAbi, tokens, blockNumber),
+      listedTokens: (blockNumber) => client.readContract({ address: vault, abi: vaultAbi, functionName: 'listedTokens', blockNumber }),
+      tokens: (tokens, blockNumber) => tokenState(client, vault, vaultAbi, tokens, blockNumber),
     },
   }
+}
+
+// The first BNB vault with its rebuilt claims history and the archive reader that bridges it to the logs window,
+// then the vault new gifts go to. That one needs neither: it went up inside the logs window, so its scan starts at
+// its deploy block where the logs endpoint still answers, and stays inside the window while it keeps running.
+function bnbChains(source: Record<string, string | undefined>): ProofChain[] {
+  const network = bnbNetwork(source)
+  const record = vaultOn('BNB Chain')
+  if (record === undefined || record.chainId !== BNB_CHAIN_ID || !record.live) throw new Error('No live BNB Chain vault is listed.')
+  const vault = getAddress(record.address)
+  const deployBlock = BigInt(record.deployBlock)
+  const { archive } = network
+  const first: ProofChain = {
+    ...bnbChain(network, vault, deployBlock, bnbVaultAbi, bnbClaimEvent),
+    history: parseClaimsHistory(historyFile, { chainId: BNB_CHAIN_ID, address: vault, deployBlock }),
+    archive: {
+      chainId: network.archiveChainId,
+      nextGiftId: (blockNumber) => archive.readContract({ address: vault, abi: bnbVaultAbi, functionName: 'nextGiftId', blockNumber }),
+    },
+  }
+  const current = currentVaultOn(BNB_CHAIN_ID)
+  if (current === null || current.chainId !== BNB_CHAIN_ID) throw new Error('No BNB Chain vault for new gifts is listed.')
+  return [first, bnbChain(network, getAddress(current.address), BigInt(current.deployBlock), bStockGiftVaultAbi, bStockClaimEvent)]
 }
 
 function log(line: Readonly<Record<string, string | number>>): void {
@@ -1098,16 +1147,19 @@ function log(line: Readonly<Record<string, string | number>>): void {
 let built: DetailsDeps | undefined
 
 /**
- * The live wiring, built once per server instance: the store, BNB Chain (events through BNB_LOGS_RPC, default
- * DEFAULT_BNB_LOGS_RPC, with the rebuilt claims history), then Base mainnet once its deploy record names a vault,
- * and the published team list. Throws naming a missing or malformed setting, never its value.
+ * The live wiring, built once per server instance: the store, then every Moi vault in this order: the first BNB
+ * Chain vault (with the rebuilt claims history), the BNB Chain vault new gifts go to (both read through
+ * BNB_LOGS_RPC, default DEFAULT_BNB_LOGS_RPC), the first Base mainnet vault once its deploy record names one, and
+ * the Base vault new gifts go to; then the published team list. Throws naming a missing or malformed setting,
+ * never its value, and when either chain lists no vault for new gifts.
  */
 export function proofDeps(source: Record<string, string | undefined> = process.env): DetailsDeps {
   if (built !== undefined) return built
-  const base = baseChain(source)
+  const bnb = bnbChains(source)
+  const base = baseChains(source)
   built = {
     store: makeStore(loadStoreEnv(source)),
-    chains: base === undefined ? [bnbChain(source)] : [bnbChain(source), base],
+    chains: [...bnb, ...base],
     team: TEAM_WALLETS,
     teamList: TEAM_LIST,
     log,

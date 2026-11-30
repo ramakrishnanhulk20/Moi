@@ -1,14 +1,17 @@
 // Runs the proof count once, exactly as GET /api/proof does, then the proof details as GET /api/proof/details
 // does, against the live chains and the real store.
 //   npm run prove:count       (from apps/web)
+// It reads every Moi vault: the two first vaults (BNB Chain, then Base) and the two new ones new gifts go to,
+// one on each chain, in the order BNB first vault, BNB new vault, Base first vault, Base new vault.
 // What it reads: each vault's GiftClaimed events from its stored cursor on (Base through the Coinbase node,
 // BNB Chain through BNB_LOGS_RPC, default publicnode, with each live BNB claim checked against the official
-// node's receipt), each new gift's sender, and the BNB claims history in chains/bnb/deployments. Then each
-// chain's stored claims (the newest 200), and the vault's reserves at one block: its listed tokens, its balance
-// of each, what open gifts owe in each (the vault's own liabilities view), and each token's symbol and decimals.
+// node's receipt), each new gift's sender, and the BNB claims history in chains/bnb/deployments (the first BNB
+// vault only). Then each vault's stored claims (the newest 200), and its reserves at one block: its listed
+// tokens, its balance of each, what open gifts owe in each (the vault's own liabilities view), and each token's
+// symbol and decimals.
 // Settings come from the project .env through the project's own loaders, in memory, and none is printed.
-// What it writes: only the proof keys in the store (each chain's cursor, latest block seen, claims, recipients
-// and gift senders) and, while it scans, that chain's proof lock. It signs and sends nothing.
+// What it writes: only the proof keys in the store (each vault's cursor, latest block seen, claims, recipients
+// and gift senders) and, while it scans, that vault's proof lock. It signs and sends nothing.
 // Not covered: whether a team wallet is missing from chains/team-wallets.json, a reorganisation deeper than
 // each chain's confirmations, a token the owner delisted while gifts in it are still open (the reserves list
 // only what listedTokens names), and the routes' HTTP layer (call them on a running site for that).

@@ -5,7 +5,9 @@
 import { encodeAbiParameters, encodeEventTopics, getAbiItem, getAddress, numberToHex, zeroAddress, type AbiEvent, type Address, type Hash, type Hex } from 'viem'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { giftVaultAbi as baseVaultAbi } from '@moi/base/abi/giftVault'
+import { b20GiftVaultAbi } from '@moi/base/escrow/abi'
 import { SCRIPTS, type Store, type StoreRedis } from '@moi/base/store'
+import { bStockGiftVaultAbi } from '@moi/bnb/escrow/abi'
 import { giftVaultAbi as bnbVaultAbi } from '@moi/bnb/generated/giftVaultAbi'
 import historyFile from '../../../chains/bnb/deployments/claims-history.json' with { type: 'json' }
 import teamFile from '../../../chains/team-wallets.json' with { type: 'json' }
@@ -33,6 +35,8 @@ vi.mock('server-only', () => ({}))
 const at = (byte: string) => getAddress(`0x${byte.repeat(20)}`)
 const BASE_VAULT = at('ba')
 const BNB_VAULT = at('bb')
+const BASE_ESCROW_VAULT = at('e8')
+const BNB_ESCROW_VAULT = at('e5')
 const OTHER_CONTRACT = at('0c')
 const TEAM = at('7e')
 const TEAM_SENDER = at('7f')
@@ -41,6 +45,8 @@ const ALICE = at('a1')
 const BOB = at('b0')
 const baseEvent = getAbiItem({ abi: baseVaultAbi, name: 'GiftClaimed' }) as AbiEvent
 const bnbEvent = getAbiItem({ abi: bnbVaultAbi, name: 'GiftClaimed' }) as AbiEvent
+const b20Event = getAbiItem({ abi: b20GiftVaultAbi, name: 'GiftClaimed' }) as AbiEvent
+const bStockEvent = getAbiItem({ abi: bStockGiftVaultAbi, name: 'GiftClaimed' }) as AbiEvent
 
 class FakeRedis {
   strings = new Map<string, { value: string; until?: number }>()
@@ -153,6 +159,17 @@ function claimLog(chain: 'base' | 'bnb', o: { giftId: bigint; recipient: Address
     blockNumber: numberToHex(o.block),
     transactionHash: `0x${o.tx.padStart(64, '0')}` as Hash,
   }
+}
+
+// A GiftClaimed log of a version 3 vault, both halves encoded from that vault's own event, so a field the event
+// gains or reorders breaks the test rather than the count.
+function escrowClaimLog(event: AbiEvent, vault: Address, o: { giftId: bigint; recipient: Address; block: bigint; tx: string }): RawLog {
+  const topics = encodeEventTopics({ abi: [event], eventName: 'GiftClaimed', args: { giftId: o.giftId, recipient: o.recipient } }) as Hex[]
+  const data = encodeAbiParameters(
+    event.inputs.filter((input) => input.indexed !== true),
+    [OTHER_CONTRACT, 5n, 1],
+  )
+  return { address: vault, topics, data, blockNumber: numberToHex(o.block), transactionHash: `0x${o.tx.padStart(64, '0')}` as Hash }
 }
 
 type FakeChain = {
@@ -320,10 +337,64 @@ describe('readProofCount', () => {
 
   it('refuses a second scanner while another holds the chain lock', async () => {
     const fake = fakeChain(1_200n)
-    await redis.set('moi:test:lock:proof:8453', 'another-scanner', { nx: true, px: 60_000 })
+    await redis.set(`moi:test:lock:proof:8453:${BASE_VAULT.toLowerCase()}`, 'another-scanner', { nx: true, px: 60_000 })
     const count = await readProofCount(deps([baseChain(fake)]))
     expect(fake.requests).toEqual([])
     expect(count.chains[0]).toMatchObject({ complete: false, reason: 'busy', scannedTo: '999' })
+  })
+
+  it('two vaults on one chain id scan under their own locks', async () => {
+    const first = fakeChain(1_200n)
+    const escrow = fakeChain(1_200n)
+    escrow.logs.push(claimLog('base', { giftId: 1n, recipient: ALICE, block: 1_010n, tx: 'e1', from: BASE_ESCROW_VAULT }))
+    await redis.set(`moi:test:lock:proof:8453:${BASE_VAULT.toLowerCase()}`, 'another-scanner', { nx: true, px: 60_000 })
+    const count = await readProofCount(deps([baseChain(first), baseChain(escrow, { vault: BASE_ESCROW_VAULT })]))
+    expect(first.requests).toEqual([])
+    expect(count.chains[0]).toMatchObject({ chainId: 8453, vault: BASE_VAULT, complete: false, reason: 'busy', scannedTo: '999' })
+    expect(escrow.requests).toEqual([[1_000n, 1_099n], [1_100n, 1_190n]])
+    expect(count.chains[1]).toMatchObject({ chainId: 8453, vault: BASE_ESCROW_VAULT, claims: 1, people: 1, scannedTo: '1190', complete: true })
+    expect(count.chains[1]?.reason).toBeUndefined()
+  })
+
+  it('two vaults on one chain keep their own cursors and claims', async () => {
+    const first = fakeChain(1_200n)
+    const escrow = fakeChain(1_200n)
+    first.logs.push(claimLog('base', { giftId: 1n, recipient: ALICE, block: 1_010n, tx: 'a1' }))
+    escrow.logs.push(claimLog('base', { giftId: 1n, recipient: ALICE, block: 1_150n, tx: 'e1', from: BASE_ESCROW_VAULT }))
+    escrow.failWhen = () => true
+    const chains = () => [baseChain(first), baseChain(escrow, { vault: BASE_ESCROW_VAULT, deployBlock: 1_100n })]
+    const stalled = await readProofCount(deps(chains()))
+    expect(stalled.chains.map((chain) => [chain.vault, chain.scannedTo, chain.claims, chain.complete])).toEqual([
+      [BASE_VAULT, '1190', 1, true],
+      [BASE_ESCROW_VAULT, '1099', 0, false],
+    ])
+
+    escrow.failWhen = undefined
+    first.requests.length = 0
+    escrow.requests.length = 0
+    first.latest = 1_300n
+    escrow.latest = 1_300n
+    const count = await readProofCount(deps(chains()))
+    expect(first.requests).toEqual([[1_191n, 1_290n]])
+    expect(escrow.requests).toEqual([[1_100n, 1_199n], [1_200n, 1_290n]])
+    expect(count.chains.map((chain) => [chain.chainId, chain.vault, chain.people, chain.claims, chain.scannedTo])).toEqual([
+      [8453, BASE_VAULT, 1, 1, '1290'],
+      [8453, BASE_ESCROW_VAULT, 1, 1, '1290'],
+    ])
+    expect(count.people).toBe(1)
+  })
+
+  it('a new vault claim decodes on both chains', async () => {
+    const base = fakeChain(1_200n)
+    const bnb = fakeChain(1_200n)
+    base.logs.push(escrowClaimLog(b20Event, BASE_ESCROW_VAULT, { giftId: 7n, recipient: ALICE, block: 1_010n, tx: 'e7' }))
+    bnb.logs.push(escrowClaimLog(bStockEvent, BNB_ESCROW_VAULT, { giftId: 9n, recipient: BOB, block: 1_020n, tx: 'f9' }))
+    const chains = [bnbChain(bnb, { vault: BNB_ESCROW_VAULT, claimEvent: bStockEvent }), baseChain(base, { vault: BASE_ESCROW_VAULT, claimEvent: b20Event })]
+    const count = await readProofCount(deps(chains))
+    expect(count.chains.map((chain) => [chain.chain, chain.claims, chain.people, chain.complete])).toEqual([['BNB Chain', 1, 1, true], ['Base', 1, 1, true]])
+    expect(await readRecentClaims(store, chains[0] as ProofChain, 5)).toEqual([{ giftId: 9n, recipient: BOB, txHash: txOf('f9'), block: 1_020n }])
+    expect(await readRecentClaims(store, chains[1] as ProofChain, 5)).toEqual([{ giftId: 7n, recipient: ALICE, txHash: txOf('e7'), block: 1_010n }])
+    expect(count.people).toBe(2)
   })
 
   it('splits a chunk in half while the endpoint says its reply is too large', async () => {
@@ -561,7 +632,7 @@ describe('readProofDetails', () => {
 
 describe('the published lists', () => {
   it('reads the team wallet list as checksummed addresses, and refuses a malformed one', () => {
-    expect(TEAM_WALLETS).toHaveLength(9)
+    expect(TEAM_WALLETS).toHaveLength(11)
     for (const wallet of TEAM_WALLETS) expect(getAddress(wallet)).toBe(wallet)
     expect(TEAM_WALLETS).not.toContain(zeroAddress)
     const good = { address: TEAM, role: 'test wallet', chains: ['base'] }
@@ -570,7 +641,12 @@ describe('the published lists', () => {
       expect(() => parseTeamWallets({ updated: '2026-11-25', wallets })).toThrow(TypeError)
     }
     expect(() => parseTeamWallets({ wallets: [good] })).toThrow(TypeError)
-    expect((teamFile as { wallets: unknown[] }).wallets).toHaveLength(9)
+    expect((teamFile as { wallets: unknown[] }).wallets).toHaveLength(11)
+  })
+
+  it('team list names both new approvers', () => {
+    expect(TEAM_WALLETS).toContain('0x00C6131dFbC2329164A8253953C785f491E411B9')
+    expect(TEAM_WALLETS).toContain('0x0e07D888f6D2F7fF69c68282b3202EAfC707A39a')
   })
 
   it('reads the BNB claims history as one claim per gift, and refuses one that is not', () => {
