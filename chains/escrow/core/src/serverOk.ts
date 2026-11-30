@@ -2,6 +2,7 @@ import { isAddressEqual, keccak256, maxUint256, maxUint64, zeroAddress, type Add
 import { z } from 'zod'
 import type { ChainAdapter, ChainBlock, ChainReads, SharedServices } from './adapter.ts'
 import { adapterFor, isPublicCode, loggableDetail, regionDecision } from './gate.ts'
+import { MAX_BUY_WINDOW_SECONDS } from './orderCommon.ts'
 import { takePayerProof, type PayerProofDeps } from './payerProof.ts'
 import { parseAddress } from './registry.ts'
 import {
@@ -25,8 +26,9 @@ import {
 
 /** How long a ServerOk stays good, counted from the decision block's time: today's Base quote deadline. */
 export const BUY_LIFETIME_SECONDS = 300n
-/** GiftEscrow.MAX_BUY_WINDOW. No ServerOk deadline is ever more than this past the server's own clock (V3-C89). */
-export const MAX_BUY_WINDOW_SECONDS = 600n
+// Defined in orderCommon.ts, which the send page also loads, so the page's order check and this server share one
+// window without the page pulling in this file's server-only imports.
+export { MAX_BUY_WINDOW_SECONDS }
 
 // V3-C47 on what the payer pays, Base's bounds today (quote.ts MAX_USDC_IN, send.ts DROP_LEAST_EACH_USDC): at most
 // $100 for a personal gift and $1,000 for a drop, and at least $1 a person in a drop. A purchase is valued at the

@@ -1,9 +1,9 @@
+import { FLOOR_PERCENT, ORDER_WINDOW_SECONDS, addressOf, decimalBig, hexBytes } from '@moi/escrow/orderCommon'
 import { loadBnbEscrowRecord } from '@moi/escrow/records'
 import { parseAddress } from '@moi/escrow/registry'
 import { BNB_USDT, moiDomain, permit2BuyTypedData, permit2BuyTypes, PERMIT2, recoverStrict, serverOkDigest, termsHash, type GiftTerms, type Purchase } from '@moi/escrow/typedData'
 import { maxUint256, maxUint64, type Address, type Hex } from 'viem'
-import type { BnbOrder, BnbPath } from './bnbBuyRequest.ts'
-import { FLOOR_PERCENT, ORDER_WINDOW_SECONDS, addressOf, decimalBig, hexBytes } from './buyCommon.ts'
+import type { BnbOrder, BnbPath } from './buyOrder.ts'
 
 // The page's own check of a BNB Chain order before any wallet sees it (V3-C32): every value the wallet will sign is
 // rebuilt here from what the sender set up and compared with what Moi answered, and Moi's ServerOk must be the vault

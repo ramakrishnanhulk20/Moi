@@ -3,12 +3,12 @@
 // for: the price shown before a wallet opens and the words of each refusal, the balance check, the smart-wallet
 // flag, the recovery of a saved key and of a purchase not yet read back, the progress lists, the guard that holds
 // an order to the figure shown, and every word the page adds.
+import type { BnbOrder, BnbQuoteAsk } from '@moi/bnb/escrow/buyOrder'
 import type { Address, Hex, PublicClient } from 'viem'
 import { privateKeyToAddress } from 'viem/accounts'
 import { describe, expect, it } from 'vitest'
 import { bnbLatestBlock } from '../src/lib/bnbBuyChain.ts'
 import { bnbBuyServer, type BnbBuyPorts, type BnbBuyRow, type BnbBuyServer } from '../src/lib/bnbBuyRun.ts'
-import type { BnbOrder, BnbQuoteAsk } from '../src/lib/bnbBuyRequest.ts'
 import { bnbBuyWords } from '../src/lib/bnbBuyWords.ts'
 import { BNB_CHECKING_WORDS, BNB_NOT_SOLD_WORDS, BNB_PERMIT2_WORDS, bnbBuyRowLabel } from '../src/lib/bnbSendWords.ts'
 import type { BuyChainClient } from '../src/lib/buyChain.ts'

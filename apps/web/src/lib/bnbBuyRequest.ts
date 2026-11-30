@@ -1,12 +1,28 @@
+import {
+  BAD_REPLY,
+  readChallenge,
+  readOrder,
+  readPrice,
+  readRelayed,
+  readReply,
+  termsBody,
+  type BnbChallenge,
+  type BnbOrder,
+  type BnbPrice,
+  type BnbPriceAsk,
+  type BnbQuoteAsk,
+  type BnbRefused,
+  type BnbRelayAsk,
+  type BnbRelayed,
+} from '@moi/bnb/escrow/buyOrder'
 import { BNB_DECLARATION_V1_HASH } from '@moi/bnb/escrow/region'
-import type { GiftTerms } from '@moi/escrow/typedData'
-import { maxUint256, maxUint64, type Address, type Hex } from 'viem'
-import { decimalBig, hexBytes, postJson } from './buyCommon.ts'
+import type { Address } from 'viem'
+import { postJson } from './buyCommon.ts'
 
 // The four BNB Chain purchase routes as the send page asks them: the price while the sender types, then the payer
-// proof, the quote and the relay. Each reply is read strictly into one known shape; a refusal
-// keeps the server's own code, and anything else is 'bad_reply'. Nothing here judges whether an order is right for
-// the gift: bnbBuyCheck does that.
+// proof, the quote and the relay. The terms are written and each reply is read by @moi/bnb/escrow/buyOrder, the
+// same code the sender agent uses; a refusal keeps the server's own code, and anything else is 'bad_reply'. Nothing
+// here judges whether an order is right for the gift: @moi/bnb/escrow/orderCheck does that.
 
 const CHAIN_ID = 56
 const PRICE_PATH = '/api/bnb/buy-price'
@@ -14,113 +30,15 @@ const CHALLENGE_PATH = '/api/bnb/buy-challenge'
 const QUOTE_PATH = '/api/bnb/buy-quote'
 const RELAY_PATH = '/api/bnb/buy-relay'
 
-// The shape of a code Moi's routes publish (gate.ts isPublicCode, which needs node:crypto and so cannot load here).
-const CODE = /^[a-z]+(?:_[a-z]+)*(?::[a-z]+(?:_[a-z]+)*)?$/
-const MOST_CODE_LENGTH = 64
-
-/** A refusal: Moi's own code, unchanged, or 'bad_reply' for an answer that is not one Moi sends. */
-export type BnbRefused = Readonly<{ kind: 'refused'; code: string }>
 /** No answer at all: the network failed or the request was called off. */
 export type BnbUnreachable = Readonly<{ kind: 'unreachable' }>
 type BnbAnswer<T> = T | BnbRefused | BnbUnreachable
 
-type BnbPriceAsk = Readonly<{ vault: Address; token: Address; slots: number; amountIn: bigint }>
-type BnbPrice = Readonly<{ kind: 'price'; block: bigint; stockOut: bigint; minStockOut: bigint; sharesPerSlotAtLeast: bigint }>
-
-/** `typedData` is left unread here: payerProofLooksRight reads it against chain time taken after this reply. */
-type BnbChallenge = Readonly<{ kind: 'challenge'; typedData: unknown }>
-
-/** The quote route still reads a path, and Permit2 is the only one it takes. */
-export type BnbPath = 'permit2'
-
-export type BnbQuoteAsk = Readonly<{
-  vault: Address
-  payer: Address
-  terms: GiftTerms
-  note: Hex
-  amountIn: bigint
-  keyProof: Hex
-  path: BnbPath
-  payerProof: Readonly<{ nonce: Hex; signature: Hex }>
-}>
-
-type OrderFields = Readonly<{
-  kind: 'order'
-  block: bigint
-  deadline: bigint
-  amountIn: bigint
-  minStockOut: bigint
-  stockOut: bigint
-  routeHash: Hex
-  termsHash: Hex
-  serverOk: Hex
-}>
-
-/** `typedData` is left unread here: bnbBuyCheck compares it with the page's own copy. */
-export type BnbPermit2Order = OrderFields &
-  Readonly<{
-    path: 'permit2'
-    typedData: unknown
-    nonce: bigint
-    permit2Allowance: Readonly<{ needed: bigint; current: bigint }>
-  }>
-
-export type BnbOrder = BnbPermit2Order
-
-export type BnbRelayAsk = Readonly<{
-  vault: Address
-  terms: GiftTerms
-  note: Hex
-  keyProof: Hex
-  buy: Readonly<{ payer: Address; amountIn: bigint; minStockOut: bigint; deadline: bigint }>
-  routeHash: Hex
-  permitNonce: bigint
-  permitSignature: Hex
-  serverOk: Hex
-}>
-
-type BnbRelayed = Readonly<{
-  kind: 'sent'
-  hash: Hex
-  blockNumber: bigint
-  bought: Readonly<{ giftId: bigint; amountIn: bigint; received: bigint }>
-  reused: boolean
-}>
-
-type Fields = Record<string, unknown>
 type Options = Readonly<{ signal?: AbortSignal }>
 
 const UNREACHABLE: BnbUnreachable = Object.freeze({ kind: 'unreachable' })
-const BAD_REPLY: BnbRefused = Object.freeze({ kind: 'refused', code: 'bad_reply' })
 
-// Exactly these keys and no others, so nothing the page did not read can ride along to the next step.
-function exact(value: unknown, keys: readonly string[]): Fields {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new RangeError('Not an object.')
-  const own = Object.keys(value)
-  if (own.length !== keys.length || !keys.every((key) => Object.hasOwn(value, key))) throw new RangeError('Not the keys Moi sends.')
-  return value as Fields
-}
-
-const uint = (value: unknown) => decimalBig(value, maxUint256)
-const uint64 = (value: unknown) => decimalBig(value, maxUint64)
-
-function positive(value: unknown): bigint {
-  const read = uint(value)
-  if (read === 0n) throw new RangeError('Zero where Moi sends more.')
-  return read
-}
-
-function refusalOf(body: unknown): BnbRefused {
-  try {
-    const { kind, code } = exact(body, ['kind', 'code'])
-    if (kind !== 'refused' || typeof code !== 'string' || code.length > MOST_CODE_LENGTH || !CODE.test(code)) return BAD_REPLY
-    return { kind: 'refused', code }
-  } catch {
-    return BAD_REPLY
-  }
-}
-
-// A 200 must be the one success shape, and anything else must be a refusal in Moi's own form.
+// A reply larger than any Moi sends is a bad reply; every other failure to post counts as no answer.
 async function ask<T>(path: string, body: unknown, read: (body: unknown) => T, options?: Options): Promise<BnbAnswer<T>> {
   let reply: Awaited<ReturnType<typeof postJson>>
   try {
@@ -128,31 +46,7 @@ async function ask<T>(path: string, body: unknown, read: (body: unknown) => T, o
   } catch (error) {
     return error instanceof RangeError ? BAD_REPLY : UNREACHABLE
   }
-  if (reply.status !== 200) return refusalOf(reply.body)
-  try {
-    return read(reply.body)
-  } catch {
-    return BAD_REPLY
-  }
-}
-
-const termsBody = (terms: GiftTerms) => ({
-  token: terms.token,
-  slots: terms.slots,
-  opensAt: terms.opensAt.toString(),
-  expiry: terms.expiry.toString(),
-  gateToken: terms.gateToken,
-  gateMin: terms.gateMin.toString(),
-  claimKey: terms.claimKey,
-})
-
-function readPrice(body: unknown, slots: number): BnbPrice {
-  const b = exact(body, ['kind', 'block', 'stockOut', 'minStockOut', 'sharesPerSlotAtLeast'])
-  if (b.kind !== 'price') throw new RangeError('Not a price.')
-  const price: BnbPrice = { kind: 'price', block: uint64(b.block), stockOut: positive(b.stockOut), minStockOut: positive(b.minStockOut), sharesPerSlotAtLeast: uint(b.sharesPerSlotAtLeast) }
-  // Read like an input: the least each person gets must be the floor shared out, and the floor at most the quote.
-  if (price.minStockOut > price.stockOut || price.sharesPerSlotAtLeast !== price.minStockOut / BigInt(slots)) throw new RangeError('The price does not add up.')
-  return price
+  return readReply(reply.status, reply.body, read)
 }
 
 /**
@@ -168,35 +62,7 @@ export function bnbPrice(priceAsk: BnbPriceAsk, options?: Options): Promise<BnbA
 
 /** POST /api/bnb/buy-challenge { chainId: 56, vault, payer }. Answers { kind: 'challenge', typedData } and nothing else. */
 export function bnbChallenge(challengeAsk: Readonly<{ vault: Address; payer: Address }>, options?: Options): Promise<BnbAnswer<BnbChallenge>> {
-  return ask(
-    CHALLENGE_PATH,
-    { chainId: CHAIN_ID, vault: challengeAsk.vault, payer: challengeAsk.payer },
-    (reply) => {
-      const b = exact(reply, ['kind', 'typedData'])
-      if (b.kind !== 'challenge') throw new RangeError('Not a challenge.')
-      return { kind: 'challenge', typedData: b.typedData }
-    },
-    options,
-  )
-}
-
-function readOrder(body: unknown, path: BnbPath): BnbOrder {
-  const common = ['kind', 'path', 'block', 'deadline', 'amountIn', 'minStockOut', 'stockOut', 'routeHash', 'termsHash', 'serverOk']
-  const b = exact(body, [...common, 'typedData', 'nonce', 'permit2Allowance'])
-  if (b.kind !== 'order' || b.path !== path) throw new RangeError('Not an order on this path.')
-  const fields: OrderFields = {
-    kind: 'order',
-    block: uint64(b.block),
-    deadline: uint64(b.deadline),
-    amountIn: positive(b.amountIn),
-    minStockOut: positive(b.minStockOut),
-    stockOut: positive(b.stockOut),
-    routeHash: hexBytes(b.routeHash, 32),
-    termsHash: hexBytes(b.termsHash, 32),
-    serverOk: hexBytes(b.serverOk, 65),
-  }
-  const p = exact(b.permit2Allowance, ['needed', 'current'])
-  return { ...fields, path, typedData: b.typedData, nonce: uint(b.nonce), permit2Allowance: { needed: uint(p.needed), current: uint(p.current) } }
+  return ask(CHALLENGE_PATH, { chainId: CHAIN_ID, vault: challengeAsk.vault, payer: challengeAsk.payer }, readChallenge, options)
 }
 
 /**
@@ -219,19 +85,6 @@ export function bnbQuote(quoteAsk: BnbQuoteAsk, options?: Options): Promise<BnbA
     payerProof: { nonce: quoteAsk.payerProof.nonce, signature: quoteAsk.payerProof.signature },
   }
   return ask(QUOTE_PATH, body, (reply) => readOrder(reply, quoteAsk.path), options)
-}
-
-function readRelayed(body: unknown): BnbRelayed {
-  const b = exact(body, ['kind', 'hash', 'blockNumber', 'bought', 'reused'])
-  const bought = exact(b.bought, ['giftId', 'amountIn', 'received'])
-  if (b.kind !== 'sent' || typeof b.reused !== 'boolean') throw new RangeError('Not a sent purchase.')
-  return {
-    kind: 'sent',
-    hash: hexBytes(b.hash, 32),
-    blockNumber: uint64(b.blockNumber),
-    bought: { giftId: positive(bought.giftId), amountIn: positive(bought.amountIn), received: positive(bought.received) },
-    reused: b.reused,
-  }
 }
 
 /**

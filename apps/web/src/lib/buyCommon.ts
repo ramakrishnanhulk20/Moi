@@ -1,3 +1,4 @@
+import { addressOf, decimalBig, hexBytes } from '@moi/escrow/orderCommon'
 import { parseAddress } from '@moi/escrow/registry'
 import { keyProofTypedData, moiDomain, normaliseSignature, type MoiDomain } from '@moi/escrow/typedData'
 import { maxUint64, type Address, type Hex } from 'viem'
@@ -7,6 +8,10 @@ import { privateKeyToAccount } from 'viem/accounts'
 // before the wallet is asked to sign it, the claim key's own proof, strict readers for what Moi's server answers,
 // and the one way the page posts to it. Nothing here holds or logs a key, a signature or a session.
 
+// The order bounds and strict readers live in @moi/escrow/orderCommon, shared with the server and the BNB sender
+// agent; they are named here too so the Base flow's imports stay as they were.
+export { FLOOR_PERCENT, ORDER_WINDOW_SECONDS, addressOf, decimalBig, hexBytes } from '@moi/escrow/orderCommon'
+
 /** How long a payer-proof challenge is good for, by Moi's clock (PAYER_PROOF_LIFETIME_SECONDS on the server). */
 export const PAYER_PROOF_SECONDS = 300
 /**
@@ -14,10 +19,6 @@ export const PAYER_PROOF_SECONDS = 300
  * by a block or two, so an honest challenge can name an expiry a little over PAYER_PROOF_SECONDS ahead.
  */
 export const PAYER_PROOF_SKEW_SECONDS = 60
-/** The longest an order may run, from chain time to its deadline. A quote asking for longer is not one Moi signs. */
-export const ORDER_WINDOW_SECONDS = 600
-/** The least stock, as a percent of the quoted amount, an order may settle for: one percent of price room at most. */
-export const FLOOR_PERCENT = 99n
 /**
  * How long a saved key waits before the quote names a deadline. Longer than any order window, so a purchase sent
  * in that time can still land before its key is let go.
@@ -28,44 +29,6 @@ export const LANDS_BEFORE_START_SECONDS = 900
  * than this and the wallet's signature and the relay could run past the deadline, so a fresh quote is taken.
  */
 export const FALLBACK_ROOM_SECONDS = 120
-
-const DECIMAL = /^(0|[1-9][0-9]*)$/
-const WHOLE_BYTES = /^0x(?:[0-9a-fA-F]{2})*$/
-
-/**
- * A whole number Moi's server wrote as decimal text, from 0 to `max`. Throws RangeError for anything else: a
- * number, a sign, a leading zero, spaces, hex, or a value over `max`.
- */
-export function decimalBig(text: unknown, max: bigint): bigint {
-  if (typeof text !== 'string' || text.length > max.toString().length || !DECIMAL.test(text)) {
-    throw new RangeError('Not a whole number written in decimal.')
-  }
-  const value = BigInt(text)
-  if (value > max) throw new RangeError('The number is over its limit.')
-  return value
-}
-
-/**
- * Whole bytes of hex, lowercased so that two readings of one value always compare equal, and exactly `size` bytes
- * when a size is given. Throws RangeError for anything else.
- */
-export function hexBytes(text: unknown, size?: number): Hex {
-  if (size !== undefined && (!Number.isSafeInteger(size) || size < 0)) throw new RangeError('The byte count must be a whole number.')
-  if (typeof text !== 'string' || !WHOLE_BYTES.test(text)) throw new RangeError('Not whole bytes of hex.')
-  if (size !== undefined && text.length !== 2 + size * 2) throw new RangeError(`Not exactly ${size} bytes.`)
-  return text.toLowerCase() as Hex
-}
-
-/**
- * An address, checksummed, read by the registry's one address parser so the page and the server agree on what
- * an address is: a mixed-case address with a wrong checksum is none. The zero address is an address here, since
- * a gift with no gate names it. Throws RangeError for anything else.
- */
-export function addressOf(text: unknown): Address {
-  const address = parseAddress(text)
-  if (address === null) throw new RangeError('Not an address.')
-  return address
-}
 
 // Copied from @moi/escrow/payerProof, which cannot load in the browser (it needs node:crypto). The server signs
 // against its own copy, so a drift between the two refuses every proof rather than passing a wrong one.

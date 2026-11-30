@@ -3,17 +3,16 @@
 // 2026); the ServerOk is signed by a stand-in approver key handed to the check. These tests prove each rule of the
 // page check on its own: an honest order passes, and an order that breaks one rule is refused with that rule.
 import { loadBnbEscrowRecord } from '@moi/escrow/records'
-import { moiDomain, permit2BuyTypedData, serverOkDigest, termsHash, type GiftTerms, type Purchase } from '@moi/escrow/typedData'
+import { currentVault } from '@moi/escrow/registry'
+import { keyProofTypedData, moiDomain, permit2BuyTypedData, serverOkDigest, termsHash, type GiftTerms, type Purchase } from '@moi/escrow/typedData'
 import { getAddress, keccak256, zeroAddress, type Address, type Hex } from 'viem'
 import { privateKeyToAccount, privateKeyToAddress } from 'viem/accounts'
 import { describe, expect, it } from 'vitest'
-import nvdab from '../../../chains/bnb/core/test/fixtures/escrow-routes/nvdab-1.json' with { type: 'json' }
-import { BNB_APPROVER, checkBnbOrder, type BnbOrderExpect, type CheckedBnbOrder } from '../src/lib/bnbBuyCheck.ts'
-import type { BnbOrder, BnbPermit2Order } from '../src/lib/bnbBuyRequest.ts'
-import { signKeyProof } from '../src/lib/buyCommon.ts'
-import { currentVaultOn } from '../src/lib/vaults.ts'
+import nvdab from './fixtures/escrow-routes/nvdab-1.json' with { type: 'json' }
+import type { BnbOrder, BnbPermit2Order } from '../src/escrow/buyOrder.ts'
+import { BNB_APPROVER, checkBnbOrder, type BnbOrderExpect, type CheckedBnbOrder } from '../src/escrow/orderCheck.ts'
 
-const VAULT = currentVaultOn(56)?.address as Address
+const VAULT = currentVault(56)?.address as Address
 const PAYER_KEY: Hex = `0x${'a1'.repeat(32)}`
 const CLAIM_KEY: Hex = `0x${'c1'.repeat(32)}`
 const APPROVER = privateKeyToAccount(`0x${'e1'.repeat(32)}`)
@@ -27,7 +26,7 @@ const STOCK_OUT = 6_610_307_176_409_894n
 const FLOOR = (STOCK_OUT * 99n + 99n) / 100n
 const NOTE: Hex = '0x01ab'
 const TERMS: GiftTerms = { token: NVDAB, slots: 1, opensAt: 0n, expiry: NOW + 604_800n, gateToken: zeroAddress, gateMin: 0n, claimKey: privateKeyToAddress(CLAIM_KEY) }
-const KEY_PROOF = await signKeyProof(CLAIM_KEY, 56, VAULT, PAYER)
+const KEY_PROOF = await privateKeyToAccount(CLAIM_KEY).signTypedData(keyProofTypedData(moiDomain(56, VAULT), PAYER))
 
 type Over = Partial<{ deadline: bigint; minStockOut: bigint; signer: typeof APPROVER; nonce: bigint; amountIn: bigint }>
 

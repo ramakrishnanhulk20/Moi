@@ -1,12 +1,13 @@
-// Not covered here: Moi's live routes, a browser's cookies, or whether an order is right for the gift (bnbBuyCheck
-// does that). These tests prove what the page posts to each BNB Chain purchase route, field for field, and how it
-// reads each answer: the one good shape, an extra key or a field of the wrong kind refused as 'bad_reply', and a
-// server refusal passed through with its own code.
+// Not covered here: Moi's live routes, a browser's cookies, whether an order is right for the gift
+// (@moi/bnb/escrow/orderCheck does that), or each way an answer is refused once it arrives (the BNB package's
+// escrowBuyOrder tests prove the readers). These tests prove what the page posts to each BNB Chain purchase route,
+// field for field, that a good answer comes back read, and that no answer at all is 'unreachable'.
+import type { BnbQuoteAsk, BnbRelayAsk } from '@moi/bnb/escrow/buyOrder'
 import { BNB_DECLARATION_V1_HASH, declarationHash, BNB_DECLARATION_V1 } from '@moi/bnb/escrow/region'
 import type { GiftTerms } from '@moi/escrow/typedData'
 import type { Address, Hex } from 'viem'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { bnbChallenge, bnbPrice, bnbQuote, bnbRelay, type BnbQuoteAsk, type BnbRelayAsk } from '../src/lib/bnbBuyRequest.ts'
+import { bnbChallenge, bnbPrice, bnbQuote, bnbRelay } from '../src/lib/bnbBuyRequest.ts'
 
 const VAULT: Address = '0x550B6Daa1559D044440dCb64403047698B7fDB37'
 const PAYER: Address = '0x0376AAc07Ad725E01357B1725B5ceC61aE10473c'
@@ -46,29 +47,6 @@ describe('bnbPrice', () => {
     expect(posted).toEqual([{ path: '/api/bnb/buy-price', body: { chainId: 56, vault: VAULT, token: NVDAB, slots: 2, amountIn: E18.toString() } }])
     expect(price).toEqual({ kind: 'price', block: 136_565_146n, stockOut: 6_610_307_176_409_894n, minStockOut: 6_544_204_104_645_796n, sharesPerSlotAtLeast: 3_272_102_052_322_898n })
   })
-
-  it('refuses an extra key', async () => {
-    serve(200, { ...good, route: '0xad43f73d' })
-    expect(await bnbPrice({ vault: VAULT, token: NVDAB, slots: 2, amountIn: E18 })).toEqual({ kind: 'refused', code: 'bad_reply' })
-  })
-
-  it('refuses a wrong type, and a price that does not add up', async () => {
-    serve(200, { ...good, stockOut: 6_610_307_176_409_894 })
-    expect(await bnbPrice({ vault: VAULT, token: NVDAB, slots: 2, amountIn: E18 })).toEqual({ kind: 'refused', code: 'bad_reply' })
-    serve(200, { ...good, sharesPerSlotAtLeast: '6544204104645796' })
-    expect(await bnbPrice({ vault: VAULT, token: NVDAB, slots: 2, amountIn: E18 })).toEqual({ kind: 'refused', code: 'bad_reply' })
-    serve(200, { ...good, minStockOut: '6610307176409895', sharesPerSlotAtLeast: '3305153588204947' })
-    expect(await bnbPrice({ vault: VAULT, token: NVDAB, slots: 2, amountIn: E18 })).toEqual({ kind: 'refused', code: 'bad_reply' })
-  })
-
-  it('passes a server refusal through, and nothing that is not a code', async () => {
-    serve(409, { kind: 'refused', code: 'price:bad_token' })
-    expect(await bnbPrice({ vault: VAULT, token: NVDAB, slots: 1, amountIn: E18 })).toEqual({ kind: 'refused', code: 'price:bad_token' })
-    serve(502, { kind: 'refused', code: 'Upstream said <b>no</b>' })
-    expect(await bnbPrice({ vault: VAULT, token: NVDAB, slots: 1, amountIn: E18 })).toEqual({ kind: 'refused', code: 'bad_reply' })
-    serve(200, { kind: 'refused', code: 'price:bad_token' })
-    expect(await bnbPrice({ vault: VAULT, token: NVDAB, slots: 1, amountIn: E18 })).toEqual({ kind: 'refused', code: 'bad_reply' })
-  })
 })
 
 describe('bnbChallenge', () => {
@@ -78,21 +56,6 @@ describe('bnbChallenge', () => {
     const posted = serve(200, { kind: 'challenge', typedData })
     expect(await bnbChallenge({ vault: VAULT, payer: PAYER })).toEqual({ kind: 'challenge', typedData })
     expect(posted).toEqual([{ path: '/api/bnb/buy-challenge', body: { chainId: 56, vault: VAULT, payer: PAYER } }])
-  })
-
-  it('refuses an extra key', async () => {
-    serve(200, { kind: 'challenge', typedData, session: 'abc' })
-    expect(await bnbChallenge({ vault: VAULT, payer: PAYER })).toEqual({ kind: 'refused', code: 'bad_reply' })
-  })
-
-  it('refuses a wrong type', async () => {
-    serve(200, { kind: 'order', typedData })
-    expect(await bnbChallenge({ vault: VAULT, payer: PAYER })).toEqual({ kind: 'refused', code: 'bad_reply' })
-  })
-
-  it('passes a server refusal through', async () => {
-    serve(403, { kind: 'refused', code: 'blocked_place' })
-    expect(await bnbChallenge({ vault: VAULT, payer: PAYER })).toEqual({ kind: 'refused', code: 'blocked_place' })
   })
 })
 
@@ -144,29 +107,6 @@ describe('bnbQuote', () => {
   it('names the declaration hash of the words a BNB Chain sender sees', () => {
     expect(declarationHash(BNB_DECLARATION_V1)).toBe(BNB_DECLARATION_V1_HASH)
   })
-
-  it('refuses an extra key, and an order on another path', async () => {
-    serve(200, { ...permit2, routerCallData: '0xad43f73d' })
-    expect(await bnbQuote(quoteAsk())).toEqual({ kind: 'refused', code: 'bad_reply' })
-    serve(200, { ...permit2, path: 'allowance' })
-    expect(await bnbQuote(quoteAsk())).toEqual({ kind: 'refused', code: 'bad_reply' })
-  })
-
-  it('refuses a wrong type', async () => {
-    for (const bad of [
-      { ...permit2, deadline: 1_796_019_868 },
-      { ...permit2, serverOk: SIG65.slice(0, -2) },
-      { ...permit2, nonce: '0x4d' },
-    ]) {
-      serve(200, bad)
-      expect(await bnbQuote(quoteAsk())).toEqual({ kind: 'refused', code: 'bad_reply' })
-    }
-  })
-
-  it('passes a server refusal through', async () => {
-    serve(409, { kind: 'refused', code: 'approval:price_off' })
-    expect(await bnbQuote(quoteAsk())).toEqual({ kind: 'refused', code: 'approval:price_off' })
-  })
 })
 
 describe('bnbRelay', () => {
@@ -189,16 +129,6 @@ describe('bnbRelay', () => {
     expect(posted[0]?.path).toBe('/api/bnb/buy-relay')
     expect(Object.keys(posted[0]?.body as object).sort()).toEqual(['buy', 'chainId', 'keyProof', 'note', 'permitNonce', 'permitSignature', 'routeHash', 'serverOk', 'terms', 'vault'])
     expect(posted[0]?.body).toMatchObject({ chainId: 56, buy: { amountIn: E18.toString(), deadline: '1796019868' }, permitNonce: '77' })
-  })
-
-  it('refuses an extra key', async () => {
-    serve(200, { ...sent, bought: { ...sent.bought, remainder: '0' } })
-    expect(await bnbRelay(relayAsk)).toEqual({ kind: 'refused', code: 'bad_reply' })
-  })
-
-  it('refuses a wrong type', async () => {
-    serve(200, { ...sent, reused: 'false' })
-    expect(await bnbRelay(relayAsk)).toEqual({ kind: 'refused', code: 'bad_reply' })
   })
 
   it('passes a server refusal through, and calls no answer unreachable', async () => {
