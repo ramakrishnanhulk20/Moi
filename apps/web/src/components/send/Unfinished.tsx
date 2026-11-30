@@ -5,6 +5,7 @@ import { useState } from 'react'
 import type { Address } from 'viem'
 import type { BnbRecovery } from '@/lib/bnbSendRun.ts'
 import { BNB_RECOVERY_WORDS } from '@/lib/bnbSendWords.ts'
+import type { VaultSettled } from '@/lib/sendBuy.ts'
 import type { Settled } from '@/lib/sendRecovery.ts'
 import { dollarsText } from '@/lib/sendTerms.ts'
 import type { MakingGift, SentGift } from '@/lib/sentGifts.ts'
@@ -17,8 +18,16 @@ const dayText = (seconds: number) => new Intl.DateTimeFormat(undefined, DAY).for
 /** A saved BNB Chain key and what the chain says about it. `sent` is the gift's record on the sent list, when it has one. */
 export type BnbLine = Readonly<{ kind: 'bnb'; making: MakingGift; result: BnbRecovery; sent: SentGift | null }>
 
-/** What one saved key came to: Base's answer, or BNB Chain's. */
-export type UnfinishedLine = Settled | BnbLine
+/** What one saved key came to: a first-vault Base answer, a new-vault answer on either chain, or a first-vault BNB Chain answer. */
+export type UnfinishedLine = Settled | VaultSettled | BnbLine
+
+/**
+ * The list key of a line whose gift reached the chain. Gift ids count up in each vault on its own, so a new-vault
+ * line is keyed by its chain and vault too; a first-vault Base line names no vault and is keyed apart from them.
+ */
+export function foundKey(line: Extract<UnfinishedLine, Readonly<{ kind: 'found' }>>): string {
+  return 'vault' in line ? `found-${line.chainId}-${line.vault}-${line.giftId}` : `found-first-${line.giftId}`
+}
 
 // A BNB line the sender can look at again: the chain was silent, or the gift could still land.
 const bnbLooksAgain = (line: BnbLine): boolean => line.result.kind === 'in_flight' || line.result.kind === 'unreadable' || (line.result.kind === 'found' && line.sent === null)
@@ -107,7 +116,7 @@ export function Unfinished({
           }
           if (line.kind === 'found') {
             return (
-              <li key={`found-${line.giftId}`}>
+              <li key={foundKey(line)}>
                 <p>
                   It did reach the chain. Gift {line.giftId.toString()} and its link are under <Link href="/sent">your gifts</Link> now.
                 </p>

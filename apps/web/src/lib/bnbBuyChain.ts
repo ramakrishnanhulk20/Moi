@@ -4,7 +4,7 @@ import { giftState, type GiftState } from '@moi/escrow/state'
 import { BNB_USDT, PERMIT2 } from '@moi/escrow/typedData'
 import { erc20Abi, parseAbi, parseEventLogs, toHex, type Address, type Hex, type PublicClient, type TransactionReceipt } from 'viem'
 import { bnbReader } from './bnbChain.ts'
-import type { BuyRecoveryReads } from './buyRecovery.ts'
+import type { BuyRecoveryReads, ChainBlock } from './buyRecovery.ts'
 
 // What the BNB Chain send engine reads from the chain, always through Moi's own reader and never through the
 // sender's wallet: a wallet's node can say anything. A wallet's or the relayer's report that a purchase landed is a
@@ -74,11 +74,20 @@ export type BnbBuyChain = Readonly<{
   freshPermit2Nonce: (owner: Address) => Promise<bigint>
   mined: (hash: Hex) => Promise<BnbMined>
   readBack: (hash: Hex, expect: BnbReadBackExpect) => Promise<BnbReadBack>
-  /** The same reads in the shape buyRecovery takes, for a saved key whose making did not finish. */
+  /** The same reads in the shape buyRecovery takes, for a saved key whose making did not finish; keyUsed is read at the block it is given. */
   recovery: BuyRecoveryReads
 }>
 
 export type BnbBuyChainOptions = Readonly<{ receiptWaitMs?: number; pollMs?: number; random?: () => bigint }>
+
+/**
+ * BNB Chain's latest block, its number and its time in seconds, from one getBlock call on `reader`, so a read
+ * pinned to that number is judged against that same block's time. Throws when the chain does not answer.
+ */
+export async function bnbLatestBlock(reader: Pick<PublicClient, 'getBlock'> = bnbReader()): Promise<ChainBlock> {
+  const { number, timestamp } = await reader.getBlock({ blockTag: 'latest' })
+  return { number, timestamp }
+}
 
 function randomNonce(): bigint {
   return BigInt(toHex(globalThis.crypto.getRandomValues(new Uint8Array(32))))
@@ -186,7 +195,7 @@ export function bnbBuyChain(reader: PublicClient = bnbReader(), options: BnbBuyC
   return {
     ...chain,
     recovery: {
-      keyUsed: chain.keyUsed,
+      keyUsed: (vault, key, blockNumber) => reader.readContract({ ...vaultRead(vault), functionName: 'keyUsed', args: [key], blockNumber }),
       nextGiftId: chain.nextGiftId,
       giftAt: async (vault, id) => {
         const gift = await getGift(vault, id)

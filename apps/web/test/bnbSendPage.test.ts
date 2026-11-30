@@ -245,7 +245,7 @@ describe('the sentences the page adds for BNB Chain', () => {
     expect(bnb.match(/keep this tab open/g)).toHaveLength(1)
     // Base keeps its own line, which names no Permit2 step and no private sending.
     const base = panel(false)
-    expect(base).toContain('Your wallet asks you twice: first a free signature that proves this wallet is yours, then the payment.')
+    expect(base).toContain('Your wallet asks you at least twice: first a free signature that proves this wallet is yours, then the payment.')
     expect(base).not.toMatch(/permit2|three times|privately/i)
   })
 

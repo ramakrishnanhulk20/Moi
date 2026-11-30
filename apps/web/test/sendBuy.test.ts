@@ -3,27 +3,28 @@
 // for: the price shown before a wallet opens and the words of each refusal, the balance check, the smart-wallet
 // flag, the recovery of a saved key and of a purchase not yet read back, the progress lists, the guard that holds
 // an order to the figure shown, and every word the page adds.
-import type { Address, Hex } from 'viem'
+import type { Address, Hex, PublicClient } from 'viem'
 import { privateKeyToAddress } from 'viem/accounts'
 import { describe, expect, it } from 'vitest'
+import { bnbLatestBlock } from '../src/lib/bnbBuyChain.ts'
 import { bnbBuyServer, type BnbBuyPorts, type BnbBuyRow, type BnbBuyServer } from '../src/lib/bnbBuyRun.ts'
 import type { BnbOrder, BnbQuoteAsk } from '../src/lib/bnbBuyRequest.ts'
 import { bnbBuyWords } from '../src/lib/bnbBuyWords.ts'
 import { BNB_CHECKING_WORDS, BNB_NOT_SOLD_WORDS, BNB_PERMIT2_WORDS, bnbBuyRowLabel } from '../src/lib/bnbSendWords.ts'
 import type { BuyChainClient } from '../src/lib/buyChain.ts'
 import type { BuyPorts, BuyServerPort } from '../src/lib/buyPorts.ts'
-import type { BuyRecoveryReads, GiftSeen } from '../src/lib/buyRecovery.ts'
+import { KEY_DROP_MARGIN_SECONDS, type BuyRecoveryReads, type GiftSeen } from '../src/lib/buyRecovery.ts'
 import { baseChallenge, basePrice, baseQuote, baseRelay, type BaseOrder, type QuoteAsk } from '../src/lib/buyRequest.ts'
 import type { BuyRowId, BuyStopReason } from '../src/lib/buyRun.ts'
 import { wordsFor } from '../src/lib/buyWords.ts'
 import { CHAIN_CARDS } from '../src/lib/chainChoice.ts'
 import { vaultGiftLink } from '../src/lib/giftLink.ts'
+import { latestBlock } from '../src/lib/giftRead.ts'
 import { BASE_CHECKING_WORDS, BASE_NOT_OPEN_WORDS, BASE_NO_BALANCE_WORDS, BASE_SHORT_WORDS, NOTE_UNSTORABLE, NO_COUNT, buyRowLabel } from '../src/lib/sendWords.ts'
 import type { MakingGift } from '../src/lib/sentGifts.ts'
 import {
   DISPLAY_FLOOR_PERCENT,
   PRICE_MOVED,
-  STOCK_DECIMALS,
   applyBnbBuyEvent,
   applyBuyRow,
   baseBuySheet,
@@ -81,17 +82,16 @@ describe('priceGift', () => {
           baseAsked.push(ask)
           return { kind: 'price', blockNumber: 1n, stockOut: 1_000_000_000n, minStockOut: 990_000_000n, priceImpactBps: 12n, sharesPerSlotAtLeast: 495_000_000n }
         }),
-        baseShares: async (token, amounts) => {
-          sharesAsked.push([token, amounts])
-          return amounts.map((amount) => amount * 2n)
+        baseShares: async (token, amount) => {
+          sharesAsked.push([token, amount])
+          return { count: amount * 2n, decimals: 8 }
         },
       }),
     )
     expect(baseAsked).toEqual([{ vault: BASE_VAULT, token: BASE_STOCK, slots: 2, amountIn: 50_000_000n }])
     // 98 percent of the quote shared between two, then counted by the token itself (here, two shares a unit).
-    expect(sharesAsked).toEqual([[BASE_STOCK, [490_000_000n]]])
+    expect(sharesAsked).toEqual([[BASE_STOCK, 490_000_000n]])
     expect(onBase).toEqual({ kind: 'priced', perSlotAtLeast: 490_000_000n, sharesAtLeast: '9.8' })
-    expect(STOCK_DECIMALS).toBe(8)
 
     const bnbAsked: unknown[] = []
     const onBnb = await priceGift(
@@ -119,7 +119,7 @@ describe('priceGift', () => {
           // The server's own per-person floor is 99 percent; the page shows its own, lower one.
           baseServer: baseServer(async () => ({ kind: 'price', blockNumber: 1n, stockOut, minStockOut: (stockOut * 99n + 99n) / 100n, priceImpactBps: 0n, sharesPerSlotAtLeast: (stockOut * 99n + 99n) / 100n / BigInt(people) })),
           bnbServer: bnbServer(async () => ({ kind: 'price', block: 1n, stockOut, minStockOut: (stockOut * 99n + 99n) / 100n, sharesPerSlotAtLeast: (stockOut * 99n + 99n) / 100n / BigInt(people) })),
-          baseShares: async (_token, amounts) => [...amounts],
+          baseShares: async (_token, amount) => ({ count: amount, decimals: 8 }),
           bnbReader: () => multicallOf(async () => [E18, 18]),
         }),
       )
@@ -158,6 +158,24 @@ describe('priceGift', () => {
     const spyb = await priceGift({ chainId: 56, token: SPYB, people: 1, total: 5_000_000n }, priceIO())
     expect(spyb).toEqual({ kind: 'refused', words: bnbBuyWords({ reason: 'server_refused', code: 'price:bad_token', keySaved: false }) })
     expect(spyb.kind === 'refused' ? spyb.words.text : '').toBe('Moi does not sell this stock on BNB Chain. Pick another stock.')
+  })
+
+  it("formats Base's at least with the decimals the token itself reads", async () => {
+    const priced = baseServer(async () => ({ kind: 'price', blockNumber: 1n, stockOut: 1_000_000_000n, minStockOut: 990_000_000n, priceImpactBps: 0n, sharesPerSlotAtLeast: 495_000_000n }))
+    const asked: unknown[] = []
+    const sixPlaces = priceIO({
+      baseServer: priced,
+      baseShares: async (token, amount) => {
+        asked.push([token, amount])
+        return { count: amount, decimals: 6 }
+      },
+    })
+    // 490,000,000 units at six places is 490 shares; at eight it would have read 4.9.
+    expect(await priceGift({ chainId: 8453, token: BASE_STOCK, people: 2, total: 50_000_000n }, sixPlaces)).toEqual({ kind: 'priced', perSlotAtLeast: 490_000_000n, sharesAtLeast: '490' })
+    expect(asked).toEqual([[BASE_STOCK, 490_000_000n]])
+    // A decimals figure no token has is not a count either.
+    const odd = priceIO({ baseServer: priced, baseShares: async (_token, amount) => ({ count: amount, decimals: 99 }) })
+    expect(await priceGift({ chainId: 8453, token: BASE_STOCK, people: 2, total: 50_000_000n }, odd)).toEqual({ kind: 'refused', words: NO_COUNT })
   })
 
   it('answers NO_COUNT when the chain will not count the shares, on either chain', async () => {
@@ -245,6 +263,8 @@ const KEY_ADDRESS = privateKeyToAddress(KEY)
 const STRANGER: Address = '0x2FbE5d18a830ABF220ccf3c4E74253Ef91496B41'
 const LANDS_BEFORE = 1_795_000_900
 const ORIGIN = 'https://moigift.site'
+// The block the stand-in clock reads its time from.
+const BLOCK = 40_000_123n
 
 const making = (patch: Partial<MakingGift> = {}): MakingGift => ({
   chainId: 8453,
@@ -267,13 +287,14 @@ const making = (patch: Partial<MakingGift> = {}): MakingGift => ({
   ...patch,
 })
 
-type Recorded = { reads: string[]; finished: bigint[]; dropped: Hex[]; clock: number }
+type Recorded = { reads: string[]; keyBlocks: unknown[]; finished: bigint[]; dropped: Hex[]; clock: number }
 type RecoveryOptions = { used?: boolean; now?: bigint | undefined; keeps?: boolean; reads?: Partial<BuyRecoveryReads> }
 
-// A vault on `chainId` whose gift 12 is this sender's with this key when `used`, and a clock at `now`.
+// A vault on `chainId` whose gift 12 is this sender's with this key when `used`, and a clock whose latest block is
+// BLOCK, at `now`.
 function recovery(chainId: VaultChainId, options: RecoveryOptions = {}): VaultRecoveryIO & { seen: Recorded } {
   const vault = chainId === 8453 ? BASE_VAULT : BNB_VAULT
-  const seen: Recorded = { reads: [], finished: [], dropped: [], clock: 0 }
+  const seen: Recorded = { reads: [], keyBlocks: [], finished: [], dropped: [], clock: 0 }
   const gifts = new Map<bigint, GiftSeen>([
     [14n, { sender: STRANGER, claimKey: KEY_ADDRESS }],
     [12n, { sender: SENDER, claimKey: KEY_ADDRESS }],
@@ -283,8 +304,9 @@ function recovery(chainId: VaultChainId, options: RecoveryOptions = {}): VaultRe
     seen,
     chainId,
     reads: {
-      keyUsed: async (at, key) => {
+      keyUsed: async (at, key, blockNumber) => {
         seen.reads.push('keyUsed')
+        seen.keyBlocks.push(blockNumber)
         return at === vault && key === KEY_ADDRESS && (options.used ?? true)
       },
       nextGiftId: async () => {
@@ -299,7 +321,7 @@ function recovery(chainId: VaultChainId, options: RecoveryOptions = {}): VaultRe
     },
     now: async () => {
       seen.clock += 1
-      return now
+      return now === undefined ? undefined : { number: BLOCK, timestamp: now }
     },
     finish: (_making, giftId) => {
       seen.finished.push(giftId)
@@ -317,7 +339,7 @@ const fails = async (): Promise<never> => {
 }
 
 describe('baseRecoveryReads', () => {
-  it('reads keyUsed and nextGiftId from the vault, and a gift in state None as no gift', async () => {
+  it('reads keyUsed at the block it is given and nextGiftId from the vault, and a gift in state None as no gift', async () => {
     const asked: string[] = []
     const gift = (state: number) => ({
       sender: SENDER,
@@ -334,33 +356,33 @@ describe('baseRecoveryReads', () => {
       note: '0x',
     })
     const client = {
-      readContract: async ({ address, functionName, args }: { address: Address; functionName: string; args?: readonly unknown[] }) => {
-        asked.push(`${address}:${functionName}:${String(args?.[0] ?? '')}`)
+      readContract: async ({ address, functionName, args, blockNumber }: { address: Address; functionName: string; args?: readonly unknown[]; blockNumber?: bigint }) => {
+        asked.push(`${address}:${functionName}:${String(args?.[0] ?? '')}${blockNumber === undefined ? '' : `@${blockNumber}`}`)
         if (functionName === 'keyUsed') return true
         if (functionName === 'nextGiftId') return 15n
         return gift(args?.[0] === 3n ? 0 : 1)
       },
     } as unknown as BuyChainClient
     const reads = baseRecoveryReads(client)
-    expect(await reads.keyUsed(BASE_VAULT, KEY_ADDRESS)).toBe(true)
+    expect(await reads.keyUsed(BASE_VAULT, KEY_ADDRESS, BLOCK)).toBe(true)
     expect(await reads.nextGiftId(BASE_VAULT)).toBe(15n)
     expect(await reads.giftAt(BASE_VAULT, 3n)).toBeNull()
     expect(await reads.giftAt(BASE_VAULT, 4n)).toEqual({ sender: SENDER, claimKey: KEY_ADDRESS })
-    expect(asked).toEqual([`${BASE_VAULT}:keyUsed:${KEY_ADDRESS}`, `${BASE_VAULT}:nextGiftId:`, `${BASE_VAULT}:getGift:3`, `${BASE_VAULT}:getGift:4`])
+    expect(asked).toEqual([`${BASE_VAULT}:keyUsed:${KEY_ADDRESS}@${BLOCK}`, `${BASE_VAULT}:nextGiftId:`, `${BASE_VAULT}:getGift:3`, `${BASE_VAULT}:getGift:4`])
   })
 })
 
 describe('settleVaultMaking', () => {
   it('settleVaultMaking: found, drop, waiting, unknown', async () => {
     const found = recovery(8453)
-    expect(await settleVaultMaking(making(), found)).toEqual({ kind: 'found', giftId: 12n })
+    expect(await settleVaultMaking(making(), found)).toEqual({ kind: 'found', giftId: 12n, chainId: 8453, vault: BASE_VAULT })
     expect([found.seen.finished, found.seen.dropped]).toEqual([[12n], []])
     // The gift is found, but the browser would not keep it: the key stays.
     const unkept = recovery(8453, { keeps: false })
     expect(await settleVaultMaking(making(), unkept)).toEqual({ kind: 'unreadable', making: making() })
     expect(unkept.seen.dropped).toEqual([])
 
-    const drop = recovery(8453, { used: false })
+    const drop = recovery(8453, { used: false, now: BigInt(LANDS_BEFORE) + KEY_DROP_MARGIN_SECONDS + 1n })
     expect(await settleVaultMaking(making(), drop)).toEqual({ kind: 'gone' })
     expect(drop.seen.dropped).toEqual([KEY])
 
@@ -377,7 +399,7 @@ describe('settleVaultMaking', () => {
     expect(await settleVaultMaking(making(), { ...recovery(8453), now: fails })).toEqual({ kind: 'unreadable', making: making() })
 
     const onBnb = recovery(56)
-    expect(await settleVaultMaking(making({ chainId: 56, vault: BNB_VAULT }), onBnb)).toEqual({ kind: 'found', giftId: 12n })
+    expect(await settleVaultMaking(making({ chainId: 56, vault: BNB_VAULT }), onBnb)).toEqual({ kind: 'found', giftId: 12n, chainId: 56, vault: BNB_VAULT })
     expect(onBnb.seen.finished).toEqual([12n])
   })
 
@@ -393,8 +415,63 @@ describe('settleVaultMaking', () => {
       const io = recovery(8453)
       expect(await settleVaultMaking(record, io)).toEqual({ kind: 'unreadable', making: record })
       expect(await recoverNow(record.chainId as VaultChainId, KEY, { ...io, list: () => [record], origin: ORIGIN, hold: async () => null })).toBeNull()
-      expect(io.seen).toEqual({ reads: [], finished: [], dropped: [], clock: 0 })
+      expect(io.seen).toEqual({ reads: [], keyBlocks: [], finished: [], dropped: [], clock: 0 })
     }
+  })
+})
+
+describe('the key drop', () => {
+  // The reviewer's case: a purchase due by 1000 lands at 998 and the read-back misses it. The sender presses Back at
+  // 1001, the time comes from a node that is up to date, and the key's use from one a few blocks behind.
+  const DUE = making({ landsBefore: 1_000 })
+  const unusedAt = (now: bigint, chainId: VaultChainId = 8453) => recovery(chainId, { used: false, now })
+  const onChain = (chainId: VaultChainId) => (chainId === 56 ? making({ chainId: 56, vault: BNB_VAULT, landsBefore: 1_000 }) : DUE)
+
+  it('keeps a key one second past landsBefore when the key reads as unused', async () => {
+    const io = unusedAt(1_001n)
+    expect(await settleVaultMaking(DUE, io)).toEqual({ kind: 'in_flight', making: DUE })
+    expect(io.seen.dropped).toEqual([])
+  })
+
+  it('keeps it at landsBefore plus KEY_DROP_MARGIN_SECONDS, and drops it once one second later', async () => {
+    expect(KEY_DROP_MARGIN_SECONDS).toBe(300n)
+    const edge = unusedAt(1_300n)
+    expect(await settleVaultMaking(DUE, edge)).toEqual({ kind: 'in_flight', making: DUE })
+    expect(edge.seen.dropped).toEqual([])
+    const past = unusedAt(1_301n)
+    expect(await settleVaultMaking(DUE, past)).toEqual({ kind: 'gone' })
+    expect(past.seen.dropped).toEqual([KEY])
+  })
+
+  it('reads keyUsed at the block number the time came from, on both chains', async () => {
+    for (const chainId of [8453, 56] as const) {
+      const io = unusedAt(1_301n, chainId)
+      expect(await settleVaultMaking(onChain(chainId), io)).toEqual({ kind: 'gone' })
+      expect(io.seen.clock).toBe(1)
+      expect(io.seen.keyBlocks).toEqual([BLOCK])
+    }
+  })
+
+  it('the clock reads take the block number and time from one getBlock call, on both chains', async () => {
+    const asked: unknown[] = []
+    const reader = {
+      getBlock: async (args: unknown) => {
+        asked.push(args)
+        return { number: BLOCK, timestamp: 1_301n, hash: `0x${'ab'.repeat(32)}` }
+      },
+    } as unknown as Pick<PublicClient, 'getBlock'>
+    expect(await latestBlock(8453, reader)).toEqual({ number: BLOCK, timestamp: 1_301n })
+    expect(await bnbLatestBlock(reader)).toEqual({ number: BLOCK, timestamp: 1_301n })
+    expect(asked).toEqual([{ blockTag: 'latest' }, { blockTag: 'latest' }])
+    const silent = { getBlock: fails } as unknown as Pick<PublicClient, 'getBlock'>
+    expect(await latestBlock(8453, silent)).toBeUndefined()
+    await expect(bnbLatestBlock(silent)).rejects.toThrow()
+  })
+
+  it('a keyUsed read that fails at that block is unreadable and keeps the key', async () => {
+    const io = recovery(8453, { used: false, now: 1_301n, reads: { keyUsed: fails } })
+    expect(await settleVaultMaking(DUE, io)).toEqual({ kind: 'unreadable', making: DUE })
+    expect(io.seen.dropped).toEqual([])
   })
 })
 
@@ -639,7 +716,7 @@ describe('the quote guards', () => {
         priceIO({
           baseServer: baseServer(async () => ({ kind: 'price', blockNumber: 1n, stockOut: QUOTE, minStockOut: 990_000_000n, priceImpactBps: 0n, sharesPerSlotAtLeast: 495_000_000n })),
           bnbServer: bnbServer(async () => ({ kind: 'price', block: 1n, stockOut: QUOTE, minStockOut: 990_000_000n, sharesPerSlotAtLeast: 495_000_000n })),
-          baseShares: async (_token, amounts) => [...amounts],
+          baseShares: async (_token, amount) => ({ count: amount, decimals: 8 }),
           bnbReader: () => multicallOf(async () => [E18, 8]),
         }),
       )

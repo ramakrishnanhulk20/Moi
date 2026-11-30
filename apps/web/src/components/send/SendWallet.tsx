@@ -9,7 +9,7 @@ import { OwnWallet } from '@/components/wallet/OwnWallet.tsx'
 import { usePayingWallet } from '@/components/wallet/usePayingWallet.ts'
 import { AUTO_CHECK_PAUSE_MS, shouldAutoCheck } from '@/lib/autoCheck.ts'
 import { usdtForDollars } from '@/lib/bnbAfford.ts'
-import { bnbBuyPorts, bnbBuyWallet, runBnbBuy, type BnbBuyWallet } from '@/lib/bnbBuyRun.ts'
+import { bnbBuyPorts, bnbBuyWallet, runBnbBuy, type BnbBuyOutcome, type BnbBuyWallet } from '@/lib/bnbBuyRun.ts'
 import { bnbBuyWords } from '@/lib/bnbBuyWords.ts'
 import { BNB_CHAIN_ID, bnbReader } from '@/lib/bnbChain.ts'
 import { recoverBnbGift, bnbStore } from '@/lib/bnbSendRun.ts'
@@ -117,20 +117,78 @@ type Run =
 
 const IDLE: Run = { phase: 'idle' }
 
-type BuyNaming = Readonly<{ chainId: 8453 | 56; chain: string; name: string; dollars: string; total: bigint; people: number }>
+/** What the progress list and the words around a new-vault run need to name. */
+export type BuyNaming = Readonly<{ chainId: 8453 | 56; chain: string; name: string; dollars: string; total: bigint; people: number }>
 
 type BuyLines = Readonly<{ chain: 'base'; rows: readonly BuySheetRow[] }> | Readonly<{ chain: 'bnb'; rows: readonly BnbSheetRow[] }>
 
-type Linked = Omit<BuyLinked, 'kind'>
+/** A made gift as the page holds it once linked. */
+export type Linked = Omit<BuyLinked, 'kind'>
 
-// A gift bought into the new vaults. `claimKey` is null on BNB Chain until the run has made the key.
-type Buy =
+/** A gift bought into the new vaults, as the page shows it. `claimKey` is null on BNB Chain until the run has made the key. */
+export type Buy =
   | Readonly<{ phase: 'idle' }>
   | (BuyNaming & Readonly<{ phase: 'sending'; lines: BuyLines | null; claimKey: Hex | null }>)
   | (BuyNaming & Readonly<{ phase: 'stopped'; lines: BuyLines | null; claimKey: Hex | null; words: string }>)
   | (Linked & Readonly<{ phase: 'linked' }>)
 
-const IDLE_BUY: Buy = { phase: 'idle' }
+export const IDLE_BUY: Buy = { phase: 'idle' }
+
+/** The page once a run stopped: the run's naming and key, its progress list as it stood, and the stop's words. */
+export function stoppedBuy(now: Buy, naming: BuyNaming, claimKey: Hex | null, words: string): Buy {
+  return { ...naming, phase: 'stopped', lines: now.phase === 'sending' ? now.lines : null, claimKey, words }
+}
+
+/**
+ * Whether a gift recoverNow found for `claimKey` on `chainId` may take the page over, judged by the page as it is
+ * when the answer comes: only while that same run is the one stopped on screen, on the same chain with the same
+ * key. After a Back, another send or another stop, the answer is about a gift the page no longer shows.
+ */
+export function foundIsShown(now: Buy, chainId: BuyNaming['chainId'], claimKey: Hex): boolean {
+  return now.phase === 'stopped' && now.chainId === chainId && now.claimKey === claimKey
+}
+
+/** What the paying wallet was read to hold, kept with the wallet and gift it was read for. */
+export type HoldsRead = Readonly<{ key: string; answer: Holds }>
+
+/** What the wallet holds for the gift now on the page, or null when that gift has not been read; Send shows only on 'enough'. */
+export function holdsFor(holds: HoldsRead | null, holdKey: string): Holds | null {
+  return holds !== null && holds.key === holdKey ? holds.answer : null
+}
+
+/** What the page changes when a send finds the wallet short. */
+export type ShortPage = Readonly<{
+  setRefusal: (words: RefusalWords) => void
+  setHolds: (holds: null) => void
+  setBuy: (buy: Buy) => void
+  priceAgain: () => void
+}>
+
+/**
+ * A BNB send that found the wallet short between the balance read and the send: nothing was asked of the wallet. The
+ * page says so, and forgets what the wallet was read to hold, as Check again does, so the Send panel waits for a
+ * fresh read instead of showing beside the shortfall words.
+ */
+export function settleShort(answer: Extract<BnbBuyOutcome, Readonly<{ kind: 'short' }>>['answer'], page: ShortPage): void {
+  page.setRefusal({ text: BNB_AFFORD_WORDS[answer], again: true })
+  page.setHolds(null)
+  page.setBuy(IDLE_BUY)
+  page.priceAgain()
+}
+
+/** What a late look reaches: the page as it is when the answer comes, and the way a found gift is shown. */
+export type LatePage = Readonly<{ now: () => Buy; show: (linked: Linked) => void }>
+
+/**
+ * Looks for the gift at once after its run stopped at not_read_back, with recoverNow unless a test hands
+ * `recover`. A found gift is shown only when foundIsShown says so for the page as it is when the answer comes.
+ */
+export async function lookAfterStop(chainId: BuyNaming['chainId'], claimKey: Hex, page: LatePage, recover: typeof recoverNow = recoverNow): Promise<void> {
+  const found = await recover(chainId, claimKey)
+  if (found === null || !foundIsShown(page.now(), chainId, claimKey)) return
+  const { kind: _kind, ...linked } = found
+  page.show(linked)
+}
 
 // The key a gift is sealed with. It is made here, in the browser, and its private half never leaves it.
 function freshKey(): Hex {
@@ -167,7 +225,7 @@ function Steps({ stock, total, people, note, waitSeconds, agreed, held, priceKey
   const { wallet, ready: walletsReady, connect, drop, lastDropped } = usePayingWallet()
   const [refusal, setRefusal] = useState<RefusalWords | null>(null)
   // What the paying wallet holds for the gift on the page, kept with the wallet and gift it was read for.
-  const [holds, setHolds] = useState<Readonly<{ key: string; answer: Holds }> | null>(null)
+  const [holds, setHolds] = useState<HoldsRead | null>(null)
   const [reading, setReading] = useState(false)
   const [run, setRun] = useState<Run>(IDLE)
   const [buy, setBuy] = useState<Buy>(IDLE_BUY)
@@ -249,7 +307,7 @@ function Steps({ stock, total, people, note, waitSeconds, agreed, held, priceKey
     return () => clearTimeout(timer)
   }, [ready, walletsReady, walletAddress, canCheck, reading, running, holdKey, holds])
 
-  const holdsNow = holds !== null && holds.key === holdKey ? holds.answer : null
+  const holdsNow = holdsFor(holds, holdKey)
   const priced = price?.kind === 'priced' ? price : null
   // Either answer still to come: the price from Moi, or what the wallet holds.
   const waiting = canCheck && (price === null || holdsNow === null)
@@ -301,14 +359,10 @@ function Steps({ stock, total, people, note, waitSeconds, agreed, held, priceKey
   }
 
   const stopWith = (naming: BuyNaming, claimKey: Hex | null, words: string, lookNow: boolean) => {
-    setBuy((now) => ({ ...naming, phase: 'stopped', lines: now.phase === 'sending' ? now.lines : null, claimKey, words }))
+    setBuy((now) => stoppedBuy(now, naming, claimKey, words))
     // A purchase that was sent but not yet readable may be on the chain by now, so the gift is looked for at once.
     if (!lookNow || claimKey === null) return
-    void recoverNow(naming.chainId, claimKey).then((found) => {
-      if (found === null || buyNow.current.phase !== 'stopped') return
-      const { kind: _kind, ...linked } = found
-      showLinked(linked)
-    })
+    void lookAfterStop(naming.chainId, claimKey, { now: () => buyNow.current, show: showLinked })
   }
 
   const settleBase = (outcome: BaseBuyOutcome, naming: BuyNaming, claimKey: Hex, vault: Address) => {
@@ -416,10 +470,8 @@ function Steps({ stock, total, people, note, waitSeconds, agreed, held, priceKey
           }),
       )
       if (outcome.kind === 'short') {
-        // The wallet changed between the read and the send. Nothing was asked of it.
-        setRefusal({ text: BNB_AFFORD_WORDS[outcome.answer], again: true })
-        setBuy(IDLE_BUY)
-        onPriceAgain(false)
+        // The wallet changed between the read and the send.
+        settleShort(outcome.answer, { setRefusal, setHolds, setBuy, priceAgain: () => onPriceAgain(false) })
         return
       }
       if (outcome.kind === 'stopped') {

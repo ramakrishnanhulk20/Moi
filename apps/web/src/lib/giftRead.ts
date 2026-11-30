@@ -3,6 +3,7 @@ import type { GiftRoute } from '@moi/base/link'
 import { GiftState, type Gift } from '@moi/base/vault'
 import { createPublicClient, erc20Abi, http, isAddressEqual, parseEventLogs, type Address, type Hex, type PublicClient } from 'viem'
 import { base, baseSepolia } from 'viem/chains'
+import type { ChainBlock } from './buyRecovery.ts'
 import { VAULTS } from './vaults.ts'
 
 // The gift pages read the chain straight from the browser, with the vault's own ABI. Nothing here goes through
@@ -118,6 +119,21 @@ export async function confirmClaim(route: GiftRoute, hash: Hex, recipient: Addre
     return claimed ? 'landed' : 'not_found'
   } catch {
     return 'unreachable'
+  }
+}
+
+/**
+ * The chain's latest block, its number and its time in seconds, from one getBlock call on `reader` (the page's
+ * reader for the chain unless a test hands another), so a read pinned to that number is judged against that same
+ * block's time. Undefined when there is no reader or the chain does not answer.
+ */
+export async function latestBlock(chainId: number, reader: Pick<PublicClient, 'getBlock'> | undefined = readerFor(chainId)): Promise<ChainBlock | undefined> {
+  if (reader === undefined) return undefined
+  try {
+    const { number, timestamp } = await reader.getBlock({ blockTag: 'latest' })
+    return { number, timestamp }
+  } catch {
+    return undefined
   }
 }
 

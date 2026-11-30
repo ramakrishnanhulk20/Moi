@@ -134,7 +134,7 @@ export function LinkCard({ target, kept, people, chain, onAgain }: { target: Lin
         ) : null}
       </div>
       {origin !== '' && link === null ? (
-        <p className="send-alert">This page is not on a secure address, so the link cannot be written out here. The gift is safe: open Moi on its own address and look under your gifts.</p>
+        <p className="send-alert">This page is not on a secure address, so the link cannot be written out here. The gift is safe in the vault, and it comes back to the wallet that sent it if nobody opens it.</p>
       ) : null}
       <div role="status">
         {holds !== null && until !== null ? (

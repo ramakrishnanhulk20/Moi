@@ -58,7 +58,7 @@ export function CheckedBuy({
         <p className="send-checked-said">{BNB_PERMIT2_WORDS}</p>
       ) : (
         <p className="send-checked-said">
-          Your wallet asks you twice: first a free signature that proves this wallet is yours, then the payment. The gift&rsquo;s link is made in this browser, so keep this tab
+          Your wallet asks you at least twice: first a free signature that proves this wallet is yours, then the payment. The gift&rsquo;s link is made in this browser, so keep this tab
           open until the link shows.
         </p>
       )}

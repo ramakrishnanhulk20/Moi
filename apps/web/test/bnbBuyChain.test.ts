@@ -1,7 +1,7 @@
 // Not covered here: a live BNB Chain node. The chain is a fake transport that answers each JSON-RPC call viem makes
 // from in-memory state, so these tests prove what the engine reads and how it judges the answers: the new vault's
-// reads, the BSC-USD balance and the Permit2 allowance, a fresh Permit2 nonce, and readBack finding a gift only when
-// the receipt's events and the vault's own record agree.
+// reads, the BSC-USD balance and the Permit2 allowance, a fresh Permit2 nonce, readBack finding a gift only when
+// the receipt's events and the vault's own record agree, and recovery reading a key's use at the block it is judged by.
 import { bStockGiftVaultAbi } from '@moi/bnb/escrow/abi'
 import { BNB_USDT, PERMIT2 } from '@moi/escrow/typedData'
 import {
@@ -23,8 +23,8 @@ import {
 } from 'viem'
 import { bsc, mainnet, type Chain } from 'viem/chains'
 import { describe, expect, it } from 'vitest'
-import { bnbBuyChain, type BnbReadBackExpect } from '../src/lib/bnbBuyChain.ts'
-import { recoverBuy } from '../src/lib/buyRecovery.ts'
+import { bnbBuyChain, bnbLatestBlock, type BnbReadBackExpect } from '../src/lib/bnbBuyChain.ts'
+import { KEY_DROP_MARGIN_SECONDS, recoverBuy } from '../src/lib/buyRecovery.ts'
 import type { MakingGift } from '../src/lib/sentGifts.ts'
 
 const VAULT = getAddress('0x550B6Daa1559D044440dCb64403047698B7fDB37')
@@ -45,6 +45,8 @@ type Log = { address: Address; topics: Hex[]; data: Hex }
 function fakeChain(chain: Chain = bsc) {
   const state = {
     time: 1_796_019_568n,
+    // The latest block's number, as getBlock answers it.
+    number: 0x100n,
     next: 8n,
     used: new Set<string>([KEY]),
     gifts: new Map<bigint, Gift>([[7n, { sender: PAYER, token: NVDAB, claimKey: KEY, amountPerSlot: RECEIVED, slots: 1, state: 1 }]]),
@@ -54,14 +56,19 @@ function fakeChain(chain: Chain = bsc) {
     usedNonceWords: new Map<bigint, bigint>(),
     receipts: new Map<Hex, { status: 'success' | 'reverted'; logs: Log[] }>(),
     calls: [] as string[],
+    // The block each keyUsed call was asked at, as the call named it.
+    keyUsedAt: [] as unknown[],
   }
-  const call = ({ to, data }: { to: Address; data: Hex }): Hex => {
+  const call = ({ to, data }: { to: Address; data: Hex }, block: unknown): Hex => {
     const target = getAddress(to)
     if (target === VAULT) {
       const read = decodeFunctionData({ abi: bStockGiftVaultAbi, data })
       state.calls.push(read.functionName)
       if (read.functionName === 'nextGiftId') return encodeFunctionResult({ abi: bStockGiftVaultAbi, functionName: 'nextGiftId', result: state.next })
-      if (read.functionName === 'keyUsed') return encodeFunctionResult({ abi: bStockGiftVaultAbi, functionName: 'keyUsed', result: state.used.has(getAddress(read.args[0] as Address)) })
+      if (read.functionName === 'keyUsed') {
+        state.keyUsedAt.push(block)
+        return encodeFunctionResult({ abi: bStockGiftVaultAbi, functionName: 'keyUsed', result: state.used.has(getAddress(read.args[0] as Address)) })
+      }
       if (read.functionName === 'getGift') {
         const gift = state.gifts.get(read.args[0] as bigint)
         const empty = { sender: zeroAddress, token: zeroAddress, claimKey: zeroAddress, amountPerSlot: 0n, slots: 0, state: 0 }
@@ -87,7 +94,7 @@ function fakeChain(chain: Chain = bsc) {
     throw new Error(`No fake for a call to ${to}.`)
   }
   const block = () => ({
-    number: '0x100',
+    number: numberToHex(state.number),
     hash: keccak256(toHex('block')),
     parentHash: keccak256(toHex('parent')),
     timestamp: numberToHex(state.time),
@@ -127,7 +134,7 @@ function fakeChain(chain: Chain = bsc) {
     chain,
     transport: custom({
       async request({ method, params }: { method: string; params: unknown[] }) {
-        if (method === 'eth_call') return call(params[0] as { to: Address; data: Hex })
+        if (method === 'eth_call') return call(params[0] as { to: Address; data: Hex }, params[1])
         if (method === 'eth_getBlockByNumber') return block()
         if (method === 'eth_blockNumber') return '0x100'
         if (method === 'eth_getBalance') return numberToHex(state.bnb)
@@ -239,8 +246,8 @@ describe('bnbBuyChain', () => {
     await expect(bnbBuyChain(client, { ...quick, random: () => 9n }).freshPermit2Nonce(PAYER)).rejects.toThrow('already used')
   })
 
-  it('hands buyRecovery the new vault\'s gifts by sender and key', async () => {
-    const { client } = fakeChain()
+  it('hands buyRecovery the new vault\'s gifts by sender and key, and its key read at the block it is judged by', async () => {
+    const { client, state } = fakeChain()
     const making: MakingGift = {
       chainId: 56,
       vault: VAULT,
@@ -263,7 +270,19 @@ describe('bnbBuyChain', () => {
     const reads = bnbBuyChain(client, quick).recovery
     expect(await reads.giftAt(VAULT, 7n)).toEqual({ sender: PAYER, claimKey: KEY })
     expect(await reads.giftAt(VAULT, 9n)).toBeNull()
-    // This key was never used on the fake vault, and its time to land has passed.
-    expect(await recoverBuy(making, reads, 1_796_019_869n)).toEqual({ kind: 'drop' })
+    // This key was never used on the fake vault. At landsBefore plus the margin it is still waited on; one second
+    // later its time to land has passed, judged by the time of the very block its use was read at.
+    const landsBefore = BigInt(making.landsBefore ?? 0)
+    state.time = landsBefore + KEY_DROP_MARGIN_SECONDS
+    state.number = 0x200n
+    const edge = await bnbLatestBlock(client)
+    expect(edge).toEqual({ number: 0x200n, timestamp: landsBefore + KEY_DROP_MARGIN_SECONDS })
+    expect(await recoverBuy(making, reads, edge)).toEqual({ kind: 'waiting' })
+    state.time = landsBefore + KEY_DROP_MARGIN_SECONDS + 1n
+    state.number = 0x201n
+    const past = await bnbLatestBlock(client)
+    expect(past).toEqual({ number: 0x201n, timestamp: landsBefore + KEY_DROP_MARGIN_SECONDS + 1n })
+    expect(await recoverBuy(making, reads, past)).toEqual({ kind: 'drop' })
+    expect(state.keyUsedAt).toEqual(['0x200', '0x201'])
   })
 })

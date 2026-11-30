@@ -1,21 +1,21 @@
+import { b20GiftVaultAbi } from '@moi/base/escrow/abi'
 import { parseAddress } from '@moi/escrow/registry'
 import { parseAbi, type Address, type Hex, type PublicClient } from 'viem'
 import { usdtForDollars } from './bnbAfford.ts'
-import { bnbBuyChain, type BnbBuyChain } from './bnbBuyChain.ts'
+import { bnbBuyChain, bnbLatestBlock, type BnbBuyChain } from './bnbBuyChain.ts'
 import { bnbBuyServer, bnbCheck, type BnbBuyEvent, type BnbBuyPorts, type BnbBuyRow, type BnbBuyServer } from './bnbBuyRun.ts'
 import { bnbBuyWords } from './bnbBuyWords.ts'
 import { bnbReader } from './bnbChain.ts'
 import { baseBuyChain, type BuyChainClient } from './buyChain.ts'
 import type { BuyPorts, BuyServerPort } from './buyPorts.ts'
-import { recoverBuy, type BuyRecoveryReads } from './buyRecovery.ts'
+import { recoverBuy, type BuyRecoveryReads, type ChainBlock } from './buyRecovery.ts'
 import { baseChallenge, basePrice, baseQuote, baseRelay, type Refused } from './buyRequest.ts'
 import { baseCheck, type BuyRow, type BuyRowId, type BuyStopReason, type BuyStopped } from './buyRun.ts'
 import { wordsFor } from './buyWords.ts'
 import type { RefusalWords } from './claimWords.ts'
 import { vaultGiftLink } from './giftLink.ts'
-import { chainTime } from './giftRead.ts'
+import { latestBlock, readerFor } from './giftRead.ts'
 import { sharesText, tokenLabel } from './giftView.ts'
-import { readShareCounts } from './sendChain.ts'
 import type { Settled } from './sendRecovery.ts'
 import type { RowState } from './sendRun.ts'
 import { BASE_NOT_OPEN_WORDS, NO_COUNT } from './sendWords.ts'
@@ -43,23 +43,45 @@ export type GiftPrice =
 /** The one read a BNB share count needs. */
 export type TokenReader = Pick<PublicClient, 'multicall'>
 
+/** One amount as a Base stock token counts shares, and the decimal places the token counts them with. */
+export type ShareCount = Readonly<{ count: bigint; decimals: number }>
+
 /** What pricing reaches: Moi's price routes, and the chain reads that turn a token amount into shares. */
 export type PriceIO = Readonly<{
   baseServer: BuyServerPort
   bnbServer: BnbBuyServer
-  /** Each amount as the Base stock token counts shares, or undefined when the chain does not answer. */
-  baseShares: (token: Address, amounts: readonly bigint[]) => Promise<bigint[] | undefined>
+  /** `amount` as the Base stock token counts shares, with the token's decimals, or undefined when the chain does not answer. */
+  baseShares: (token: Address, amount: bigint) => Promise<ShareCount | undefined>
   bnbReader: () => TokenReader
 }>
+
+const TOKEN_SHARES_ABI = parseAbi(['function uiMultiplier() view returns (uint256)', 'function decimals() view returns (uint8)'])
+const BASE_SHARES_ABI = parseAbi(['function toUIAmount(uint256 amount) view returns (uint256)', 'function decimals() view returns (uint8)'])
+
+// The count and its decimals come from one multicall, so a share count is never written with another token's places.
+async function baseShareCount(token: Address, amount: bigint): Promise<ShareCount | undefined> {
+  const reader = readerFor(8453)
+  if (reader === undefined) return undefined
+  try {
+    const [count, decimals] = await reader.multicall({
+      allowFailure: false,
+      contracts: [
+        { address: token, abi: BASE_SHARES_ABI, functionName: 'toUIAmount', args: [amount] },
+        { address: token, abi: BASE_SHARES_ABI, functionName: 'decimals' },
+      ],
+    })
+    return { count, decimals }
+  } catch {
+    return undefined
+  }
+}
 
 const LIVE_PRICE: PriceIO = {
   baseServer: { price: basePrice, challenge: baseChallenge, quote: baseQuote, relay: baseRelay },
   bnbServer: bnbBuyServer,
-  baseShares: (token, amounts) => readShareCounts(8453, token, amounts),
+  baseShares: baseShareCount,
   bnbReader,
 }
-
-const TOKEN_SHARES_ABI = parseAbi(['function uiMultiplier() view returns (uint256)', 'function decimals() view returns (uint8)'])
 
 const refused = (words: RefusalWords): GiftPrice => ({ kind: 'refused', words })
 
@@ -95,10 +117,11 @@ async function priceOnBnb(ask: PriceAsk, io: PriceIO): Promise<GiftPrice> {
  * The price of a gift before any wallet opens: what each person gets at least, as the stock token counts shares.
  * Signs nothing, saves nothing and needs no wallet. The figure is DISPLAY_FLOOR_PERCENT of the quote from Moi's price
  * route for the chain, shared among the people and cut. Base asks baseCheck against the version 3 vault and counts
- * the shares with the token's toUIAmount; BNB Chain asks bnbCheck and counts them with the token's uiMultiplier and
- * decimals, read in one multicall. A refusal answers its own words: basePriceRefusal on Base, bnbBuyWords on BNB
- * Chain (lost_touch when Moi did not answer). No vault on Base answers BASE_NOT_OPEN_WORDS, and a share count the
- * chain would not give answers NO_COUNT. Never throws for an answer Moi or the chain gives.
+ * the shares with the token's toUIAmount and decimals; BNB Chain asks bnbCheck and counts them with the token's
+ * uiMultiplier and decimals; each chain's two token reads go in one multicall. A refusal answers its own words:
+ * basePriceRefusal on Base, bnbBuyWords on BNB Chain (lost_touch when Moi did not answer). No vault on Base answers
+ * BASE_NOT_OPEN_WORDS, and a share count or decimals the chain would not give, or decimals no token has, answer
+ * NO_COUNT. Never throws for an answer Moi or the chain gives.
  */
 export async function priceGift(ask: PriceAsk, io: PriceIO = LIVE_PRICE): Promise<GiftPrice> {
   if (ask.chainId === 56) return priceOnBnb(ask, io)
@@ -107,9 +130,13 @@ export async function priceGift(ask: PriceAsk, io: PriceIO = LIVE_PRICE): Promis
   const price = await baseCheck({ token: ask.token, slots: ask.people, amountIn: ask.total }, { vault, server: io.baseServer })
   if (price.kind !== 'price') return refused(basePriceRefusal(price.code))
   const basePerSlot = shownPerSlot(price.stockOut, ask.people)
-  const [count] = (await io.baseShares(ask.token, [basePerSlot])) ?? []
-  if (count === undefined) return refused(NO_COUNT)
-  return { kind: 'priced', perSlotAtLeast: basePerSlot, sharesAtLeast: sharesText(count, STOCK_DECIMALS) }
+  try {
+    const shares = await io.baseShares(ask.token, basePerSlot)
+    if (shares === undefined) return refused(NO_COUNT)
+    return { kind: 'priced', perSlotAtLeast: basePerSlot, sharesAtLeast: sharesText(shares.count, shares.decimals) }
+  } catch {
+    return refused(NO_COUNT)
+  }
 }
 
 /** Whether a wallet can pay for a gift: it holds enough, it holds less, or its balance could not be read. */
@@ -166,12 +193,16 @@ export function isSmartWallet(walletClientType: string, capabilities: unknown): 
 
 /**
  * A Base version 3 vault's reads in the shape recoverBuy takes, on Moi's own Base reader unless a test hands
- * `client`: keyUsed and nextGiftId from baseBuyChain, and giftAt null for a gift whose state is 'None'. Each read
- * throws when the chain does not answer or names a state a version 3 vault does not have.
+ * `client`: keyUsed at the block it is given, nextGiftId from baseBuyChain, and giftAt null for a gift whose state
+ * is 'None'. Each read throws when the chain does not answer or names a state a version 3 vault does not have.
  */
 export function baseRecoveryReads(client?: BuyChainClient): BuyRecoveryReads {
   return {
-    keyUsed: (vault, key) => baseBuyChain(vault, client).keyUsed(key),
+    keyUsed: async (vault, key, blockNumber) => {
+      const reader = client ?? readerFor(8453)
+      if (reader === undefined) throw new Error('No reader for Base.')
+      return reader.readContract({ address: vault, abi: b20GiftVaultAbi, functionName: 'keyUsed', args: [key], blockNumber })
+    },
     nextGiftId: (vault) => baseBuyChain(vault, client).nextGiftId(),
     giftAt: async (vault, id) => {
       const gift = await baseBuyChain(vault, client).getGift(id)
@@ -184,8 +215,8 @@ export function baseRecoveryReads(client?: BuyChainClient): BuyRecoveryReads {
 export type VaultRecoveryIO = Readonly<{
   chainId: VaultChainId
   reads: BuyRecoveryReads
-  /** Chain time in seconds, or undefined when the chain does not answer. */
-  now: () => Promise<bigint | undefined>
+  /** The latest block, its number and its time in seconds from one read, or undefined when the chain does not answer. */
+  now: () => Promise<ChainBlock | undefined>
   finish: (making: MakingGift, giftId: bigint) => boolean
   drop: (claimKey: Hex) => boolean
 }>
@@ -193,20 +224,22 @@ export type VaultRecoveryIO = Readonly<{
 /** The live wiring for chain `chainId`: Moi's own reader for it and this browser's storage. */
 export function liveVaultRecovery(chainId: VaultChainId): VaultRecoveryIO {
   const store = { finish: finishMaking, drop: dropMaking }
-  if (chainId === 8453) return { chainId, reads: baseRecoveryReads(), now: () => chainTime(8453), ...store }
-  // Built on the first read, so a reader that cannot be made fails that read and never the page.
+  if (chainId === 8453) return { chainId, reads: baseRecoveryReads(), now: () => latestBlock(8453), ...store }
+  // Built on the first read, so a reader that cannot be made fails that read and never the page. The clock and the
+  // vault reads share one reader.
+  let reader: PublicClient | undefined
   let made: BnbBuyChain | undefined
-  const bnb = (): BnbBuyChain => (made ??= bnbBuyChain())
+  const bnb = (): BnbBuyChain => (made ??= bnbBuyChain((reader ??= bnbReader())))
   return {
     chainId,
     reads: {
-      keyUsed: (vault, key) => bnb().recovery.keyUsed(vault, key),
+      keyUsed: (vault, key, blockNumber) => bnb().recovery.keyUsed(vault, key, blockNumber),
       nextGiftId: (vault) => bnb().recovery.nextGiftId(vault),
       giftAt: (vault, id) => bnb().recovery.giftAt(vault, id),
     },
     now: async () => {
       try {
-        return await bnb().chainTime()
+        return await bnbLatestBlock((reader ??= bnbReader()))
       } catch {
         return undefined
       }
@@ -215,10 +248,15 @@ export function liveVaultRecovery(chainId: VaultChainId): VaultRecoveryIO {
   }
 }
 
-/** How a saved version 3 key settled, in the shapes the unfinished list already shows. */
-export type VaultSettled = Extract<Settled, Readonly<{ kind: 'found' | 'gone' | 'in_flight' | 'unreadable' }>>
+/**
+ * How a saved version 3 key settled, in the shapes the unfinished list already shows. A found gift names its chain
+ * and vault as well as its id, because each vault numbers its gifts on its own.
+ */
+export type VaultSettled =
+  | Readonly<{ kind: 'found'; giftId: bigint; chainId: VaultChainId; vault: Address }>
+  | Extract<Settled, Readonly<{ kind: 'gone' | 'in_flight' | 'unreadable' }>>
 
-async function chainNow(io: Pick<VaultRecoveryIO, 'now'>): Promise<bigint | undefined> {
+async function blockNow(io: Pick<VaultRecoveryIO, 'now'>): Promise<ChainBlock | undefined> {
   try {
     return await io.now()
   } catch {
@@ -234,18 +272,19 @@ const v3VaultOf = (making: MakingGift, io: Pick<VaultRecoveryIO, 'chainId'>): Ad
 /**
  * Settles one saved key of a version 3 purchase, the chain deciding. A record that names no version 3 vault on
  * io's chain, and a clock that does not answer, are 'unreadable' with nothing read or changed. Otherwise recoverBuy
- * with chain time read first: 'found' puts the gift on the sent list (and is 'unreadable' when the browser would not
- * keep it, so the key stays); 'drop' lets the key go ('gone'); 'waiting' is 'in_flight'; 'unknown' is 'unreadable'.
+ * with the latest block read first, the key's use read at that block: 'found' puts the gift on the sent list and
+ * names its chain and vault (and is 'unreadable' when the browser would not keep it, so the key stays); 'drop' lets
+ * the key go ('gone'); 'waiting' is 'in_flight'; 'unknown' is 'unreadable'.
  */
 export async function settleVaultMaking(making: MakingGift, io: VaultRecoveryIO): Promise<VaultSettled> {
   const vault = v3VaultOf(making, io)
   if (vault === null) return { kind: 'unreadable', making }
-  const now = await chainNow(io)
-  if (now === undefined) return { kind: 'unreadable', making }
-  const settled = await recoverBuy({ ...making, vault }, io.reads, now)
+  const block = await blockNow(io)
+  if (block === undefined) return { kind: 'unreadable', making }
+  const settled = await recoverBuy({ ...making, vault }, io.reads, block)
   switch (settled.kind) {
     case 'found':
-      return io.finish(making, settled.giftId) ? { kind: 'found', giftId: settled.giftId } : { kind: 'unreadable', making }
+      return io.finish(making, settled.giftId) ? { kind: 'found', giftId: settled.giftId, chainId: io.chainId, vault } : { kind: 'unreadable', making }
     case 'drop':
       io.drop(making.claimKey)
       return { kind: 'gone' }
@@ -310,9 +349,9 @@ export async function recoverNow(chainId: VaultChainId, claimKey: Hex, io: Recov
   const making = io.list().find((entry) => entry.chainId === chainId && entry.claimKey.toLowerCase() === wanted)
   const vault = making === undefined ? null : v3VaultOf(making, io)
   if (making === undefined || vault === null) return null
-  const now = await chainNow(io)
-  if (now === undefined) return null
-  const settled = await recoverBuy({ ...making, vault }, io.reads, now)
+  const block = await blockNow(io)
+  if (block === undefined) return null
+  const settled = await recoverBuy({ ...making, vault }, io.reads, block)
   if (settled.kind !== 'found') return null
   const { giftId } = settled
   const kept = io.finish(making, giftId)
@@ -456,6 +495,3 @@ const FINAL_PRICE_CODES: ReadonlySet<string> = new Set([
 export function basePriceRefusal(code: string): RefusalWords {
   return { text: wordsFor(code), again: !FINAL_PRICE_CODES.has(code) }
 }
-
-/** Every stock token on Base counts shares with this many decimal places. */
-export const STOCK_DECIMALS = 8

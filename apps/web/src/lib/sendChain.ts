@@ -1,13 +1,10 @@
 import { giftVaultAbi } from '@moi/base/abi/giftVault'
 import { GiftState, type Gift } from '@moi/base/vault'
-import { BaseError, decodeErrorResult, erc20Abi, isAddressEqual, parseAbi, parseEventLogs, type Address, type Hex, type Log } from 'viem'
+import { BaseError, decodeErrorResult, erc20Abi, isAddressEqual, parseEventLogs, type Address, type Hex, type Log } from 'viem'
 import { readerFor } from './giftRead.ts'
 
 // What the send page reads from the chain while a gift is being made, and afterwards to find a gift whose
 // making was cut short. All of it is read straight from the vault, never from Moi's server.
-
-// A stock token says for itself how many shares an amount is, splits and dividends included.
-const shareCountAbi = parseAbi(['function toUIAmount(uint256 amount) view returns (uint256)'])
 
 const RECEIPT_WAIT_MS = 120_000
 const READ_BACK_TRIES = 10
@@ -119,24 +116,6 @@ export async function waitMined(chainId: number, hash: Hex): Promise<Mined> {
 export async function readTokenBalance(chainId: number, token: Address, owner: Address): Promise<bigint | undefined> {
   try {
     return await readerFor(chainId)?.readContract({ address: token, abi: erc20Abi, functionName: 'balanceOf', args: [owner] })
-  } catch {
-    return undefined
-  }
-}
-
-/**
- * Each amount as the token itself counts shares, in the same order. Undefined when the chain does not answer or
- * the token would not say, and then no share count is shown at all.
- */
-export async function readShareCounts(chainId: number, token: Address, amounts: readonly bigint[]): Promise<bigint[] | undefined> {
-  const client = readerFor(chainId)
-  if (client === undefined) return undefined
-  try {
-    const counts = await client.multicall({
-      allowFailure: false,
-      contracts: amounts.map((amount) => ({ address: token, abi: shareCountAbi, functionName: 'toUIAmount', args: [amount] }) as const),
-    })
-    return [...counts]
   } catch {
     return undefined
   }

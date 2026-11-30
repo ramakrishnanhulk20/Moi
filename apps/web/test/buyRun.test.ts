@@ -223,6 +223,19 @@ describe('runBaseBuy', () => {
     expect(seen.kept[0]).toMatchObject({ vault: VAULT, claimKey: CLAIM_KEY, firstId: '7', landsBefore: Number(T0) + 900, batch: true, stage: 'started', stoppedAt: null })
   })
 
+  it('a page that cannot write the link stops before anything is saved or asked of a wallet', async () => {
+    // Plain http away from localhost, an origin with a path, and no origin at all: linkOf would answer null for each.
+    for (const origin of ['http://moigift.site', 'https://moigift.site/send', '']) {
+      const { ports, seen } = setUp()
+      const outcome = await runBaseBuy(INPUT, { ...ports, origin }, (row) => seen.rows.push(row))
+      expect(outcome).toEqual({ kind: 'stopped', reason: 'bad_input', holding: 'nothing' })
+      expect(seen.events).toEqual([])
+      expect(seen.rows).toEqual([])
+    }
+    const local = await run({}, INPUT)
+    expect(local.outcome).toMatchObject({ kind: 'sent', link: expect.stringMatching(/^https:\/\/moi\.example\/g\//) })
+  })
+
   it('chain time is read again after the challenge', async () => {
     // 400 s from the first reading is past the 360 s a challenge may run; from the second, 60 s later, it is not.
     const { outcome, seen } = await run({ times: [T0, T0 + 60n], challengeExpires: (first) => first + 400n })

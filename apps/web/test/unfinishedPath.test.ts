@@ -6,10 +6,11 @@ import { createElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { getAddress } from 'viem'
 import { describe, expect, it, vi } from 'vitest'
-import { Unfinished, type UnfinishedLine } from '../src/components/send/Unfinished.tsx'
+import { Unfinished, foundKey, type UnfinishedLine } from '../src/components/send/Unfinished.tsx'
 import { UnfinishedNotice, unfinishedChains } from '../src/components/sent/SentPage.tsx'
 import { BNB_RECOVERY_WORDS } from '../src/lib/bnbSendWords.ts'
 import type { MakingGift } from '../src/lib/sentGifts.ts'
+import { currentVaultOn } from '../src/lib/vaults.ts'
 
 // Next's own link needs the router around it, which a static render does not have. A plain anchor shows the same address.
 vi.mock('next/link', () => ({
@@ -146,6 +147,21 @@ describe('the unfinished panel on the send page', () => {
     expect(drawPanel([{ kind: 'in_flight', making: making(BASE_ID) }])).toContain('It has not shown up on the chain yet.')
     expect(drawPanel([{ kind: 'unreadable', making: making(BASE_ID) }])).toContain('The chain did not answer')
     expect(drawPanel([{ kind: 'found', giftId: 9n }])).toContain('Gift 9 and its link')
+  })
+
+  it('keys Base gift 3 and BNB Chain gift 3 apart, by chain and vault', () => {
+    const baseVault = currentVaultOn(BASE_ID)?.address
+    const bnbVault = currentVaultOn(BNB_ID)?.address
+    if (baseVault === undefined || bnbVault === undefined) throw new Error('The vault list is missing a vault this test reads.')
+    const onBase = { kind: 'found', giftId: 3n, chainId: BASE_ID, vault: baseVault } as const
+    const onBnb = { kind: 'found', giftId: 3n, chainId: BNB_ID, vault: bnbVault } as const
+    expect(foundKey(onBase)).not.toBe(foundKey(onBnb))
+    expect(foundKey(onBase)).toBe(`found-8453-${baseVault}-3`)
+    // A gift of the first Base vault carries no vault, and still never shares a key with a new-vault gift.
+    expect(foundKey({ kind: 'found', giftId: 3n })).not.toBe(foundKey(onBase))
+    const html = drawPanel([onBase, onBnb])
+    expect(items(html)).toBe(2)
+    expect(html.match(/Gift 3 and its link/g)).toHaveLength(2)
   })
 
   it('shows every BNB Chain answer in its own words, as before', () => {

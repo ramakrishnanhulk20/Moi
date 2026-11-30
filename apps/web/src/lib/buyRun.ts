@@ -131,7 +131,9 @@ const nonEmpty = (signature: unknown): Hex => {
 }
 
 /**
- * Makes one Base gift in the version 3 vault. In order: chain time and the vault's next gift id; the key saved with
+ * Makes one Base gift in the version 3 vault. In order: the link written once for this page's origin, a page that
+ * cannot carry one stopping at 'bad_input' before anything is read, saved or asked of a wallet; chain time and the
+ * vault's next gift id; the key saved with
  * landsBefore = now + LANDS_BEFORE_START_SECONDS, before any prompt; the way chosen (chooseWay); the payer-proof
  * challenge; chain time read again; the challenge checked (payerProofLooksRight); the proof signed (prompt 1); the
  * quote; the order checked against chain time read again (checkBaseOrder); the key saved again with landsBefore =
@@ -145,6 +147,14 @@ export async function runBaseBuy(input: BaseBuyInput, ports: BuyPorts, onRow: (r
   const { wallet, chain, server, store, vault } = ports
   const payer = wallet.address
   const row = (id: BuyRowId, state: RowState, hash?: Hex) => onRow({ row: id, state, ...(hash === undefined ? {} : { hash }) })
+
+  // Written by the same function, with the same origin, vault and key, as the link the gift gets once it is made, so
+  // a page that could never hand the sender a link stops before the sender pays for a gift nobody could open.
+  try {
+    vaultGiftLink(ports.origin, CHAIN_ID, vault, 1n, input.claimKey)
+  } catch {
+    return stop('bad_input', 'nothing')
+  }
 
   const started = await chain.now()
   let firstId: bigint

@@ -180,7 +180,7 @@ function ExchangeRail({ steps, address, held, total, sponsor }: { steps: readonl
         ) : null}
       </RailItem>
       <RailItem index={2} state={send} title="Send your gift">
-        <p className="send-rail-body">Check the gift above, then press Send. Your wallet asks you twice: first a free signature that proves the wallet is yours, then the payment.</p>
+        <p className="send-rail-body">Check the gift above, then press Send. Your wallet asks you at least twice: first a free signature that proves the wallet is yours, then the payment.</p>
         <p className="send-rail-body">
           {sponsorPays(sponsor) ? 'Moi pays the network fee.' : 'Your wallet also needs a little ETH on Base to pay the network fee, a few cents.'}
         </p>

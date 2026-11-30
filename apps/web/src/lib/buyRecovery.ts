@@ -12,23 +12,32 @@ export const RECOVERY_WALK_MOST = 2_000n
 // Gifts are read this many at a time, so a busy vault is walked in a few round trips rather than one per gift.
 const WALK_PAGE = 25n
 
+/**
+ * How long past its landsBefore an unused key is kept, in seconds. A block mined just before the deadline can reach
+ * a node minutes after it, so a key read as unused soon after the deadline is not yet proof that no gift came of it.
+ */
+export const KEY_DROP_MARGIN_SECONDS = 300n
+
+/** The latest block as one read answers it: its number, and its time in seconds. */
+export type ChainBlock = Readonly<{ number: bigint; timestamp: bigint }>
+
 /** A gift as recovery needs it: who sent it and which key opens it. */
 export type GiftSeen = Readonly<{ sender: Address; claimKey: Address }>
 
 /**
  * One chain's reads on a version 3 vault, each throwing when the chain does not answer. `keyUsed` takes the claim
- * key's address. `giftAt` answers null when no gift has that id.
+ * key's address and answers as of block `blockNumber`. `giftAt` answers null when no gift has that id.
  */
 export type BuyRecoveryReads = Readonly<{
-  keyUsed: (vault: Address, key: Address) => Promise<boolean>
+  keyUsed: (vault: Address, key: Address, blockNumber: bigint) => Promise<boolean>
   giftAt: (vault: Address, id: bigint) => Promise<GiftSeen | null>
   nextGiftId: (vault: Address) => Promise<bigint>
 }>
 
 /**
  * 'found': the gift this key and sender made; the caller puts it on the sent list with finishMaking. 'drop': the
- * key was never used and its time to land has passed, so no gift can come of it. 'waiting': unused, and a
- * purchase could still land. 'unknown': the chain did not answer, the key was used and its gift was not found
+ * key was never used and its time to land, and the margin after it, have passed, so no gift can come of it.
+ * 'waiting': unused, and a purchase could still land. 'unknown': the chain did not answer, the key was used and its gift was not found
  * within RECOVERY_WALK_MOST ids, or the record names no vault; nothing is changed.
  */
 export type BuyRecovery =
@@ -48,22 +57,25 @@ const ours = (gift: unknown, key: Address, sender: Address): boolean => {
 }
 
 /**
- * Settles one saved key of a version 3 purchase. `nowSeconds` is chain time read before this is called, so the
- * key's use is always read at a later block than the time it is judged against. A used key is looked for among
- * the vault's gifts newest first, from nextGiftId - 1 down to the record's firstId, at most RECOVERY_WALK_MOST of
- * them. An unused key is dropped only once `nowSeconds` is past the record's landsBefore; a record without one is
- * never dropped. Any read that fails or answers something that is not what it should be gives 'unknown', and
- * 'unknown' never drops a key.
+ * Settles one saved key of a version 3 purchase. `block` is the chain's latest block, read before this is called,
+ * and the key's use is read at that same block number, so the time an unused key is judged against is the time of
+ * the very block it was read at, whichever node answers each read. A used key is looked for among the vault's
+ * gifts newest first, from nextGiftId - 1 down to the record's firstId, at most RECOVERY_WALK_MOST of them. An
+ * unused key is dropped only once the block's time is past the record's landsBefore plus KEY_DROP_MARGIN_SECONDS;
+ * a record without one is never dropped. Any read that fails or answers something that is not what it should be,
+ * the block included, gives 'unknown', and 'unknown' never drops a key.
  */
-export async function recoverBuy(making: MakingGift, reads: BuyRecoveryReads, nowSeconds: bigint): Promise<BuyRecovery> {
+export async function recoverBuy(making: MakingGift, reads: BuyRecoveryReads, block: ChainBlock): Promise<BuyRecovery> {
   const vault = making.vault
   if (vault === undefined) return UNKNOWN
   try {
+    const { number, timestamp } = block
+    if (typeof number !== 'bigint' || typeof timestamp !== 'bigint') return UNKNOWN
     const key = privateKeyToAddress(making.claimKey)
-    const used: unknown = await reads.keyUsed(vault, key)
+    const used: unknown = await reads.keyUsed(vault, key, number)
     if (typeof used !== 'boolean') return UNKNOWN
     if (!used) {
-      if (making.landsBefore === undefined || nowSeconds <= BigInt(making.landsBefore)) return { kind: 'waiting' }
+      if (making.landsBefore === undefined || timestamp <= BigInt(making.landsBefore) + KEY_DROP_MARGIN_SECONDS) return { kind: 'waiting' }
       return { kind: 'drop' }
     }
 
