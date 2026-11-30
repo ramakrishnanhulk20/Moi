@@ -62,8 +62,8 @@ export function Questions() {
             Your friend pays nothing to open a gift: Moi pays the network fee for them. As the sender you pay the
             market price of the shares. On Base your wallet pays a small network fee. If it holds under 0.0002 ETH,
             or cannot send its steps together, Moi sends the purchase and pays the fee instead. On BNB Chain Moi
-            pays the purchase fee, and your wallet pays only for the first approval, a fee well under a cent. Moi
-            charges no fee on either chain.
+            pays the purchase fee, and your wallet pays at most a small approval fee for each gift, well under a
+            cent. Moi charges no fee on either chain.
           </p>
         </Question>
         <Question ask="What if they never open it?">

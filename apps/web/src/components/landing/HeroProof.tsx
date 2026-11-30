@@ -33,7 +33,7 @@ function easeOut(time: number): number {
 const format = (people: number) => people.toLocaleString('en-US')
 
 /**
- * Under the buttons: how many people hold a stock because someone sent it to them, read live from the chains, with
+ * Under the buttons: how many people got a stock because someone sent it to them, read live from the chains, with
  * a link to how that is counted. Nothing shows if the count cannot be read, and never a made-up number.
  */
 export function HeroProof() {
@@ -121,7 +121,7 @@ export function HeroProof() {
 
 function sentenceFor(people: number): string {
   if (people === 0) return 'Nobody yet. Be the first to send one.'
-  return `${people === 1 ? 'person holds' : 'people hold'} a stock because someone sent them one through Moi.`
+  return `${people === 1 ? 'person got' : 'people got'} a stock because someone sent them one through Moi.`
 }
 
 function Words({ sentence }: { sentence: string }) {

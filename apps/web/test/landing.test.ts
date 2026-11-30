@@ -110,7 +110,7 @@ describe('the questions', () => {
   it('answers the cost question from who pays on each chain', () => {
     const page = ask([base])
     expect(page).toContain('On Base your wallet pays a small network fee. If it holds under 0.0002 ETH, or cannot send its steps together, Moi sends the purchase and pays the fee instead.')
-    expect(page).toContain('On BNB Chain Moi pays the purchase fee, and your wallet pays only for the first approval, a fee well under a cent.')
+    expect(page).toContain('On BNB Chain Moi pays the purchase fee, and your wallet pays at most a small approval fee for each gift, well under a cent.')
     expect(page).toContain('Moi charges no fee on either chain.')
   })
 

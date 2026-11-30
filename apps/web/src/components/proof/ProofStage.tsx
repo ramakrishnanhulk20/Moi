@@ -28,7 +28,7 @@ const peopleText = (value: number) => `${format(value)} ${value === 1 ? 'person'
 const giftsText = (value: number) => `${format(value)} ${value === 1 ? 'gift' : 'gifts'} opened`
 
 /**
- * The number, in a wine card: how many people hold a stock because someone sent it to them, counted up once as
+ * The number, in a wine card: how many people got a stock because someone sent it to them, counted up once as
  * the card arrives, with each vault's part and the people the team's own gifts reached.
  */
 export function ProofStage({ count }: { count: ProofCount }) {
@@ -38,7 +38,7 @@ export function ProofStage({ count }: { count: ProofCount }) {
   // The two parts come from the total, not from adding the vault lines: one person reached in two vaults is one.
   const fromOthers = people - peopleFromTeamGifts
   const behind = chains.filter((line) => !line.complete)
-  const sentence = people === 0 ? 'Nobody yet.' : `${people === 1 ? 'person holds' : 'people hold'} a stock because someone sent them one through Moi.`
+  const sentence = people === 0 ? 'Nobody yet.' : `${people === 1 ? 'person got' : 'people got'} a stock because someone sent them one through Moi.`
 
   // The figure's text is written here and never by React, so the frames of the count never go through a render.
   // The count starts when the card arrives, so it is never spent while the card is still invisible.

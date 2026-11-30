@@ -289,7 +289,7 @@ flowchart TB
 
 ## The two-minute judge path
 
-You need a wallet that holds $1 of USDC on Base or USDT on BNB Chain. On Base Moi pays the network fee when the wallet holds under 0.0002 ETH. On BNB Chain the wallet needs a little BNB only for its first approval. If you have none, skip to the drop link below.
+You need a wallet that holds $1 of USDC on Base or USDT on BNB Chain. On Base Moi pays the network fee when the wallet holds under 0.0002 ETH. On BNB Chain the wallet needs a little BNB for the approval each gift may ask for. If you have none, skip to the drop link below.
 
 1. Open [moigift.site](https://moigift.site) and press **Send a stock**.
 2. Under "The stock" the page says "Pick the chain you will pay from." Press **Base** or **BNB Chain**. Neither is preselected. Pick any stock.
@@ -454,7 +454,7 @@ Moi charges no fee on either chain. What a gift in a new vault costs in network 
 | Opening a gift | BNB Chain | 151,270 | 0.0000076 BNB | Moi's relayer |
 | Handing a gift back | BNB Chain | 111,728 | 0.0000056 BNB | Moi's relayer |
 
-The BNB Chain transactions paid 0.05 gwei and the Base ones about 0.006 gwei. On BNB Chain the sender's wallet pays only for its first approval to Permit2, about 46,000 gas, well under a cent. A purchase moves more gas than an opening because it swaps, checks the minimum and measures every balance it must leave untouched.
+The BNB Chain transactions paid 0.05 gwei and the Base ones about 0.006 gwei. On BNB Chain the sender's wallet pays for an exact approval to Permit2 before each gift that needs one, about 46,000 gas, well under a cent. A purchase moves more gas than an opening because it swaps, checks the minimum and measures every balance it must leave untouched.
 
 Moi's relayers limit what they spend. On BNB Chain every send has a 3 gwei ceiling, the new vault's sends share a daily cap of 0.01 BNB, and the first vault's claims keep their own 0.002 BNB a day, of which one sending wallet's gifts can use at most a tenth. On Base the default is a 0.5 gwei ceiling and 0.005 ETH a day on mainnet.
 
