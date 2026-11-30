@@ -75,12 +75,21 @@ function refused(code: string, status: number, setCookies: readonly string[] = [
   return new Response(toJson({ kind: 'refused', code }), { status, headers })
 }
 
+// A step prefix ('quote:', 'approval:') says where a refusal came from and the code after it what it is, so that code
+// decides the status. A whole code with a status of its own ('relay_failed:<code>' is 502) keeps it.
+function statusOf(code: string): number {
+  const own = statusFor(code)
+  const at = code.indexOf(':')
+  return at < 0 || own !== statusFor('') ? own : statusFor(code.slice(at + 1))
+}
+
 function isAnswer(handled: Handled): handled is EscrowAnswer {
   return typeof handled === 'object' && handled !== null && !('kind' in handled) && 'result' in handled
 }
 
 /**
  * The HTTP reply for a handler's result. A refusal goes out as `{ kind: 'refused', code }` with statusFor's status,
+ * a prefixed code taking the status of its part after the colon unless the whole code has its own (statusOf),
  * and a code that does not have the shape of one of our fixed codes goes out as 'server_error', so no upstream text
  * can leave in a reply. Anything else goes out as 200 with its own fields, bigints as decimal text. Every Set-Cookie
  * line given is added. Replies are never cached.
@@ -90,7 +99,7 @@ export function escrowReply(handled: Handled): Response {
   if (typeof result !== 'object' || result === null || typeof result.kind !== 'string') return refused('server_error', 500, setCookies)
   if (result.kind === 'refused' || result.kind === 'refuse') {
     const code = isPublicCode(result.code) ? (result.code as string) : 'server_error'
-    return refused(code, statusFor(code), setCookies)
+    return refused(code, statusOf(code), setCookies)
   }
   const headers = new Headers(HEADERS)
   for (const line of setCookies) headers.append('set-cookie', line)

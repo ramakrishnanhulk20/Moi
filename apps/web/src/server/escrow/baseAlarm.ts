@@ -15,6 +15,8 @@ import type { SignatureLog } from './signatureLog.ts'
 
 /** How far behind the latest block the alarm reads: a block this deep is one Base does not reorganise in practice. */
 export const BASE_ALARM_FINAL_BLOCKS = 10n
+/** Blocks per alarm window: half of the 100,000-block range the Coinbase node answers in one eth_getLogs (proofCount.ts). */
+export const BASE_ALARM_WINDOW_BLOCKS = 50_000n
 
 /** The reads the alarm makes, typed from the Base mainnet client itself. */
 export type BaseAlarmReader = Pick<ReturnType<typeof makeMainnetClient>, 'chain' | 'getChainId' | 'getBlockNumber' | 'getBlock' | 'getLogs' | 'readContract'>
@@ -24,8 +26,10 @@ const ALARM_EVENTS = [getAbiItem({ abi: b20GiftVaultAbi, name: 'GiftBought' }), 
 const HASH = /^0x[0-9a-fA-F]{64}$/
 
 /**
- * The alarm's two reads for Moi's version 3 vault on Base:
+ * The alarm's three reads for Moi's version 3 vault on Base:
  * - latestBlock: the RPC must report Base mainnet, and the answer is its latest block less BASE_ALARM_FINAL_BLOCKS;
+ * - nextGiftIdAt(block): the vault's nextGiftId at that block, on the same client, which the alarm holds each window's
+ *   GiftCreated events to;
  * - readEvents(from, to): the vault's GiftBought and GiftCreated logs in that range, each decoded by escrow/vault.ts
  *   decodeEvent (which drops a removed log and anything another address emitted), with each purchase's block time
  *   from the log or, where the node leaves it out, from its block, read once per block.
@@ -36,9 +40,11 @@ const HASH = /^0x[0-9a-fA-F]{64}$/
 export function baseAlarmReads(client: BaseAlarmReader): Readonly<{
   readEvents: (fromBlock: bigint, toBlock: bigint) => Promise<AlarmEvents>
   latestBlock: () => Promise<bigint>
+  nextGiftIdAt: (blockNumber: bigint) => Promise<bigint>
 }> {
   const vault = escrowVault(client, BASE_ESCROW_VAULT)
   return Object.freeze({
+    nextGiftIdAt: (blockNumber: bigint) => client.readContract({ address: BASE_ESCROW_VAULT, abi: b20GiftVaultAbi, functionName: 'nextGiftId', blockNumber }),
     latestBlock: async () => {
       if ((await client.getChainId()) !== BASE_MAINNET_CHAIN_ID) throw new Error('The RPC is not Base mainnet.')
       const latest = await client.getBlockNumber({ cacheTime: 0 })
@@ -90,6 +96,7 @@ export function runBaseAlarm(deps: Readonly<{ client: BaseAlarmReader; store: St
     chainId: BASE_MAINNET_CHAIN_ID,
     vault: BASE_ESCROW_VAULT,
     ...baseAlarmReads(deps.client),
+    windowBlocks: BASE_ALARM_WINDOW_BLOCKS,
     store: deps.store,
     signatureLog: deps.signatureLog,
   })

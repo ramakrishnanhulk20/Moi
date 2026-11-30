@@ -28,6 +28,12 @@ const CHAIN_ID = 56
 export const ROUTE_BYTES_TTL_SECONDS = 900
 /** The longest buy-relay waits for the relayer's send lock. */
 export const RELAYER_LOCK_WAIT_MS = 15_000
+/**
+ * The longest route the relayer sends (relayer.ts MAX_ROUTER_CALL_BYTES, which it does not export; a test holds the
+ * two equal through buyAndGiftCallData). A Permit2 purchase over it would be signed here and then refused at relay, so
+ * it is refused at the quote. The allowance path is the payer's own send and keeps checkRoute's 16,384.
+ */
+export const PERMIT2_ROUTE_MAX_BYTES = 8_192
 
 const MAX_SLOTS = 500
 const MAX_NOTE_BYTES = 512
@@ -300,7 +306,8 @@ function sameQuote(quote: VaultBuyQuote, want: Readonly<{ token: Address; amount
  * 5. the payer holds at least amountIn BSC-USD ('quote:insufficient_balance');
  * 6. the key proof recovers to terms.claimKey for this payer ('quote:bad_key_proof'), and the claim key was never used
  *    on the vault ('quote:key_used');
- * 7. quoteVaultBuy ('quote:<its code>'), and the bStock watch at the quote's block ('quote:token_under_review');
+ * 7. quoteVaultBuy ('quote:<its code>'); on the Permit2 path, route bytes no longer than PERMIT2_ROUTE_MAX_BYTES
+ *    ('quote:route_too_long'); and the bStock watch at the quote's block ('quote:token_under_review');
  * 8. decideServerOk with a ServerOkChain pinned to the quote's block ('approval:<its code>');
  * 9. checkRoute again on the same bytes against the deadline the ServerOk carries ('quote:route_refused');
  * 10. the route bytes stored by their hash for ROUTE_BYTES_TTL_SECONDS ('store_unavailable');
@@ -352,6 +359,7 @@ async function quote(deps: BnbBuyDeps, body: unknown, { request, meta }: RouteCo
   }
   const q = quoted.quote
   if (!sameQuote(q, { token: terms.token, amountIn, payer, vault })) return refusal(trail, 'quote:quote_refused', 'quote_mismatch')
+  if (path === 'permit2' && (q.routerCallData.length - 2) / 2 > PERMIT2_ROUTE_MAX_BYTES) return refusal(trail, 'quote:route_too_long')
   trail.fields.block = q.block.number.toString()
   trail.fields.routeHash = q.routeHash
   const watched = await deps.tokenWatch.checkToken(terms.token, { number: q.block.number, timestamp: q.block.timestamp })

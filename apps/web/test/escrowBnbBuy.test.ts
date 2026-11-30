@@ -17,9 +17,10 @@ import { currentVault } from '@moi/escrow/registry'
 import { minStockOutFloor } from '@moi/escrow/serverOk'
 import { keyProofTypedData, moiDomain, recoverStrict, serverOkDigest, serverOkTypedData, termsHash, type Purchase } from '@moi/escrow/typedData'
 import { toJson } from '../src/server/http.ts'
-import { handleBnbBuyChallenge, handleBnbBuyQuote, handleBnbBuyRelay, routeBytesKey, ROUTE_BYTES_TTL_SECONDS, type BnbBuyDeps } from '../src/server/escrow/bnbBuy.ts'
+import { buyAndGiftCallData } from '@moi/bnb/escrow/relayer'
+import { handleBnbBuyChallenge, handleBnbBuyQuote, handleBnbBuyRelay, PERMIT2_ROUTE_MAX_BYTES, routeBytesKey, ROUTE_BYTES_TTL_SECONDS, type BnbBuyDeps } from '../src/server/escrow/bnbBuy.ts'
 import { bnbServerOkChain } from '../src/server/escrow/bnbDeps.ts'
-import { BNB_VENUE, BNB_VENUE_SETTINGS_HASH } from '../src/server/escrow/bnbVenue.ts'
+import { BNB_VENUE } from '../src/server/escrow/bnbVenue.ts'
 import type { Handled, RouteContext } from '../src/server/escrow/frame.ts'
 import { PAYER_PROOF_SCRIPTS, payerProofStore } from '../src/server/escrow/payerProofStore.ts'
 import { SIGNATURE_LOG_SCRIPTS, signatureLog } from '../src/server/escrow/signatureLog.ts'
@@ -40,7 +41,7 @@ const BLOCK = Object.freeze({ number: BigInt(fixture.block.number), timestamp: B
 const ROUTE_DEADLINE = 1_796_020_069n
 const USD8_PER_TOKEN = (AMOUNT_IN * 100_000_000n) / STOCK_OUT
 const IDENTITY_KEY = keccak256(toHex('bnb buy test identity key'))
-const FINGERPRINT = Object.freeze({ venue: BNB_VENUE, codeHash: keccak256('0x01'), settingsHash: BNB_VENUE_SETTINGS_HASH })
+const FINGERPRINT = Object.freeze({ venue: BNB_VENUE, codeHash: keccak256('0x01'), settingsHash: keccak256('0x02') })
 
 // The store's three commands, with each script the modules send run as a copy in TypeScript under its own name.
 class FakeRedis {
@@ -90,8 +91,10 @@ class FakeRedis {
 
 type Calls = { limits: string[]; quotes: VaultBuyRequest[]; approverAt: bigint[]; simulations: number; relayed: unknown[] }
 
-function harness(over: Partial<{ block: typeof BLOCK; balance: bigint }> = {}) {
+function harness(over: Partial<{ block: typeof BLOCK; balance: bigint; route: Hex }> = {}) {
   const block = over.block ?? BLOCK
+  const route = over.route ?? ROUTE
+  const routeHash = keccak256(route)
   const redis = new FakeRedis()
   const store: Store = Object.freeze({ redis: redis as unknown as StoreRedis, prefix: 'moi:test:' })
   const calls: Calls = { limits: [], quotes: [], approverAt: [], simulations: 0, relayed: [] }
@@ -113,12 +116,12 @@ function harness(over: Partial<{ block: typeof BLOCK; balance: bigint }> = {}) {
       vaultRefusal: null,
       block,
       serverOkDeadline: block.timestamp + 300n,
-      routerCallData: ROUTE,
-      routeHash: ROUTE_HASH,
+      routerCallData: route,
+      routeHash,
       stockOut: STOCK_OUT,
       minStockOut: minStockOutFloor(STOCK_OUT),
       routeDeadline: ROUTE_DEADLINE,
-      priceBasis: { quote: { provider: 'binance', token: NVDAB, amountIn: AMOUNT_IN, route: ROUTE_HASH, stockOut: STOCK_OUT } },
+      priceBasis: { quote: { provider: 'binance', token: NVDAB, amountIn: AMOUNT_IN, route: routeHash, stockOut: STOCK_OUT } },
     }
     return { kind: 'quoted', quote: stub as unknown as VaultBuyQuote }
   }
@@ -347,6 +350,34 @@ describe('the BNB purchase routes', () => {
     const stranger = await privateKeyToAccount(generatePrivateKey()).signTypedData(serverOkTypedData(moiDomain(56, VAULT), purchaseOf(h, reply)))
     expect(outcome(await handleBnbBuyRelay(h.deps, await relayBody(h, reply, { serverOk: stranger }), context()))).toEqual({ kind: 'refused', code: 'not_approved' })
     expect(h.calls.relayed).toEqual([])
+  })
+
+  it('a permit2 quote refuses route bytes over 8,192', async () => {
+    // Trading-function bytes of exactly the cap, and one byte over it.
+    const longest = `0xad43f73d${'00'.repeat(PERMIT2_ROUTE_MAX_BYTES - 4)}` as Hex
+    const tooLong = `${longest}00` as Hex
+    // The cap is the relayer's own: it builds a purchase with the longest bytes and refuses one byte more.
+    const signer = privateKeyToAccount(generatePrivateKey())
+    const sig = await signer.signMessage({ message: 'a strict signature' })
+    const relayed = {
+      terms: { token: NVDAB, slots: 1, opensAt: 0n, expiry: BLOCK.timestamp + 86_400n, gateToken: zeroAddress, gateMin: 0n, claimKey: signer.address },
+      note: '0x' as Hex,
+      keyProof: sig,
+      buy: { payer: signer.address, amountIn: AMOUNT_IN, minStockOut: 1n, deadline: BLOCK.timestamp + 300n },
+      permitNonce: 42n,
+      permitSignature: sig,
+      serverOk: sig,
+    }
+    expect(() => buyAndGiftCallData({ ...relayed, routerCallData: longest })).not.toThrow()
+    expect(() => buyAndGiftCallData({ ...relayed, routerCallData: tooLong })).toThrow(RangeError)
+
+    const h = harness({ route: tooLong })
+    expect(await order(h, 'permit2')).toEqual({ kind: 'refused', code: 'quote:route_too_long' })
+    // Refused before Moi signed anything for it.
+    expect(await h.log.entriesFor(56, VAULT)).toEqual([])
+    // The payer's own allowance send is not held to the relayer's cap: it goes on to the route check.
+    expect(await order(h, 'allowance')).toEqual({ kind: 'refused', code: 'quote:route_refused' })
+    expect(await order(harness({ route: longest }), 'permit2')).toEqual({ kind: 'refused', code: 'quote:route_refused' })
   })
 
   it('every buy route refuses a blocked or missing country', async () => {

@@ -1,13 +1,15 @@
-// Not covered here: a real BNB logs endpoint and the real store. A fake node answers eth_getLogs for exactly the blocks
-// it is asked about, with logs encoded from the vault's own ABI, and a fake store runs a copy of the cursor and
-// signature log scripts, so this proves which blocks the alarm reads and that a purchase it reads is held to the log,
-// not how publicnode answers; boot-live.mjs runs one eth_getLogs over the vault's first 5,000 blocks.
+// Not covered here: a real BNB logs endpoint, history node and store. A fake logs node answers eth_getLogs for exactly
+// the blocks it is asked about, with logs encoded from the vault's own ABI, or with the empty list publicnode gives for
+// blocks it no longer serves (measured 30 November 2026, scratchpad/s12a/bnb/probe-publicnode-age.mjs); a fake history
+// node answers the vault's gift counter; a fake store runs a copy of the cursor and signature log scripts. So this
+// proves which blocks the alarm reads, that a purchase it reads is held to the log, and that an answer missing a gift
+// stops the run; boot-live.mjs reads the real nodes.
 import { encodeAbiParameters, encodeEventTopics, getAddress, keccak256, toHex, zeroAddress, type AbiParameter, type Address, type Hex } from 'viem'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SCRIPTS, type Store, type StoreRedis } from '@moi/base/store'
 import { bStockGiftVaultAbi } from '@moi/bnb/escrow/abi'
 import { currentVault } from '@moi/escrow/registry'
-import { ALARM_CONFIRMATIONS, bnbAlarmReads, type AlarmLogReader } from '../src/server/escrow/bnbAlarm.ts'
+import { ALARM_CONFIRMATIONS, BNB_ALARM_WINDOW_BLOCKS, bnbAlarmReads, type AlarmCounterReader, type AlarmLogReader } from '../src/server/escrow/bnbAlarm.ts'
 import { alarmCursorKey, alarmKey, runPurchaseAlarm } from '../src/server/escrow/purchaseAlarm.ts'
 import { SIGNATURE_LOG_SCRIPTS, signatureLog } from '../src/server/escrow/signatureLog.ts'
 
@@ -73,35 +75,69 @@ function purchase(giftId: bigint, blockNumber: bigint) {
   ]
 }
 
+// Gift 41 is made at LATEST - 50 and gift 42 at LATEST - 10. `logsNode` answers eth_getLogs honestly, or, with
+// `dropsOld`, the way publicnode answers blocks it no longer serves: an empty list. The history node's counter is honest.
+function nodes(over: Partial<{ dropsOld: boolean }> = {}) {
+  const logs = [...purchase(41n, LATEST - 50n), ...purchase(42n, LATEST - 10n)]
+  const asked: Array<{ from: bigint; to: bigint }> = []
+  const counterAt: bigint[] = []
+  const client = {
+    chain: { id: 56 },
+    getChainId: async () => 56,
+    getBlockNumber: async () => LATEST,
+    getBlock: async ({ blockNumber }: { blockNumber: bigint }) => ({ number: blockNumber, timestamp: 1_796_000_000n + blockNumber - LATEST }),
+    request: async ({ params }: { params: [{ fromBlock: Hex; toBlock: Hex }] }) => {
+      const from = BigInt(params[0].fromBlock)
+      const to = BigInt(params[0].toBlock)
+      asked.push({ from, to })
+      if (over.dropsOld === true) return []
+      return logs.filter((log) => BigInt(log.blockNumber) >= from && BigInt(log.blockNumber) <= to)
+    },
+  } as unknown as AlarmLogReader
+  const history = {
+    getChainId: async () => 56,
+    readContract: async ({ functionName, blockNumber }: { functionName: string; blockNumber: bigint }) => {
+      if (functionName !== 'nextGiftId') throw new Error(`unexpected ${functionName}`)
+      counterAt.push(blockNumber)
+      return 41n + (blockNumber >= LATEST - 50n ? 1n : 0n) + (blockNumber >= LATEST - 10n ? 1n : 0n)
+    },
+  } as unknown as AlarmCounterReader
+  const redis = new FakeRedis()
+  const store: Store = { redis: redis as unknown as StoreRedis, prefix: 'moi:test:' }
+  redis.strings.set(alarmCursorKey(store, 56, VAULT), String(LATEST - 100n))
+  const run = () => runPurchaseAlarm({ chainId: 56, vault: VAULT, ...bnbAlarmReads(client, history, VAULT), windowBlocks: BNB_ALARM_WINDOW_BLOCKS, store, signatureLog: signatureLog(store) })
+  return { client, history, redis, store, asked, counterAt, run }
+}
+
 describe('the BNB purchase alarm', () => {
   it('the alarm reads only up to fifteen blocks behind the latest', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined)
     vi.spyOn(console, 'log').mockImplementation(() => undefined)
-    const logs = [...purchase(41n, LATEST - 50n), ...purchase(42n, LATEST - 10n)]
-    const asked: Array<{ from: bigint; to: bigint }> = []
-    const client = {
-      chain: { id: 56 },
-      getChainId: async () => 56,
-      getBlockNumber: async () => LATEST,
-      getBlock: async ({ blockNumber }: { blockNumber: bigint }) => ({ number: blockNumber, timestamp: 1_796_000_000n + blockNumber - LATEST }),
-      request: async ({ params }: { params: [{ fromBlock: Hex; toBlock: Hex }] }) => {
-        const from = BigInt(params[0].fromBlock)
-        const to = BigInt(params[0].toBlock)
-        asked.push({ from, to })
-        return logs.filter((log) => BigInt(log.blockNumber) >= from && BigInt(log.blockNumber) <= to)
-      },
-    } as unknown as AlarmLogReader
-    const redis = new FakeRedis()
-    const store: Store = { redis: redis as unknown as StoreRedis, prefix: 'moi:test:' }
-    redis.strings.set(alarmCursorKey(store, 56, VAULT), String(LATEST - 100n))
-
-    const reads = bnbAlarmReads(client, VAULT)
-    expect(await reads.latestBlock()).toBe(LATEST - ALARM_CONFIRMATIONS)
-    const result = await runPurchaseAlarm({ chainId: 56, vault: VAULT, ...reads, store, signatureLog: signatureLog(store) })
+    const { client, history, redis, store, asked, counterAt, run } = nodes()
+    expect(await bnbAlarmReads(client, history, VAULT).latestBlock()).toBe(LATEST - ALARM_CONFIRMATIONS)
+    const result = await run()
 
     expect(asked).toEqual([{ from: LATEST - 100n, to: LATEST - 15n }])
+    expect(counterAt).toEqual([LATEST - 101n, LATEST - 15n])
     expect(result).toMatchObject({ kind: 'scanned', toBlock: LATEST - 15n, purchases: 1, caughtUp: true, unlogged: [{ giftId: 41n, payer: PAYER, reason: 'not_logged' }] })
     expect(redis.strings.get(alarmCursorKey(store, 56, VAULT))).toBe(String(LATEST - 14n))
     expect(redis.strings.has(alarmKey(store, 56, VAULT))).toBe(true)
+  })
+
+  it('the alarm fails closed when logs miss a created gift', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    vi.spyOn(console, 'log').mockImplementation(() => undefined)
+    const { redis, store, run } = nodes({ dropsOld: true })
+    expect(await run()).toEqual({ kind: 'failed', step: 'incomplete_logs', nextBlock: LATEST - 100n, unlogged: [] })
+    // The window is read again next time: the cursor stays, and no purchase was cleared or reported.
+    expect(redis.strings.get(alarmCursorKey(store, 56, VAULT))).toBe(String(LATEST - 100n))
+    expect(redis.strings.has(alarmKey(store, 56, VAULT))).toBe(false)
+    expect(JSON.parse(String(errors.mock.calls[0]?.[0]))).toMatchObject({ event: 'alarm_incomplete_logs', chainId: 56, giftsCreated: '1', giftCreatedRead: 0 })
+
+    // A counter the history node cannot give is no count, never a zero.
+    const silent = nodes()
+    ;(silent.history as { readContract: unknown }).readContract = async () => Promise.reject(new Error('rate limited'))
+    expect(await silent.run()).toMatchObject({ kind: 'failed', step: 'gift_count', nextBlock: LATEST - 100n })
+    expect(silent.redis.strings.get(alarmCursorKey(silent.store, 56, VAULT))).toBe(String(LATEST - 100n))
   })
 })

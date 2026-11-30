@@ -36,12 +36,11 @@ import type { Limiters } from '@moi/base/ratelimit'
 import { RELAYER_LOCK_WAIT_MS } from '@moi/base/relayer'
 import { LAUNCH_STOCKS, type Stock } from '@moi/base/stocks'
 import { SCRIPTS, type Store, type StoreRedis } from '@moi/base/store'
-import { BASE_ALARM_FINAL_BLOCKS, runBaseAlarm, type BaseAlarmReader } from '../src/server/escrow/baseAlarm.ts'
+import { BASE_ALARM_FINAL_BLOCKS, BASE_ALARM_WINDOW_BLOCKS, runBaseAlarm, type BaseAlarmReader } from '../src/server/escrow/baseAlarm.ts'
 import { BUY_RELAY_WAIT_MS, QUOTE_BLOCK_MAX_AGE_SECONDS, baseBuyChallenge, baseBuyQuote, baseBuyRelay, type BaseBuyDeps } from '../src/server/escrow/baseBuy.ts'
 import { baseServerOkChain, buildBaseEscrowDeps, type BaseEscrowConnectors, type BaseMainnetClient } from '../src/server/escrow/baseDeps.ts'
 import { readBaseVenue, type BaseVenueReader } from '../src/server/escrow/baseVenue.ts'
 import { EscrowBootError, escrowReply, type EscrowAnswer, type Handled, type RouteContext } from '../src/server/escrow/frame.ts'
-import { ALARM_WINDOW_BLOCKS } from '../src/server/escrow/purchaseAlarm.ts'
 import { PAYER_PROOF_SCRIPTS, payerProofStore } from '../src/server/escrow/payerProofStore.ts'
 import { buildEscrowServices } from '../src/server/escrow/services.ts'
 import { SIGNATURE_LOG_SCRIPTS, signatureLog } from '../src/server/escrow/signatureLog.ts'
@@ -777,7 +776,7 @@ describe('Base purchase alarm', () => {
   const tx = hashOf('purchase tx')
 
   function purchaseLogs(blockNumber: bigint) {
-    const giftId = 4n
+    const giftId = 1n
     const boughtTopics = encodeEventTopics({ abi: b20GiftVaultAbi, eventName: 'GiftBought', args: { giftId, payer: payer.address } })
     const createdTopics = encodeEventTopics({ abi: b20GiftVaultAbi, eventName: 'GiftCreated', args: { giftId, token: NVDA.token, sender: payer.address } })
     const created = encodeAbiParameters(
@@ -794,13 +793,11 @@ describe('Base purchase alarm', () => {
     ]
   }
 
-  it('the alarm reads events only up to ten blocks behind the latest', async () => {
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined)
-    vi.spyOn(console, 'log').mockImplementation(() => undefined)
-    const latest = deployBlock + 2n * ALARM_WINDOW_BLOCKS + 2_000n
-    const purchaseBlock = deployBlock + ALARM_WINDOW_BLOCKS + 7n
+  // A Base node with one purchase, gift 1, in `purchaseBlock`; the vault's counter moves past it there.
+  function alarmNode(latest: bigint, purchaseBlock: bigint) {
     const windows: Array<[bigint, bigint]> = []
     const blockReads: bigint[] = []
+    const counterReads: bigint[] = []
     const cacheTimes: unknown[] = []
     const client = {
       chain: { id: 8453 },
@@ -819,10 +816,21 @@ describe('Base purchase alarm', () => {
         blockReads.push(args.blockNumber)
         return { number: args.blockNumber, timestamp: QUOTE_TIME }
       },
-      readContract: async () => {
-        throw new Error('The alarm reads no contract state.')
+      readContract: async (args: { address: Address; functionName: string; blockNumber: bigint }) => {
+        if (args.address !== BASE_VAULT || args.functionName !== 'nextGiftId') throw new Error('The alarm reads only the vault\'s gift counter.')
+        counterReads.push(args.blockNumber)
+        return args.blockNumber >= purchaseBlock ? 2n : 1n
       },
     } as unknown as BaseAlarmReader
+    return { client, windows, blockReads, counterReads, cacheTimes }
+  }
+
+  it('the alarm reads events only up to ten blocks behind the latest', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    vi.spyOn(console, 'log').mockImplementation(() => undefined)
+    const latest = deployBlock + 2n * BASE_ALARM_WINDOW_BLOCKS + 2_000n
+    const purchaseBlock = deployBlock + BASE_ALARM_WINDOW_BLOCKS + 7n
+    const { client, windows, blockReads, cacheTimes } = alarmNode(latest, purchaseBlock)
     const { store } = fakeStore()
 
     const run = await runBaseAlarm({ client, store, signatureLog: signatureLog(store) })
@@ -835,7 +843,7 @@ describe('Base purchase alarm', () => {
     expect(windows[0]?.[0]).toBe(deployBlock)
     expect(cacheTimes).toEqual([0])
     expect(run.purchases).toBe(1)
-    expect(run.unlogged).toEqual([{ giftId: 4n, transactionHash: tx, payer: payer.address, amountIn: AMOUNT_IN, reason: 'not_logged' }])
+    expect(run.unlogged).toEqual([{ giftId: 1n, transactionHash: tx, payer: payer.address, amountIn: AMOUNT_IN, reason: 'not_logged' }])
     expect(blockReads).toEqual([purchaseBlock])
     expect(errors).toHaveBeenCalledTimes(1)
 
@@ -843,5 +851,23 @@ describe('Base purchase alarm', () => {
     windows.length = 0
     expect(await runBaseAlarm({ client, store, signatureLog: signatureLog(store) })).toEqual({ kind: 'up_to_date', nextBlock: latest - 9n })
     expect(windows).toEqual([])
+  })
+
+  it('the alarm reads Base in 50,000-block windows', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    vi.spyOn(console, 'log').mockImplementation(() => undefined)
+    const latest = deployBlock + 2n * 50_000n + 2_000n
+    const { client, windows, counterReads } = alarmNode(latest, deployBlock + 50_007n)
+    const { store } = fakeStore()
+    const run = await runBaseAlarm({ client, store, signatureLog: signatureLog(store) })
+    expect(BASE_ALARM_WINDOW_BLOCKS).toBe(50_000n)
+    expect(run).toMatchObject({ kind: 'scanned', caughtUp: true })
+    expect(windows).toEqual([
+      [deployBlock, deployBlock + 49_999n],
+      [deployBlock + 50_000n, deployBlock + 99_999n],
+      [deployBlock + 100_000n, latest - 10n],
+    ])
+    // The counter is read once at the end of each window, on the same node, never before the vault existed.
+    expect(counterReads).toEqual(windows.map(([, to]) => to))
   })
 })

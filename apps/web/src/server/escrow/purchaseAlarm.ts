@@ -8,11 +8,17 @@ import type { SignatureLog } from './signatureLog.ts'
 // a ServerOk from its approver, and Moi logs every ServerOk before it leaves the server, so a GiftBought that no
 // logged ServerOk covers was paid for with an approval Moi did not give: the approver key is out. The alarm says so in
 // the platform log and in the store; stopping the approver stays a person's click.
+// A logs endpoint can answer an empty list for blocks it no longer serves instead of refusing, and an empty list reads
+// as "no purchases". So each window is held to the vault's own gift counter: every gift, bought or not, emits exactly
+// one GiftCreated and moves nextGiftId by one, so the GiftCreated read for a window must be exactly the ids the
+// counter moved through there, or the run stops at that window.
 
-/** Blocks read per window, inside what each chain's logs endpoint answers in one request. */
-export const ALARM_WINDOW_BLOCKS = 5_000n
+/** The widest window a chain's wiring may ask for; each chain sets its own inside what its logs endpoint answers. */
+export const MAX_ALARM_WINDOW_BLOCKS = 100_000n
 /** Windows per run, so one run stays inside the keeper route's time; a run that stops short resumes next time. */
 export const MAX_ALARM_WINDOWS = 100
+/** GiftEscrow's first gift id (nextGiftId starts at 1), so the counter before the deploy block is this. */
+export const FIRST_GIFT_ID = 1n
 
 export type AlarmEvents = Readonly<{ bought: readonly GiftBoughtEvent[]; created: readonly GiftCreatedEvent[] }>
 
@@ -23,11 +29,15 @@ export type PurchaseAlarmInput = Readonly<{
   readEvents: (fromBlock: bigint, toBlock: bigint) => Promise<AlarmEvents>
   /** The highest block the alarm may read through: the chain's latest block its wiring treats as final. */
   latestBlock: () => Promise<bigint>
+  /** Blocks per window, 1 to MAX_ALARM_WINDOW_BLOCKS: what the chain's logs endpoint answers in one request. */
+  windowBlocks: bigint
+  /** The vault's nextGiftId at the end of `blockNumber`, from a node that keeps old state. Throws on failure. */
+  nextGiftIdAt: (blockNumber: bigint) => Promise<bigint>
   store: Store
   signatureLog: Pick<SignatureLog, 'entriesFor'>
 }>
 
-export type AlarmStep = 'cursor' | 'latest_block' | 'signature_log' | 'events' | 'alarm' | 'advance'
+export type AlarmStep = 'cursor' | 'latest_block' | 'signature_log' | 'events' | 'gift_count' | 'incomplete_logs' | 'alarm' | 'advance'
 
 export type PurchaseAlarmResult =
   | Readonly<{ kind: 'up_to_date'; nextBlock: bigint }>
@@ -35,6 +45,7 @@ export type PurchaseAlarmResult =
   | Readonly<{ kind: 'failed'; step: AlarmStep; nextBlock: bigint | null; unlogged: readonly UnloggedPurchase[] }>
 
 const DECIMAL = /^(0|[1-9][0-9]{0,19})$/
+const isCounter = (value: unknown): value is bigint => typeof value === 'bigint' && value >= FIRST_GIFT_ID && value <= maxUint64
 
 /** The store key a status check reads: present once an unlogged purchase was found on this vault. */
 export function alarmKey(store: Store, chainId: number, vault: Address): string {
@@ -80,20 +91,41 @@ async function raise(store: Store, key: string, value: string): Promise<boolean>
   }
 }
 
+// The window is complete only when the GiftCreated ids read are exactly the ids nextGiftId moved through: none missing,
+// none twice, none from outside it.
+function completeWindow(created: AlarmEvents['created'], before: bigint, after: bigint): boolean {
+  if (BigInt(created.length) !== after - before) return false
+  const ids = new Set<bigint>()
+  for (const event of created) {
+    const id: unknown = event?.giftId
+    if (typeof id !== 'bigint' || id < before || id >= after || ids.has(id)) return false
+    ids.add(id)
+  }
+  return true
+}
+
 /**
  * Reads one version 3 vault's purchases from its stored cursor (the vault's deploy block on the first run) up to
- * `latestBlock()`, ALARM_WINDOW_BLOCKS at a time and at most MAX_ALARM_WINDOWS windows a run, and holds each window's
- * GiftBought and GiftCreated events to the vault's signature log with findUnloggedPurchases. The log is read once,
+ * `latestBlock()`, `windowBlocks` at a time and at most MAX_ALARM_WINDOWS windows a run, and holds each window's
+ * GiftBought and GiftCreated events to the vault's signature log with findUnloggedPurchases. First, each window must be
+ * complete: its GiftCreated ids are exactly nextGiftIdAt(from - 1) up to nextGiftIdAt(to), FIRST_GIFT_ID standing for
+ * the counter before the deploy block, or the run ends 'incomplete_logs' at that window with one console.error line,
+ * event alarm_incomplete_logs; a counter read that fails or answers no count ends it 'gift_count'. The log is read once,
  * after the latest block, so every purchase read had its ServerOk logged before the read. Each purchase it finds
  * writes one console.error line, event alarm_unlogged_purchase, and sets alarmKey. The cursor moves past a window
  * only after that window is read and any alarm is stored, and only forward, so a failed or overlapping run never
  * skips a block. Answers which step failed instead of throwing. Throws TypeError, before any request, for a vault
- * that is not a version 3 Moi vault on `chainId`.
+ * that is not a version 3 Moi vault on `chainId`, a window outside 1 to MAX_ALARM_WINDOW_BLOCKS or no counter read.
+ * Not covered: a node that drops a GiftBought while it keeps that gift's GiftCreated, which no counter shows.
  */
 export async function runPurchaseAlarm(input: PurchaseAlarmInput): Promise<PurchaseAlarmResult> {
-  const { chainId, readEvents, latestBlock, store, signatureLog } = input
+  const { chainId, readEvents, latestBlock, windowBlocks, nextGiftIdAt, store, signatureLog } = input
   const record = vaultByAddress(chainId, input.vault)
   if (record === null || record.generation !== 'v3') throw new TypeError('The purchase alarm watches only version 3 Moi vaults.')
+  if (typeof windowBlocks !== 'bigint' || windowBlocks < 1n || windowBlocks > MAX_ALARM_WINDOW_BLOCKS) {
+    throw new TypeError(`The alarm window is 1 to ${MAX_ALARM_WINDOW_BLOCKS} blocks.`)
+  }
+  if (typeof nextGiftIdAt !== 'function') throw new TypeError("The purchase alarm needs the vault's gift counter.")
   const vault = record.address
   const cursorKey = alarmCursorKey(store, chainId, vault)
   const failed = (step: AlarmStep, nextBlock: bigint | null, unlogged: readonly UnloggedPurchase[] = []): PurchaseAlarmResult => ({
@@ -132,11 +164,40 @@ export async function runPurchaseAlarm(input: PurchaseAlarmInput): Promise<Purch
   const unlogged: UnloggedPurchase[] = []
   let purchases = 0
   let from = start
+  // The counter at the end of the window before, carried from one window to the next so each is read once.
+  let before: unknown = start <= record.deployBlock ? FIRST_GIFT_ID : undefined
   for (let window = 0; window < MAX_ALARM_WINDOWS && from <= latest; window += 1) {
-    const to = from + ALARM_WINDOW_BLOCKS - 1n < latest ? from + ALARM_WINDOW_BLOCKS - 1n : latest
+    const to = from + windowBlocks - 1n < latest ? from + windowBlocks - 1n : latest
+    let after: unknown
+    try {
+      if (before === undefined) before = await nextGiftIdAt(from - 1n)
+      after = await nextGiftIdAt(to)
+    } catch {
+      return failed('gift_count', from, unlogged)
+    }
+    if (!isCounter(before) || !isCounter(after) || after < before) return failed('gift_count', from, unlogged)
+    let events: AlarmEvents
+    try {
+      events = await readEvents(from, to)
+    } catch {
+      return failed('events', from, unlogged)
+    }
+    if (!Array.isArray(events?.created) || !Array.isArray(events.bought) || !completeWindow(events.created, before, after)) {
+      console.error(
+        JSON.stringify({
+          event: 'alarm_incomplete_logs',
+          chainId,
+          vault,
+          fromBlock: from.toString(),
+          toBlock: to.toString(),
+          giftsCreated: (after - before).toString(),
+          giftCreatedRead: Array.isArray(events?.created) ? events.created.length : null,
+        }),
+      )
+      return failed('incomplete_logs', from, unlogged)
+    }
     let found: readonly UnloggedPurchase[]
     try {
-      const events = await readEvents(from, to)
       found = findUnloggedPurchases({ chainId, vault, bought: events.bought, created: events.created, signed })
       purchases += events.bought.length
     } catch {
@@ -166,6 +227,7 @@ export async function runPurchaseAlarm(input: PurchaseAlarmInput): Promise<Purch
     }
     if (typeof moved !== 'string' || !DECIMAL.test(moved) || BigInt(moved) < to + 1n) return failed('advance', from, unlogged)
     from = to + 1n
+    before = after
   }
   const result = { kind: 'scanned', fromBlock: start, toBlock: from - 1n, purchases, unlogged, caughtUp: from > latest } as const
   console.log(

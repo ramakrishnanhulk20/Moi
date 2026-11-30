@@ -16,9 +16,9 @@ import { MAX_BODY_BYTES } from '../src/server/http.ts'
 import { HELD_KEY_SETTINGS, checkVaultApprover, type VaultRoleReader } from '../src/server/escrow/approverKeys.ts'
 import { BUY_SESSION_COOKIE, buySession, readBuySession } from '../src/server/escrow/buySession.ts'
 import { ERC1271_MAGIC_VALUE, makeErc1271Verifier } from '../src/server/escrow/erc1271.ts'
-import { DEPS_RETRY_MS, escrowGet, escrowPost, lazyDeps } from '../src/server/escrow/frame.ts'
+import { DEPS_RETRY_MS, escrowGet, escrowPost, escrowReply, lazyDeps } from '../src/server/escrow/frame.ts'
 import { PAYER_PROOF_SCRIPTS, payerProofStore } from '../src/server/escrow/payerProofStore.ts'
-import { ALARM_WINDOW_BLOCKS, alarmCursorKey, alarmKey, runPurchaseAlarm, type AlarmEvents } from '../src/server/escrow/purchaseAlarm.ts'
+import { alarmCursorKey, alarmKey, runPurchaseAlarm, type AlarmEvents } from '../src/server/escrow/purchaseAlarm.ts'
 import { SIGNATURE_LOG_PAGE, SIGNATURE_LOG_RETENTION_SECONDS, SIGNATURE_LOG_SCRIPTS, signatureLog } from '../src/server/escrow/signatureLog.ts'
 import { venueReviews } from '../src/server/escrow/venueReview.ts'
 
@@ -194,6 +194,16 @@ describe('escrow frame', () => {
     const got = await getThrown(new Request('https://moigift.site/api/bnb/stocks'))
     expect(got.status).toBe(500)
     expect(await got.text()).toBe('{"kind":"refused","code":"server_error"}')
+  })
+
+  it('a prefixed rate limit answers 429', async () => {
+    const statuses = (codes: readonly string[]) => codes.map((code) => escrowReply({ kind: 'refused', code }).status)
+    expect(statuses(['quote:rate_limited', 'approval:rate_limited', 'rate_limited'])).toEqual([429, 429, 429])
+    // The part after the step decides; a whole code with its own status keeps it, and an unknown one stays 409.
+    expect(statuses(['quote:blocked_place', 'approval:store_unavailable', 'quote:chain_unavailable', 'quote:insufficient_balance'])).toEqual([403, 503, 503, 409])
+    expect(statuses(['relay_failed:timeout', 'relay_failed:rate_limited'])).toEqual([502, 502])
+    const reply = await escrowReply({ kind: 'refused', code: 'quote:rate_limited' }).json()
+    expect(reply).toEqual({ kind: 'refused', code: 'quote:rate_limited' })
   })
 
   it('frame refuses a body over 16,384 bytes', async () => {
@@ -593,6 +603,7 @@ describe('venue reviews', () => {
 describe('purchase alarm', () => {
   const tx = (seed: string) => hashOf(`tx ${seed}`)
   const deployBlock = baseVault.deployBlock
+  const ALARM_WINDOW_BLOCKS = 5_000n
 
   function purchase(giftId: bigint, claimKey: Address, block: bigint): Readonly<{ bought: GiftBoughtEvent; created: GiftCreatedEvent }> {
     const signed = entryFor()
@@ -619,6 +630,9 @@ describe('purchase alarm', () => {
     vi.spyOn(console, 'log').mockImplementation(() => undefined)
     const { store, redis } = fakeStore()
     const log = signatureLog(store)
+    await expect(
+      runPurchaseAlarm({ chainId: 8453, vault: BASE_VAULT, readEvents: async () => ({ bought: [], created: [] }), latestBlock: async () => 1n, windowBlocks: 100_001n, nextGiftIdAt: async () => 1n, store, signatureLog: log }),
+    ).rejects.toThrow(TypeError)
     expect(await log.record(entryFor())).toBe('recorded')
     const latest = deployBlock + 2n * ALARM_WINDOW_BLOCKS + 7n
     const logged = purchase(1n, entryFor().claimKey, deployBlock + 3n)
@@ -629,7 +643,9 @@ describe('purchase alarm', () => {
       const inRange = [logged, stolen].filter((p) => p.bought.blockNumber >= from && p.bought.blockNumber <= to)
       return { bought: inRange.map((p) => p.bought), created: inRange.map((p) => p.created) }
     }
-    const input = { chainId: 8453, vault: BASE_VAULT, readEvents, latestBlock: async () => latest, store, signatureLog: log }
+    // The vault's own counter: one more for each gift made by the end of the block.
+    const nextGiftIdAt = async (block: bigint) => 1n + BigInt([logged, stolen].filter((p) => p.bought.blockNumber <= block).length)
+    const input = { chainId: 8453, vault: BASE_VAULT, readEvents, latestBlock: async () => latest, windowBlocks: ALARM_WINDOW_BLOCKS, nextGiftIdAt, store, signatureLog: log }
 
     const run = await runPurchaseAlarm(input)
     expect(run.kind).toBe('scanned')
