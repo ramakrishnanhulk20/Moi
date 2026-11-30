@@ -1,12 +1,15 @@
 import { decimalBig, hexBytes } from '@moi/escrow/orderCommon'
 import type { GiftTerms } from '@moi/escrow/typedData'
 import { maxUint256, maxUint64, type Address, type Hex } from 'viem'
+import { BNB_DECLARATION_V1_HASH } from './region.ts'
 
 // What the four BNB Chain purchase routes are asked and answer, for every caller that buys through them: the send
-// page and the sender agent write the gift's terms with the same builder and read each reply with the same readers.
-// Each reply is read strictly into one known shape; a refusal keeps the server's own code, and anything else is
-// 'bad_reply'. Nothing here fetches, and nothing here judges whether an order is right for the gift: orderCheck
-// does that.
+// page and the sender agent write each request body with the same builders and read each reply with the same
+// readers. Each reply is read strictly into one known shape; a refusal keeps the server's own code, and anything
+// else is 'bad_reply'. Nothing here fetches, and nothing here judges whether an order is right for the gift:
+// orderCheck does that.
+
+const CHAIN_ID = 56
 
 // The shape of a code Moi's routes publish (gate.ts isPublicCode, which needs node:crypto and so cannot load here).
 const CODE = /^[a-z]+(?:_[a-z]+)*(?::[a-z]+(?:_[a-z]+)*)?$/
@@ -138,6 +141,55 @@ export const termsBody = (terms: GiftTerms) => ({
   gateToken: terms.gateToken,
   gateMin: terms.gateMin.toString(),
   claimKey: terms.claimKey,
+})
+
+/** The buy-price body: { chainId: 56, vault, token, slots, amountIn }, `amountIn` as decimal text. */
+export const priceBody = (priceAsk: BnbPriceAsk) => ({
+  chainId: CHAIN_ID,
+  vault: priceAsk.vault,
+  token: priceAsk.token,
+  slots: priceAsk.slots,
+  amountIn: priceAsk.amountIn.toString(),
+})
+
+/**
+ * The buy-quote body, with exactly the keys bnbBuy.ts parseQuoteBody reads: chain 56, the vault, the payer, the terms
+ * with every number as decimal text, the note, amountIn, BNB Chain's declaration hash, the key proof, the path and
+ * the payer proof.
+ */
+export const quoteBody = (quoteAsk: BnbQuoteAsk) => ({
+  chainId: CHAIN_ID,
+  vault: quoteAsk.vault,
+  payer: quoteAsk.payer,
+  terms: termsBody(quoteAsk.terms),
+  note: quoteAsk.note,
+  amountIn: quoteAsk.amountIn.toString(),
+  declarationHash: BNB_DECLARATION_V1_HASH.toLowerCase(),
+  keyProof: quoteAsk.keyProof,
+  path: quoteAsk.path,
+  payerProof: { nonce: quoteAsk.payerProof.nonce, signature: quoteAsk.payerProof.signature },
+})
+
+/**
+ * The buy-relay body, with exactly the keys bnbBuy.ts parseRelayBody reads. The route goes by its hash only: the
+ * bytes stay on Moi's server.
+ */
+export const relayBody = (relayAsk: BnbRelayAsk) => ({
+  chainId: CHAIN_ID,
+  vault: relayAsk.vault,
+  terms: termsBody(relayAsk.terms),
+  note: relayAsk.note,
+  keyProof: relayAsk.keyProof,
+  buy: {
+    payer: relayAsk.buy.payer,
+    amountIn: relayAsk.buy.amountIn.toString(),
+    minStockOut: relayAsk.buy.minStockOut.toString(),
+    deadline: relayAsk.buy.deadline.toString(),
+  },
+  routeHash: relayAsk.routeHash,
+  permitNonce: relayAsk.permitNonce.toString(),
+  permitSignature: relayAsk.permitSignature,
+  serverOk: relayAsk.serverOk,
 })
 
 /**

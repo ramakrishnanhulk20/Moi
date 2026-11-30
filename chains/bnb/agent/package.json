@@ -13,7 +13,8 @@
   },
   "dependencies": {
     "@moi/bnb": "*",
-    "viem": "2.57.3",
+    "@moi/escrow": "0.1.0",
+    "viem": "2.57.20",
     "zod": "4.6.5"
   },
   "devDependencies": {
