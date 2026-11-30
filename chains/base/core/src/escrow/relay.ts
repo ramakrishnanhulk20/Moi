@@ -15,7 +15,7 @@ import {
   withRelayerLock,
   type Buy,
   type EscrowVaultCall,
-  type PurchaseCounters,
+  type EscrowCounters,
   type RelayerDeps,
   type RelayerLock,
   type RelayRefusalCode,
@@ -25,7 +25,7 @@ import {
 import { SCRIPTS, type Store } from '../store.ts'
 
 // The relayer's side of Moi's version 3 vault on Base: the calls in B20GiftVault's own argument order, the one
-// relay each signed purchase gets, and the purchase counters the relayer holds every purchase to. Every send still
+// relay each signed purchase gets, and the counters the relayer holds purchases, claims and declines to. Every send still
 // goes through relayer.ts's relayVaultCall, under the chain's one relayer lock and nonce sequence, which the old
 // vault's calls share.
 
@@ -34,12 +34,12 @@ import { SCRIPTS, type Store } from '../store.ts'
  * out (V3-C89), so a week keeps every answer about it long after it could matter.
  */
 export const PURCHASE_RECORD_TTL_SECONDS = 604_800
-/** How long a purchase counter outlives its last change: the day it counts and a week after it. */
-export const PURCHASE_COUNTER_TTL_SECONDS = 691_200
+/** How long a purchase, payer or sender counter outlives its last change: the day it counts and a week after it. */
+export const COUNTER_TTL_SECONDS = 691_200
 
-/** The scripts the purchase counters run, exported so a test fake can run the same logic under the same names. */
-export const PURCHASE_SCRIPTS = Object.freeze({
-  // As store.ts's spend script, with an expiry: one counter per payer per day must not pile up for good. The total
+/** The script the escrow counters run, exported so a test fake can run the same logic under the same name. */
+export const COUNTER_SCRIPTS = Object.freeze({
+  // As store.ts's spend script, with an expiry: one counter per payer or sender per day must not pile up for good. The total
   // is read back as the string Redis keeps, never taken from INCRBY's reply, which Lua holds as a double.
   count: `#!lua flags=allow-key-locking
 redis.call('INCRBY', KEYS[1], ARGV[1])
@@ -82,10 +82,15 @@ export function purchaseRecordKey(store: Store, chainId: number, vault: Address,
  * chainId, day or payer, before any request.
  */
 export function purchaseCounterKeys(store: Store, chainId: number, day: string, payer: Address): Readonly<{ purchases: string; payer: string }> {
+  const base = dayKey(store, chainId, day)
+  return Object.freeze({ purchases: `${base}:purchases`, payer: `${base}:payer:${addressOf(payer, 'payer').toLowerCase()}` })
+}
+
+// The relayer's own day counter key, which every other counter of that day extends.
+function dayKey(store: Store, chainId: number, day: string): string {
   const id = chainIdOf(chainId)
   if (typeof day !== 'string' || !DAY_PATTERN.test(day)) throw new TypeError('day must be YYYY-MM-DD.')
-  const base = `${store.prefix}relayer:${id}:spent:${day}`
-  return Object.freeze({ purchases: `${base}:purchases`, payer: `${base}:payer:${addressOf(payer, 'payer').toLowerCase()}` })
+  return `${store.prefix}relayer:${id}:spent:${day}`
 }
 
 function parseTotal(value: unknown): bigint | 'store_unavailable' {
@@ -108,7 +113,7 @@ function counterAt(store: Store, key: string): SpendCounter {
     move: async (wei: bigint) => {
       if (typeof wei !== 'bigint' || wei > SPEND_MAX || wei < -SPEND_MAX) throw new TypeError('wei must fit a 64-bit counter.')
       try {
-        return parseTotal(await store.redis.eval(PURCHASE_SCRIPTS.count, [key], [wei.toString(), String(PURCHASE_COUNTER_TTL_SECONDS)]))
+        return parseTotal(await store.redis.eval(COUNTER_SCRIPTS.count, [key], [wei.toString(), String(COUNTER_TTL_SECONDS)]))
       } catch {
         return 'store_unavailable'
       }
@@ -117,16 +122,27 @@ function counterAt(store: Store, key: string): SpendCounter {
 }
 
 /**
- * The purchase counters relayVaultCall holds each relayed purchase to (V3-C27): every purchase of the day, and the
- * purchases one payer paid for that day, in wei of gas and L1 fee, each in its own key. A reply that is not a
- * 64-bit decimal count reads as 'store_unavailable'. Throws on a malformed chainId, before any request.
+ * The key of one gift sender's counter for `day`, beside the relayer's own day counter:
+ * `<prefix>relayer:<chainId>:spent:<day>:sender:<sender lowercase>`, apart from the payer counters, since a
+ * purchase has its own payer share. Throws on a malformed chainId, day or sender, before any request.
  */
-export function purchaseCounters(store: Store, chainId: number): PurchaseCounters {
+export function senderCounterKey(store: Store, chainId: number, day: string, sender: Address): string {
+  return `${dayKey(store, chainId, day)}:sender:${addressOf(sender, 'sender').toLowerCase()}`
+}
+
+/**
+ * The counters relayVaultCall holds version 3 calls to besides the day's own (V3-C27): every purchase of the day,
+ * the purchases one payer paid for that day, and the claims and declines of one sender's gifts that day, in wei of
+ * gas and L1 fee, each in its own key. A reply that is not a 64-bit decimal count reads as 'store_unavailable'.
+ * Throws on a malformed chainId, before any request.
+ */
+export function escrowCounters(store: Store, chainId: number): EscrowCounters {
   chainIdOf(chainId)
-  return (day: string, payer: Address) => {
-    const keys = purchaseCounterKeys(store, chainId, day, payer)
-    return Object.freeze({ purchases: counterAt(store, keys.purchases), payer: counterAt(store, keys.payer) })
-  }
+  return Object.freeze({
+    purchases: (day: string) => counterAt(store, `${dayKey(store, chainId, day)}:purchases`),
+    payer: (day: string, payer: Address) => counterAt(store, purchaseCounterKeys(store, chainId, day, payer).payer),
+    sender: (day: string, sender: Address) => counterAt(store, senderCounterKey(store, chainId, day, sender)),
+  })
 }
 
 /** A refund for the keeper to relay: the gift and its own sender, whom the vault's GiftRefunded must name. */
@@ -250,7 +266,7 @@ async function holds(store: Store, key: string, value: string): Promise<boolean 
  *    nothing; a store that cannot say answers 'store_unavailable' and sends nothing;
  * 3. relayVaultCall simulates the purchase at the latest block (a failure is 'simulation_failed' and nothing is
  *    sent), sets its gas from the estimate (1.5 times, under the purchase cap), holds it to the day's 80 percent,
- *    the purchases' share and the payer's share (purchaseCounters, the payer being Buy.payer), and sends it once
+ *    the purchases' share and the payer's share (escrowCounters, the payer being Buy.payer), and sends it once
  *    with Moi's Builder Code;
  * 4. a refusal before the send gives the record back, so a fresh signature can be relayed; anything that may
  *    have reached the node ('sent', 'reverted', 'no_event', 'timeout') stays recorded for
@@ -308,7 +324,7 @@ export async function relayBuy(deps: RelayerDeps, lock: RelayerLock, purchase: P
 
   let result: Awaited<ReturnType<typeof relayVaultCall>>
   try {
-    result = await relayVaultCall(deps, lock, buyCall(purchase), purchaseCounters(store, chainId))
+    result = await relayVaultCall(deps, lock, buyCall(purchase), escrowCounters(store, chainId))
   } catch (error) {
     await giveBack()
     throw error
@@ -355,21 +371,23 @@ export type EscrowRelayer = ClaimRelayer &
  * - relayDecline: a v3 decline, 'sent' only with the vault's GiftDeclined for that gift and its sender;
  * - refusedBeforeSend: relayer.ts's;
  * - relayBuy: as relayBuy above.
- * Every send is relayVaultCall's, with its simulation, gas rules, fee ceiling and caps. Throws TypeError unless
- * deps.vault is a version 3 Moi vault on deps.chainId.
+ * Every send is relayVaultCall's, with its simulation, gas rules, fee ceiling and caps; a claim or a decline is also
+ * held to its gift's sender's share of the day, on escrowCounters. Throws TypeError unless deps.vault is a version 3
+ * Moi vault on deps.chainId.
  */
 export function escrowRelayer(deps: RelayerDeps): EscrowRelayer {
   escrowVaultOf(deps)
+  const counters = escrowCounters(deps.store, deps.chainId)
   return Object.freeze({
     withRelayerLock: <T>(fn: (lock: HeldLock) => Promise<T>, options?: Readonly<{ waitMs?: number }>) => withRelayerLock(deps, fn, options),
     relayClaim: async (lock: HeldLock, claim: ClaimToRelay) => {
-      const result = await relayVaultCall(deps, heldBy(lock), escrowClaimCall(claim))
+      const result = await relayVaultCall(deps, heldBy(lock), escrowClaimCall(claim), counters)
       if (result.kind !== 'sent') return result
       const { event, ...sent } = result
       return { ...sent, claimed: { giftId: event.giftId, recipient: event.party, amount: event.amount } }
     },
     relayDecline: async (lock: HeldLock, decline: DeclineToRelay) => {
-      const result = await relayVaultCall(deps, heldBy(lock), escrowDeclineCall(decline))
+      const result = await relayVaultCall(deps, heldBy(lock), escrowDeclineCall(decline), counters)
       if (result.kind !== 'sent') return result
       const { event, ...sent } = result
       return { ...sent, declined: { giftId: event.giftId, sender: event.party, amount: event.amount } }

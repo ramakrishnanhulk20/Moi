@@ -3,7 +3,7 @@
 // this file proves the order of the seven rules, every refusal code, what is written to the store and what is
 // counted, not how a node answers, how far a real node lags or how the Lua scripts run; prove-keeper and
 // prove-gate run the same code on Base Sepolia. The wait for a lagging node runs on vitest's fake clock. The version
-// 3 cases run against the registry's real vault addresses with fake purchase counters; escrowRelay.test.ts runs the
+// 3 cases run against the registry's real vault addresses with fake escrow counters; escrowRelay.test.ts runs the
 // real counters and the purchase record, and scratchpad/s9/dry.mjs estimates the calls on Base mainnet.
 import {
   decodeAbiParameters,
@@ -36,6 +36,8 @@ import {
   PAYER_SHARE_DIVISOR,
   PURCHASE_CAP_PERCENT,
   purchaseCapsFor,
+  SENDER_SHARE_DIVISOR,
+  senderCapFor,
   vaultCallData,
   NODE_CATCH_UP_POLL_MS,
   NODE_CATCH_UP_WAIT_MS,
@@ -53,7 +55,7 @@ import {
   utcDay,
   withRelayerLock,
   type EscrowVaultCall,
-  type PurchaseCounters,
+  type EscrowCounters,
   type RelayerDeps,
   type RelayerLock,
   type RelayerLogLine,
@@ -167,14 +169,17 @@ type World = {
   l1Data: Hex[]
   logs: RelayerLogLine[]
   receipt: () => Receipt
-  fail: Set<'simulate' | 'nonce' | 'fees' | 'l1' | 'send' | 'receipt'>
+  fail: Set<'simulate' | 'nonce' | 'fees' | 'l1' | 'send' | 'receipt' | 'gift'>
   beforeSend?: () => void
   /** Whether the relayer lock key was present at each receipt wait. */
   lockAtReceipt: boolean[]
   /** What eth_estimateGas answers. */
   gasEstimate: bigint
   /** The vault, function and block each simulation, estimate and send named. */
-  requests: Array<{ step: 'simulate' | 'estimate' | 'write'; address: unknown; functionName: unknown; blockTag: unknown }>
+  requests: Array<{ step: 'simulate' | 'estimate' | 'write'; address: unknown; functionName: unknown; blockTag: unknown; blockNumber: unknown }>
+  /** The sender getGift names, and each getGift read with the block it named. */
+  giftSender: unknown
+  giftReads: Array<{ address: unknown; functionName: unknown; args: unknown; blockNumber: unknown }>
 }
 
 function eventLog(eventName: 'GiftClaimed' | 'GiftDeclined' | 'GiftRefunded', giftId: bigint, party: Address, from = vault) {
@@ -217,14 +222,16 @@ function world(more: Partial<World> = {}): World {
     lockAtReceipt: [],
     gasEstimate: GAS_ESTIMATE,
     requests: [],
+    giftSender: sender,
+    giftReads: [],
     ...more,
   }
 }
 
-type ContractRequest = { dataSuffix?: unknown; address?: unknown; functionName?: unknown; blockTag?: unknown }
+type ContractRequest = { dataSuffix?: unknown; address?: unknown; functionName?: unknown; blockTag?: unknown; blockNumber?: unknown; args?: unknown }
 
 function depsOf(w: World, limits = { maxFeePerGasWei: 500_000_000n, dailyCapWei: CAP }): RelayerDeps {
-  const failing = (what: 'simulate' | 'nonce' | 'fees' | 'l1' | 'receipt') => {
+  const failing = (what: 'simulate' | 'nonce' | 'fees' | 'l1' | 'receipt' | 'gift') => {
     if (w.fail.has(what)) throw new Error(`${what} failed`)
   }
   const client = {
@@ -238,6 +245,16 @@ function depsOf(w: World, limits = { maxFeePerGasWei: 500_000_000n, dailyCapWei:
       failing('nonce')
       return w.stalePending.shift() ?? w.pending
     },
+    getBlockNumber: async () => {
+      w.calls.push('getBlockNumber')
+      return 2_000n
+    },
+    readContract: async (p: ContractRequest) => {
+      w.calls.push('readContract')
+      w.giftReads.push({ address: p.address, functionName: p.functionName, args: p.args, blockNumber: p.blockNumber })
+      failing('gift')
+      return { sender: w.giftSender }
+    },
     getTransaction: async ({ hash }: { hash: Hash }) => {
       w.calls.push('getTransaction')
       const tx = w.nodeTxs.get(hash)
@@ -247,14 +264,14 @@ function depsOf(w: World, limits = { maxFeePerGasWei: 500_000_000n, dailyCapWei:
     simulateContract: async (p: ContractRequest) => {
       w.calls.push('simulateContract')
       w.suffixes.simulate = p.dataSuffix
-      w.requests.push({ step: 'simulate', address: p.address, functionName: p.functionName, blockTag: p.blockTag })
+      w.requests.push({ step: 'simulate', address: p.address, functionName: p.functionName, blockTag: p.blockTag, blockNumber: p.blockNumber })
       failing('simulate')
       return {}
     },
     estimateContractGas: async (p: ContractRequest) => {
       w.calls.push('estimateContractGas')
       w.suffixes.estimate = p.dataSuffix
-      w.requests.push({ step: 'estimate', address: p.address, functionName: p.functionName, blockTag: p.blockTag })
+      w.requests.push({ step: 'estimate', address: p.address, functionName: p.functionName, blockTag: p.blockTag, blockNumber: p.blockNumber })
       return w.gasEstimate
     },
     estimateFeesPerGas: async () => {
@@ -282,7 +299,7 @@ function depsOf(w: World, limits = { maxFeePerGasWei: 500_000_000n, dailyCapWei:
     chain: baseSepolia,
     writeContract: async (p: { address?: unknown; functionName: string; args: readonly unknown[]; nonce: number; gas: bigint; maxFeePerGas: bigint; maxPriorityFeePerGas: bigint; dataSuffix?: unknown }) => {
       w.calls.push('writeContract')
-      w.requests.push({ step: 'write', address: p.address, functionName: p.functionName, blockTag: undefined })
+      w.requests.push({ step: 'write', address: p.address, functionName: p.functionName, blockTag: undefined, blockNumber: undefined })
       w.beforeSend?.()
       if (w.fail.has('send')) throw new Error('fetch failed')
       w.sent.push({ functionName: p.functionName, args: p.args, nonce: p.nonce, gas: p.gas, maxFeePerGas: p.maxFeePerGas, maxPriorityFeePerGas: p.maxPriorityFeePerGas, dataSuffix: p.dataSuffix })
@@ -1157,11 +1174,12 @@ function escrowDepsOf(w: World, vault: Address = ESCROW_VAULT): RelayerDeps {
   } as unknown as RelayerDeps
 }
 
-// In-memory purchase counters; `beforeMove` lets a test play another holder adding to a counter first.
+// In-memory escrow counters, named 'purchases', 'payer <address>' and 'sender <address>'; `beforeMove` lets a test
+// play another holder adding to a counter first.
 function fakeCounters(start: Readonly<Record<string, bigint>> = {}) {
   const values = new Map<string, bigint>(Object.entries(start))
   const failing = new Set<string>()
-  const asked: Array<readonly [string, Address]> = []
+  const asked: Array<readonly string[]> = []
   const hooks: { beforeMove?: (name: string) => void } = {}
   const counter = (name: string): SpendCounter => ({
     read: async () => (failing.has(`read ${name}`) ? 'store_unavailable' : (values.get(name) ?? 0n)),
@@ -1172,15 +1190,25 @@ function fakeCounters(start: Readonly<Record<string, bigint>> = {}) {
       return values.get(name) ?? 0n
     },
   })
-  const counters: PurchaseCounters = (day, payer) => {
-    asked.push([day, payer])
-    return { purchases: counter('purchases'), payer: counter(`payer ${payer}`) }
+  const counters: EscrowCounters = {
+    purchases: (day) => {
+      asked.push(['purchases', day])
+      return counter('purchases')
+    },
+    payer: (day, payer) => {
+      asked.push(['payer', day, payer])
+      return counter(`payer ${payer}`)
+    },
+    sender: (day, giftSender) => {
+      asked.push(['sender', day, giftSender])
+      return counter(`sender ${giftSender}`)
+    },
   }
   return { counters, values, failing, asked, hooks }
 }
 
-const sendV3 = (w: World, call: VaultCall, deps = escrowDepsOf(w), counters: PurchaseCounters = fakeCounters().counters) =>
-  underLock(deps, (lock) => relayVaultCall(deps, lock, call, call.functionName === 'buyAndGift' ? counters : undefined))
+const sendV3 = (w: World, call: VaultCall, deps = escrowDepsOf(w), counters: EscrowCounters = fakeCounters().counters) =>
+  underLock(deps, (lock) => relayVaultCall(deps, lock, call, call.generation === 'v3' ? counters : undefined))
 
 describe('version 3 calls: only the vault the registry names, in its own argument order (F2)', () => {
   it('a v3 claim reaches the v3 vault with the approver signature before the deadline, encoded by B20GiftVault', async () => {
@@ -1252,10 +1280,12 @@ describe("gas: every v3 limit from an estimate at the latest block, padded, unde
     expect((await sendV3(w, call)).kind).toBe('sent')
     const gas = (200_001n * PADS[kind] + 9n) / 10n
     expect(w.sent.map((s) => s.gas)).toEqual([gas])
+    // A claim or decline names the latest block by its number, so the gift's sender is read at that same block.
+    const at = kind === 'claim' || kind === 'decline' ? { blockTag: undefined, blockNumber: 2_000n } : { blockTag: 'latest', blockNumber: undefined }
     expect(w.requests).toEqual([
-      { step: 'simulate', address: ESCROW_VAULT, functionName: kind, blockTag: 'latest' },
-      { step: 'estimate', address: ESCROW_VAULT, functionName: kind, blockTag: 'latest' },
-      { step: 'write', address: ESCROW_VAULT, functionName: kind, blockTag: undefined },
+      { step: 'simulate', address: ESCROW_VAULT, functionName: kind, ...at },
+      { step: 'estimate', address: ESCROW_VAULT, functionName: kind, ...at },
+      { step: 'write', address: ESCROW_VAULT, functionName: kind, blockTag: undefined, blockNumber: undefined },
     ])
     expect(w.logs.find((l) => l.event === 'relayer_spend_reserved')).toMatchObject({ costWei: (gas * MAX_FEE + L1_ESTIMATE).toString() })
   })
@@ -1362,7 +1392,7 @@ describe('relayVaultCall: relayed purchases, their proof, the 80 percent and the
     expect((await sendV3(w, purchase, undefined, c.counters)).kind).toBe('sent')
     expect(atSend).toEqual({ purchases: PURCHASE_WORST, [payerName]: PURCHASE_WORST })
     expect(Object.fromEntries(c.values)).toEqual({ purchases: REAL_COST, [payerName]: REAL_COST })
-    expect(c.asked).toEqual([['2026-11-18', PAYER]])
+    expect(c.asked).toEqual([['purchases', '2026-11-18'], ['payer', '2026-11-18', PAYER]])
     expect(w.redis.strings.get(baseSpend)).toBe(REAL_COST.toString())
   })
 
@@ -1408,5 +1438,84 @@ describe('relayVaultCall: relayed purchases, their proof, the 80 percent and the
     expect([PURCHASE_CAP_PERCENT, PAYER_SHARE_DIVISOR]).toEqual([50n, 10n])
     expect(purchaseCapsFor(1_999n)).toEqual({ purchases: 999n, payer: 99n })
     expect(dayCapFor('buyAndGift', 1_000n)).toBe(800n)
+  })
+})
+
+describe("relayVaultCall: one gift sender's share of the day for v3 claims and declines (V3-C27)", () => {
+  const CLAIM_WORST = ((GAS_ESTIMATE * 13n + 9n) / 10n) * MAX_FEE + L1_ESTIMATE
+  const OTHER_SENDER = getAddress('0x0be50be50be50be50be50be50be50be50be50be5')
+  const senderName = (who: Address) => `sender ${who}`
+
+  it("a gift sender's claims stop at a tenth of the day", async () => {
+    // The share holds the worst case of one claim on top of the real cost of two that landed, and no more.
+    const share = 2n * REAL_COST + CLAIM_WORST
+    expect(SENDER_SHARE_DIVISOR).toBe(10n)
+    expect(senderCapFor(10n * share + 9n)).toBe(share)
+    const w = v3World(v3Calls.claim)
+    const deps = { ...escrowDepsOf(w), limits: { maxFeePerGasWei: 500_000_000n, dailyCapWei: 10n * share } }
+    const c = fakeCounters()
+    const claimOnce = () => sendV3(w, v3Calls.claim, deps, c.counters)
+    expect([(await claimOnce()).kind, (await claimOnce()).kind, (await claimOnce()).kind]).toEqual(['sent', 'sent', 'sent'])
+    expect(await claimOnce()).toMatchObject({ kind: 'refused', code: 'daily_cap', detail: expect.stringContaining(`the sender share of ${sender}`) })
+    expect(w.sent).toHaveLength(3)
+    expect(c.values.get(senderName(sender))).toBe(3n * REAL_COST)
+    w.giftSender = OTHER_SENDER
+    expect((await claimOnce()).kind).toBe('sent')
+    expect(c.values.get(senderName(OTHER_SENDER))).toBe(REAL_COST)
+  })
+
+  it('a sender share refusal sends nothing and gives back the day reservation', async () => {
+    const cap = senderCapFor(CAP)
+    const ahead = v3World(v3Calls.decline)
+    const full = fakeCounters({ [senderName(sender)]: cap - CLAIM_WORST + 1n })
+    expect(await sendV3(ahead, v3Calls.decline, undefined, full.counters)).toMatchObject({ kind: 'refused', code: 'daily_cap' })
+    expect([ahead.sent, ahead.redis.strings.has(baseSpend)]).toEqual([[], false])
+    // Another holder fills the share between this call's read and its add: everything this call added goes back.
+    const w = v3World(v3Calls.claim)
+    const c = fakeCounters()
+    c.hooks.beforeMove = (name) => {
+      if (name === senderName(sender) && (c.values.get(name) ?? 0n) === 0n) c.values.set(name, cap)
+    }
+    expect(await sendV3(w, v3Calls.claim, undefined, c.counters)).toMatchObject({
+      kind: 'refused',
+      code: 'daily_cap',
+      detail: expect.stringContaining(`the sender share of ${sender}`),
+    })
+    expect(w.sent).toEqual([])
+    expect([w.redis.strings.get(baseSpend), c.values.get(senderName(sender))]).toEqual(['0', cap])
+    expect(w.logs.map((l) => l.event)).toEqual(['relayer_spend_reserved', 'relayer_spend_returned'])
+  })
+
+  it('the sender share reads the sender from the chain, not the caller', async () => {
+    // The caller names `sender`; the vault names OTHER_SENDER, and only the vault's answer is counted.
+    const w = v3World(v3Calls.decline, { giftSender: OTHER_SENDER })
+    w.receipt = () => ({ status: 'success', logs: [escrowLog('GiftDeclined', GIFT_ID, OTHER_SENDER)], l1Fee: RECEIPT_L1 })
+    const c = fakeCounters()
+    expect(await sendV3(w, v3Calls.decline, undefined, c.counters)).toMatchObject({ kind: 'refused', code: 'no_event' })
+    expect([c.values.get(senderName(OTHER_SENDER)), c.values.has(senderName(sender))]).toEqual([REAL_COST, false])
+    expect(w.giftReads).toEqual([{ address: ESCROW_VAULT, functionName: 'getGift', args: [GIFT_ID], blockNumber: 2_000n }])
+    expect(w.requests.slice(0, 2).map((r) => r.blockNumber)).toEqual([2_000n, 2_000n])
+    // A claim carries no sender at all, and is counted under the vault's too.
+    const claimed = v3World(v3Calls.claim, { giftSender: OTHER_SENDER })
+    const d = fakeCounters()
+    expect((await sendV3(claimed, v3Calls.claim, undefined, d.counters)).kind).toBe('sent')
+    expect(d.asked).toEqual([['sender', '2026-11-18', OTHER_SENDER]])
+  })
+
+  it('a gift the vault names no sender for, or a gift read that fails, sends nothing; refunds and old calls take no share', async () => {
+    const none = v3World(v3Calls.claim, { giftSender: zeroAddress })
+    expect(await sendV3(none, v3Calls.claim)).toEqual({ kind: 'refused', code: 'simulation_failed', detail: 'no_gift' })
+    const down = v3World(v3Calls.claim, { fail: new Set(['gift']) })
+    expect(await sendV3(down, v3Calls.claim)).toEqual({ kind: 'refused', code: 'rpc_unavailable', detail: 'gift' })
+    expect([none.sent, down.sent, none.redis.strings.has(baseSpend)]).toEqual([[], [], false])
+    const deps = escrowDepsOf(none)
+    await expect(underLock(deps, (lock) => relayVaultCall(deps, lock, v3Calls.decline))).rejects.toThrow(TypeError)
+    const refund = v3World(v3Calls.refund)
+    const c = fakeCounters()
+    expect((await sendV3(refund, v3Calls.refund, undefined, c.counters)).kind).toBe('sent')
+    expect([c.asked, refund.giftReads]).toEqual([[], []])
+    const old = world()
+    expect((await relay(old)).kind).toBe('sent')
+    expect(old.calls).not.toContain('readContract')
   })
 })

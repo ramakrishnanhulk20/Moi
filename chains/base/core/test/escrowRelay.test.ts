@@ -1,6 +1,6 @@
 // Not covered here: a real node, Base's gas price oracle and Upstash. A fake client, wallet and Redis stand in while
 // the real escrow/relay.ts, relayer.ts and store.ts code runs over them, so this file proves the shape the
-// @moi/escrow gate is handed, the one relay each purchase gets, its record and the real purchase counters' keys,
+// @moi/escrow gate is handed, the one relay each purchase gets, its record and the real escrow counters' keys,
 // not how Base or Upstash answer. relayer.test.ts proves the gas rules, the caps' arithmetic and the event proof;
 // scratchpad/s9/dry.mjs builds these calls for the deployed vault and estimates them on Base mainnet.
 import { encodeAbiParameters, encodeEventTopics, getAddress, zeroAddress, type Address, type Hash, type Hex } from 'viem'
@@ -11,11 +11,12 @@ import { vaultsOn } from '@moi/escrow/registry'
 import { b20GiftVaultAbi } from '../src/escrow/abi.ts'
 import {
   escrowRelayer,
-  PURCHASE_COUNTER_TTL_SECONDS,
+  COUNTER_TTL_SECONDS,
   PURCHASE_RECORD_TTL_SECONDS,
-  PURCHASE_SCRIPTS,
+  COUNTER_SCRIPTS,
   purchaseCounterKeys,
   purchaseRecordKey,
+  senderCounterKey,
   relayBuy,
   type PurchaseToRelay,
 } from '../src/escrow/relay.ts'
@@ -58,7 +59,7 @@ class FakeRedis {
   readonly failing = new Set<string>()
 
   eval = async (script: string, keys: string[], args: unknown[]) => {
-    const name = script === PURCHASE_SCRIPTS.count ? 'count' : (Object.entries(SCRIPTS).find(([, body]) => body === script)?.[0] ?? '?')
+    const name = script === COUNTER_SCRIPTS.count ? 'count' : (Object.entries(SCRIPTS).find(([, body]) => body === script)?.[0] ?? '?')
     if (this.failing.has(name)) throw new Error('The operation was aborted due to timeout')
     const [key = ''] = keys
     const [arg = '', ttl] = args.map(String)
@@ -160,6 +161,12 @@ function depsOf(w: World, vault: Address = VAULT, chain: typeof base | typeof ba
     getTransaction: async () => {
       throw new Error('not found')
     },
+    getBlockNumber: async () => 2_000n,
+    // The vault's getGift, which a claim or decline is counted under the sender of.
+    readContract: async () => {
+      w.calls.push('readContract')
+      return { sender: SENDER }
+    },
     simulateContract: async () => {
       w.calls.push('simulateContract')
       if (w.fail.has('simulate')) throw new Error('simulation failed')
@@ -246,6 +253,9 @@ describe('escrowRelayer: the relayer @moi/escrow\'s gate is handed for the versi
     expect(w.sent).toEqual([
       { address: VAULT, functionName: 'claim', args: [GIFT_ID, RECIPIENT, keySignature, approval, NOW + 300n], gas: 260_000n, dataSuffix: DATA_SUFFIX },
     ])
+    // Counted under the sender the vault names, in that sender's own day counter, which expires like the others.
+    const senderKey = senderCounterKey(store, BASE, DAY, SENDER)
+    expect([w.redis.strings.get(senderKey), w.redis.expiries.get(senderKey)]).toEqual([REAL_COST.toString(), COUNTER_TTL_SECONDS])
   })
 
   it('a lock withRelayerLock did not make is refused as lock_lost before anything is read', async () => {
@@ -360,11 +370,11 @@ describe('relayBuy: the purchase counters behind the purchases\' share and the p
     expect((await buyOnce(w)).kind).toBe('sent')
     expect([w.redis.strings.get(counterKeys.purchases), w.redis.strings.get(counterKeys.payer)]).toEqual([REAL_COST.toString(), REAL_COST.toString()])
     expect([w.redis.expiries.get(counterKeys.purchases), w.redis.expiries.get(counterKeys.payer)]).toEqual([
-      PURCHASE_COUNTER_TTL_SECONDS,
-      PURCHASE_COUNTER_TTL_SECONDS,
+      COUNTER_TTL_SECONDS,
+      COUNTER_TTL_SECONDS,
     ])
     // The fake runs scripts by name, so the expiry the real script sets is pinned in its text.
-    expect(PURCHASE_SCRIPTS.count).toContain("redis.call('EXPIRE', KEYS[1], ARGV[2])")
+    expect(COUNTER_SCRIPTS.count).toContain("redis.call('EXPIRE', KEYS[1], ARGV[2])")
     expect(w.redis.strings.get(daySpendKey)).toBe(REAL_COST.toString())
   })
 
@@ -390,7 +400,9 @@ describe('relayBuy: the purchase counters behind the purchases\' share and the p
     expect(recordKey).toBe(`${P}relayer:${BASE}:buy:${VAULT.toLowerCase()}:${CLAIM_KEY.toLowerCase()}`)
     expect(purchaseRecordKey(store, BASE, VAULT.toLowerCase() as Address, CLAIM_KEY)).toBe(recordKey)
     expect(counterKeys).toEqual({ purchases: `${daySpendKey}:purchases`, payer: `${daySpendKey}:payer:${PAYER.toLowerCase()}` })
+    expect(senderCounterKey(store, BASE, DAY, SENDER)).toBe(`${daySpendKey}:sender:${SENDER.toLowerCase()}`)
     expect(() => purchaseCounterKeys(store, BASE, '2026-13-01', PAYER)).toThrow(TypeError)
+    expect(() => senderCounterKey(store, BASE, DAY, '0xnot' as Address)).toThrow(TypeError)
     expect(() => purchaseRecordKey(store, BASE, VAULT, '0xC1A1c1a1c1a1c1a1c1a1c1a1c1a1c1a1c1a1c1a1' as Address)).toThrow(TypeError)
   })
 })

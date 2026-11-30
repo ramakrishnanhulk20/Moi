@@ -20,6 +20,7 @@ import {
   type PublicClient,
   type Transport,
   type WalletClient,
+  zeroAddress,
 } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { estimateL1Fee } from 'viem/op-stack'
@@ -109,6 +110,12 @@ export const CLAIM_AND_DECLINE_CAP_PERCENT = 80n
 export const PURCHASE_CAP_PERCENT = 50n
 /** One payer may spend at most this fraction of the purchases' share in a day, so one wallet cannot take it all. */
 export const PAYER_SHARE_DIVISOR = 10n
+/**
+ * The claims and declines of one sender's gifts in the version 3 vault may spend at most this fraction of the day's
+ * cap (V3-C27), as on BNB Chain (chains/bnb/core/src/escrow/relayer.ts), so one sender's busy drop cannot use up
+ * every other gift's claims.
+ */
+export const SENDER_SHARE_DIVISOR = 10n
 
 /**
  * How a gas limit is set from eth_estimateGas: the estimate times `padTenths` over ten, rounded up, and refused
@@ -151,7 +158,13 @@ export function relayerLimits(env: Pick<Env, 'RELAYER_MAX_FEE_PER_GAS_WEI' | 'RE
 export type RelayerClient = Client<Transport, Chain> &
   Pick<
     PublicClient<Transport, Chain>,
-    'getTransactionCount' | 'simulateContract' | 'estimateContractGas' | 'estimateFeesPerGas' | 'waitForTransactionReceipt'
+    | 'getTransactionCount'
+    | 'getBlockNumber'
+    | 'readContract'
+    | 'simulateContract'
+    | 'estimateContractGas'
+    | 'estimateFeesPerGas'
+    | 'waitForTransactionReceipt'
   > & {
     getBlock: (args: { blockTag: 'latest' }) => Promise<{ timestamp: bigint }>
     // Typed unknown because the relayer parses the node's answer like any other input.
@@ -190,7 +203,7 @@ export type RelayerLogLine = Readonly<{
   giftId?: string
   payer?: Address
   /** The purchase counter a 'relayer_spend_not_counted' line is about, when it is not the day's own. */
-  share?: 'purchases' | 'payer'
+  share?: 'purchases' | 'payer' | 'sender'
   nonce?: string
   txHash?: string
   stuckHash?: string
@@ -337,10 +350,15 @@ export type SpendCounter = Readonly<{
 }>
 
 /**
- * The two counters a relayed purchase is also held to on `day` (V3-C27): every purchase, and the purchases `payer`
- * paid for. escrow/relay.ts keeps them; relayVaultCall decides what each may reach.
+ * The counters a version 3 call is also held to on `day` besides the relayer's own day (V3-C27): every purchase,
+ * the purchases one payer paid for, and the claims and declines of one sender's gifts. escrow/relay.ts keeps them;
+ * relayVaultCall decides which a call is counted on and what each may reach.
  */
-export type PurchaseCounters = (day: string, payer: Address) => Readonly<{ purchases: SpendCounter; payer: SpendCounter }>
+export type EscrowCounters = Readonly<{
+  purchases: (day: string) => SpendCounter
+  payer: (day: string, payer: Address) => SpendCounter
+  sender: (day: string, sender: Address) => SpendCounter
+}>
 
 export type RelayRefusalCode =
   | 'lock_lost'
@@ -419,14 +437,19 @@ export function makeRelayerWalletClient(network: Network, rpcUrl: string, relaye
  *    store nonce at or below the chain's means the chain's pending nonce is used;
  * 3. the call, with DATA_SUFFIX after it exactly as it will be sent (C43), is simulated at the latest block and
  *    its gas estimated ('simulation_failed', with the revert); the gas limit is that estimate under the call
- *    kind's GAS_RULES (gasLimitFor), and a limit over the kind's cap is refused ('simulation_failed', 'gas_cap');
+ *    kind's GAS_RULES (gasLimitFor), and a limit over the kind's cap is refused ('simulation_failed', 'gas_cap').
+ *    A version 3 claim or decline is simulated and estimated at the latest block's number, read just before, and
+ *    its gift's sender is read from the vault's getGift at that same block ('rpc_unavailable' when either read
+ *    fails, 'simulation_failed' with 'no_gift' for a gift with no sender);
  * 4. maxFeePerGas from estimateFeesPerGas, refused above limits.maxFeePerGasWei ('gas_price_ceiling'), with
  *    the priority fee at RELAYER_PRIORITY_FEE_WEI;
  * 5. the day, the UTC date of the latest block's time, may not pass its cap once this call's worst case (gas
  *    limit times maxFeePerGas plus the estimated L1 fee) is added to its spend ('daily_cap'): a refund may use
  *    all of limits.dailyCapWei, a claim, a decline or a purchase only CLAIM_AND_DECLINE_CAP_PERCENT of it
  *    (dayCapFor). A purchase is also held to `counters`: all purchases to PURCHASE_CAP_PERCENT of the day's
- *    cap and its payer to a PAYER_SHARE_DIVISOR-th of that (purchaseCapsFor). Each worst case is then added to
+ *    cap and its payer to a PAYER_SHARE_DIVISOR-th of that (purchaseCapsFor). A version 3 claim or decline is
+ *    held to its gift's sender's share, a SENDER_SHARE_DIVISOR-th of the day's cap, counted under the sender the
+ *    vault names, never one a caller gave. Each worst case is then added to
  *    its counter, still under the lock and before the send, so sends waiting on their receipts are all counted
  *    when the next one is tested; a total over its cap once added is given back, with every other counter this
  *    call added to, and refused the same way.
@@ -446,13 +469,13 @@ export function makeRelayerWalletClient(network: Network, rpcUrl: string, relaye
  * Throws TypeError, before anything is read, when a client is on another chain, deps.vault is not the Moi vault
  * the registry lists on deps.chainId for the call's generation (so nothing is ever sent to any other address and
  * no vault is sent the other generation's argument order), `expect` names another gift, recipient, payer, claim
- * key or token than `args`, or a purchase comes without `counters`.
+ * key or token than `args`, or a version 3 purchase, claim or decline comes without `counters`.
  */
 export async function relayVaultCall(
   deps: RelayerDeps,
   lock: RelayerLock,
   call: VaultCall,
-  counters?: PurchaseCounters,
+  counters?: EscrowCounters,
 ): Promise<VaultCallResult> {
   const vault = checkCall(deps, call, counters)
   const { client, walletClient, store, chainId, limits } = deps
@@ -490,8 +513,19 @@ export async function relayVaultCall(
   }
   const nonce = nonceState.kind === 'settled' ? nonceState.next : nonceState.chainNonce
 
+  // V3-C27: the sender share is counted under the sender the vault names at the very block the call is simulated
+  // at, so the latest block is pinned by number for the simulation, the estimate and that read alike.
+  let pinned: bigint | undefined
+  if (sharesASender(call)) {
+    try {
+      pinned = await client.getBlockNumber({ cacheTime: 0 })
+    } catch {
+      return refused('rpc_unavailable', 'block')
+    }
+  }
+
   // C27, V3-C75: simulate at the latest block first, and set our own gas limit from the estimate and its rule.
-  const ops = contractOps(deps, vault, call)
+  const ops = contractOps(deps, vault, call, pinned)
   let limit: GasLimit
   try {
     await ops.simulate()
@@ -503,6 +537,22 @@ export async function relayVaultCall(
     return refused('simulation_failed', `gas_cap: ${limit.estimate} estimated, ${limit.gas} padded, cap ${limit.cap}`)
   }
   const gas = limit.gas
+
+  let sender: Address | undefined
+  if (sharesASender(call) && pinned !== undefined) {
+    let named: unknown
+    try {
+      named = (await client.readContract({ address: vault, abi: b20GiftVaultAbi, functionName: 'getGift', args: [call.args[0]], blockNumber: pinned }))
+        .sender
+    } catch {
+      return refused('rpc_unavailable', 'gift')
+    }
+    // Standard 3: the node's answer is read like any input.
+    if (typeof named !== 'string' || !isAddress(named, { strict: false }) || isAddressEqual(named, zeroAddress)) {
+      return refused('simulation_failed', 'no_gift')
+    }
+    sender = getAddress(named)
+  }
 
   // C27: a fee spike above our ceiling waits rather than paying it.
   let maxFeePerGas: bigint
@@ -541,8 +591,9 @@ export async function relayVaultCall(
     refused('daily_cap', `${day}: ${total - worstCase} spent + ${worstCase} worst case over ${cap} for a ${call.functionName}`)
   if (spent + worstCase > cap) return overCap(spent + worstCase)
 
-  // V3-C27: a purchase is also held to the purchases' own share of the day and to its payer's share of that.
-  const shares = call.functionName === 'buyAndGift' && counters !== undefined ? purchaseShares(call, counters, day, limits) : []
+  // V3-C27: a purchase is also held to the purchases' own share of the day and to its payer's share of that, and a
+  // version 3 claim or decline to its gift's sender's share.
+  const shares = counters === undefined ? [] : escrowShares(call, counters, day, limits, sender)
   const overShare = (share: Share, total: bigint) =>
     refused('daily_cap', `${day}: ${total - worstCase} spent + ${worstCase} worst case over ${share.cap} for ${share.label}`)
   for (const share of shares) {
@@ -1043,23 +1094,37 @@ export function purchaseCapsFor(dailyCapWei: bigint): Readonly<{ purchases: bigi
   return Object.freeze({ purchases, payer: purchases / PAYER_SHARE_DIVISOR })
 }
 
-type Share = Readonly<{ name: 'purchases' | 'payer'; label: string; counter: SpendCounter; cap: bigint }>
+type Share = Readonly<{ name: 'purchases' | 'payer' | 'sender'; label: string; counter: SpendCounter; cap: bigint }>
+
+/** The calls counted on a gift sender's share: version 3 claims and declines. */
+type SenderShared = Extract<EscrowVaultCall, { functionName: 'claim' | 'decline' }>
+
+function sharesASender(call: VaultCall): call is SenderShared {
+  return call.generation === 'v3' && (call.functionName === 'claim' || call.functionName === 'decline')
+}
 
 // The payer counted is the call's own Buy.payer, the account the vault takes the USDC from, so a request can never
-// charge its purchase to another payer's share.
-function purchaseShares(
-  call: Extract<VaultCall, { functionName: 'buyAndGift' }>,
-  counters: PurchaseCounters,
-  day: string,
-  limits: RelayerLimits,
-): readonly Share[] {
-  const payer = getAddress(call.args[3].payer)
-  const caps = purchaseCapsFor(limits.dailyCapWei)
-  const { purchases, payer: payerCounter } = counters(day, payer)
-  return [
-    { name: 'purchases', label: 'purchases', counter: purchases, cap: caps.purchases },
-    { name: 'payer', label: `payer ${payer}`, counter: payerCounter, cap: caps.payer },
-  ]
+// charge its purchase to another payer's share. The sender counted is the one relayVaultCall read from the vault.
+function escrowShares(call: VaultCall, counters: EscrowCounters, day: string, limits: RelayerLimits, sender: Address | undefined): readonly Share[] {
+  if (call.functionName === 'buyAndGift') {
+    const payer = getAddress(call.args[3].payer)
+    const caps = purchaseCapsFor(limits.dailyCapWei)
+    return [
+      { name: 'purchases', label: 'purchases', counter: counters.purchases(day), cap: caps.purchases },
+      { name: 'payer', label: `payer ${payer}`, counter: counters.payer(day, payer), cap: caps.payer },
+    ]
+  }
+  if (sharesASender(call)) {
+    // Fail closed: a claim or decline is never let through uncounted for want of its sender.
+    if (sender === undefined) throw new TypeError('A claim or decline is counted under the sender the vault names.')
+    return [{ name: 'sender', label: `the sender share of ${sender}`, counter: counters.sender(day, sender), cap: senderCapFor(limits.dailyCapWei) }]
+  }
+  return []
+}
+
+/** What one gift sender's share may reach in a day: a SENDER_SHARE_DIVISOR-th of `dailyCapWei`, rounded down. */
+export function senderCapFor(dailyCapWei: bigint): bigint {
+  return dailyCapWei / SENDER_SHARE_DIVISOR
 }
 
 /** A gas limit and how it was set: the estimate, the limit its rule gives, and the cap it must stay within. */
@@ -1096,7 +1161,7 @@ function refused(code: RelayRefusalCode, detail?: string): RelayRefused {
 
 // Answers the vault every request of this call then goes to: for a version 3 call, the address exactly as the
 // registry writes it.
-function checkCall(deps: RelayerDeps, call: VaultCall, counters: PurchaseCounters | undefined): Address {
+function checkCall(deps: RelayerDeps, call: VaultCall, counters: EscrowCounters | undefined): Address {
   if (deps.walletClient.chain?.id !== deps.chainId || deps.client.chain?.id !== deps.chainId) {
     throw new TypeError('The relayer clients must be on deps.chainId.')
   }
@@ -1109,13 +1174,16 @@ function checkCall(deps: RelayerDeps, call: VaultCall, counters: PurchaseCounter
     throw new TypeError('deps.vault must be the Moi vault on deps.chainId that this call is written for.')
   }
   const vault = call.generation === 'v3' && record !== null ? record.address : deps.vault
+  const countersGiven = (['purchases', 'payer', 'sender'] as const).every((name) => typeof counters?.[name] === 'function')
+  if ((call.functionName === 'buyAndGift' || sharesASender(call)) && !countersGiven) {
+    throw new TypeError('A version 3 purchase, claim or decline needs its escrow counters.')
+  }
   if (call.functionName === 'buyAndGift') {
     const [terms, , , buy] = call.args
     const { payer, claimKey, token } = call.expect
     if (!isAddressEqual(buy.payer, payer) || !isAddressEqual(terms.claimKey, claimKey) || !isAddressEqual(terms.token, token)) {
       throw new TypeError('expect must name the payer, claim key and token the purchase carries.')
     }
-    if (typeof counters !== 'function') throw new TypeError('A purchase needs its purchase counters.')
     return vault
   }
   if (call.args[0] !== call.expect.giftId) throw new TypeError('expect must name the gift the call acts on.')
@@ -1139,8 +1207,8 @@ type ContractOps = Readonly<{
 // The Builder Code is passed on every simulate, estimate and send, not left to the wallet client, so a wallet
 // built anywhere else still sends it and what was simulated is byte for byte what is sent (C43). A per-call
 // suffix replaces the client's own, so it is never added twice.
-function contractOps(deps: RelayerDeps, vault: Address, call: VaultCall): ContractOps {
-  if (call.generation === 'v3') return escrowOps(deps, vault, call)
+function contractOps(deps: RelayerDeps, vault: Address, call: VaultCall, pinned?: bigint): ContractOps {
+  if (call.generation === 'v3') return escrowOps(deps, vault, call, pinned)
   const { client, walletClient } = deps
   const account = walletClient.account
   const chain = walletClient.chain
@@ -1177,20 +1245,21 @@ function contractOps(deps: RelayerDeps, vault: Address, call: VaultCall): Contra
 }
 
 // The version 3 vault's calls, with B20GiftVault's ABI. Unlike the old vault's, the simulation and the estimate name
-// the latest block outright, where V3-C27 and V3-C75 put them, rather than leaving the block to the node's default.
-function escrowOps(deps: RelayerDeps, vault: Address, call: EscrowVaultCall): ContractOps {
+// the latest block outright, where V3-C27 and V3-C75 put them, rather than leaving the block to the node's default:
+// by tag, or by the latest block's number when relayVaultCall pinned it to read the gift at that same block.
+function escrowOps(deps: RelayerDeps, vault: Address, call: EscrowVaultCall, pinned?: bigint): ContractOps {
   const { client, walletClient } = deps
   const account = walletClient.account
   const chain = walletClient.chain
   const dataSuffix = DATA_SUFFIX
-  const blockTag = 'latest'
+  const at = pinned === undefined ? ({ blockTag: 'latest' } as const) : { blockNumber: pinned }
   switch (call.functionName) {
     case 'claim': {
       const request = { address: vault, abi: b20GiftVaultAbi, functionName: 'claim', args: call.args, account } as const
       return {
         data: withBuilderCode(encodeFunctionData(request)),
-        simulate: () => client.simulateContract({ ...request, dataSuffix, blockTag }),
-        estimateGas: () => client.estimateContractGas({ ...request, dataSuffix, blockTag }),
+        simulate: () => client.simulateContract({ ...request, dataSuffix, ...at }),
+        estimateGas: () => client.estimateContractGas({ ...request, dataSuffix, ...at }),
         write: (fields) => walletClient.writeContract({ ...request, chain, dataSuffix, ...fields }),
       }
     }
@@ -1198,8 +1267,8 @@ function escrowOps(deps: RelayerDeps, vault: Address, call: EscrowVaultCall): Co
       const request = { address: vault, abi: b20GiftVaultAbi, functionName: 'decline', args: call.args, account } as const
       return {
         data: withBuilderCode(encodeFunctionData(request)),
-        simulate: () => client.simulateContract({ ...request, dataSuffix, blockTag }),
-        estimateGas: () => client.estimateContractGas({ ...request, dataSuffix, blockTag }),
+        simulate: () => client.simulateContract({ ...request, dataSuffix, ...at }),
+        estimateGas: () => client.estimateContractGas({ ...request, dataSuffix, ...at }),
         write: (fields) => walletClient.writeContract({ ...request, chain, dataSuffix, ...fields }),
       }
     }
@@ -1207,8 +1276,8 @@ function escrowOps(deps: RelayerDeps, vault: Address, call: EscrowVaultCall): Co
       const request = { address: vault, abi: b20GiftVaultAbi, functionName: 'refund', args: call.args, account } as const
       return {
         data: withBuilderCode(encodeFunctionData(request)),
-        simulate: () => client.simulateContract({ ...request, dataSuffix, blockTag }),
-        estimateGas: () => client.estimateContractGas({ ...request, dataSuffix, blockTag }),
+        simulate: () => client.simulateContract({ ...request, dataSuffix, ...at }),
+        estimateGas: () => client.estimateContractGas({ ...request, dataSuffix, ...at }),
         write: (fields) => walletClient.writeContract({ ...request, chain, dataSuffix, ...fields }),
       }
     }
@@ -1216,8 +1285,8 @@ function escrowOps(deps: RelayerDeps, vault: Address, call: EscrowVaultCall): Co
       const request = { address: vault, abi: b20GiftVaultAbi, functionName: 'buyAndGift', args: call.args, account } as const
       return {
         data: withBuilderCode(encodeFunctionData(request)),
-        simulate: () => client.simulateContract({ ...request, dataSuffix, blockTag }),
-        estimateGas: () => client.estimateContractGas({ ...request, dataSuffix, blockTag }),
+        simulate: () => client.simulateContract({ ...request, dataSuffix, ...at }),
+        estimateGas: () => client.estimateContractGas({ ...request, dataSuffix, ...at }),
         write: (fields) => walletClient.writeContract({ ...request, chain, dataSuffix, ...fields }),
       }
     }
