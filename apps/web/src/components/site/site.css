@@ -357,3 +357,39 @@
     animation: none;
   }
 }
+
+/* Small phones: tighten the bar so the logo, Menu and the button all sit inside the page padding at 360px and 320px. */
+@media (max-width: 400px) {
+  .site-nav {
+    gap: 12px;
+  }
+
+  .site-menu {
+    margin-right: 8px;
+  }
+
+  .site-nav .btn-ink {
+    padding: 0 14px;
+  }
+
+  .site-brand {
+    gap: 10px;
+    font-size: 24px;
+  }
+
+  .site-brand-mark {
+    width: 32px;
+    height: 32px;
+  }
+}
+
+@media (max-width: 340px) {
+  .site-nav .btn-ink {
+    padding: 0 12px;
+    font-size: 14px;
+  }
+
+  .site-brand {
+    gap: 8px;
+  }
+}
