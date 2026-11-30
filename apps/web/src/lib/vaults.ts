@@ -168,7 +168,7 @@ export function firstVaultOn(chainId: number): VaultRecord | null {
   return found.length === 1 ? (found[0] ?? null) : null
 }
 
-/** The most people one drop can hold: the Base vault's own limit on a gift's slots. */
+/** The most people one drop can hold: the new Base vault and the new BNB Chain vault both cap a gift's slots at 500 (MAX_SLOTS). */
 export const DROP_MAX_PEOPLE = 500
 
 /** An address cut to its first six and last four characters, as in `0x808E…975C`. */

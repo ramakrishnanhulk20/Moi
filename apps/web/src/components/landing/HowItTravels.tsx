@@ -1,10 +1,10 @@
 'use client'
 
-import type { GiftLinkChainId } from '@moi/base/link'
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { VMark } from '@/components/gift/VMark.tsx'
 import { CHAIN_CARDS, chainStocks, stockCountText } from '@/lib/chainChoice.ts'
 import { shareCount, usdPrice } from '@/lib/giftFigures.ts'
+import { currentVaultOn } from '@/lib/vaults.ts'
 import { AMOUNTS_USD, useGiftChoice } from './GiftChoice.tsx'
 import { useSeen } from './useSeen.ts'
 
@@ -46,8 +46,8 @@ function PickCard() {
           </div>
         ) : feed.state === 'error' ? (
           <p className="card-problem" role="status">
-            The price list is not loading right now. It comes straight from the chain, so nothing is shown rather
-            than a guess. It will fill in by itself when the chain answers.
+            The price list is not loading right now. It comes from Base&rsquo;s own price feed, or from Binance on BNB
+            Chain, so nothing is shown rather than a guess. It will fill in by itself when the chain answers.
           </p>
         ) : chain === null ? (
           <div className="pick-chains" role="group" aria-label="Chain">
@@ -81,8 +81,8 @@ function PickCard() {
               </fieldset>
             ) : (
               <p className="card-problem" role="status">
-                The price list is not loading right now. It comes straight from the chain, so nothing is shown rather
-                than a guess. It will fill in by itself when the chain answers.
+                The price list is not loading right now. It comes from Base&rsquo;s own price feed, or from Binance on
+                BNB Chain, so nothing is shown rather than a guess. It will fill in by itself when the chain answers.
               </p>
             )}
           </>
@@ -101,7 +101,10 @@ function PickCard() {
         <p className="pick-result" aria-live="polite">
           {priced ? (
             <>
-              <span className="pick-figure">{shareCount(amountUsd, stock.priceUsd8)}</span>
+              <span>
+                <span className="pick-source">About </span>
+                <span className="pick-figure">{shareCount(amountUsd, stock.priceUsd8)}</span>
+              </span>
               <span className="pick-what">
                 shares of {stock.name} for ${amountUsd}
               </span>
@@ -118,8 +121,8 @@ function PickCard() {
       </div>
       <h3 className="card-title">Pick a stock</h3>
       <p className="card-text">
-        Prices come live from the chain&rsquo;s own price feed. Change the stock or the amount, and the gift above
-        changes with you.
+        Prices come live. Base prices come from the chain&rsquo;s own price feed, BNB Chain prices from Binance.
+        Change the stock or the amount, and the gift above changes with you.
       </p>
     </Card>
   )
@@ -127,21 +130,18 @@ function PickCard() {
 
 type SampleLink = Readonly<{ host: string; path: string; key: string }>
 
-// Built by the same code that writes real gift links, with a key drawn on this device. The gift number is made
-// up, which is why the card calls the link a sample.
-async function makeSampleLink(chainId: GiftLinkChainId | 'bnb'): Promise<SampleLink | undefined> {
-  const { claimKeyFragment, giftPath } = await import('@moi/base/link')
+// Built by the same code that writes real gift links, with a key drawn on this device. A new gift's link names its
+// chain and its vault, so the sample names the vault new gifts go to. The gift number is made up, which is why the
+// card calls the link a sample.
+export async function makeSampleLink(chainId: 8453 | 56): Promise<SampleLink | undefined> {
+  const vault = currentVaultOn(chainId)
+  if (vault === null) return undefined
+  const { claimKeyFragment, giftPath } = await import('@moi/escrow/link')
   const bytes = crypto.getRandomValues(new Uint8Array(34))
   const key = `0x${Array.from(bytes.subarray(0, 32), (byte) => byte.toString(16).padStart(2, '0')).join('')}` as const
   const giftId = BigInt(100 + (((bytes[32] ?? 0) << 8) | (bytes[33] ?? 0)) % 900)
   try {
-    if (chainId === 'bnb') {
-      // BNB Chain links are written by the BNB link writer, the same one the send page uses.
-      const { bnbGiftLink } = await import('@/lib/bnbLink.ts')
-      const url = new URL(bnbGiftLink(window.location.origin, giftId, key))
-      return { host: window.location.host, path: url.pathname, key: url.hash.slice(1) }
-    }
-    return { host: window.location.host, path: giftPath({ chainId, giftId }), key: claimKeyFragment(key) }
+    return { host: window.location.host, path: giftPath(chainId, vault.address, giftId), key: claimKeyFragment(key) }
   } catch {
     // One draw in 2^128 is not a usable key. The card keeps the link it already shows.
     return undefined
@@ -181,7 +181,7 @@ function LinkCard() {
   const { stock: picked, sample: onStage } = useGiftChoice()
   // Before a chain is picked, the sample link is drawn for the stock the gift on the stage shows.
   const stock = picked ?? onStage
-  const chainId = stock === undefined ? undefined : stock.bnb === true ? 'bnb' : stock.chainId
+  const chainId = stock === undefined ? undefined : stock.bnb === true ? 56 : 8453
   const [sample, setSample] = useState<SampleLink | null>(null)
   const [round, setRound] = useState(0)
 
@@ -227,7 +227,7 @@ function LinkCard() {
         <dl className="link-parts">
           <div>
             <dt>Before the #</dt>
-            <dd>Which gift it is.</dd>
+            <dd>Which vault and which gift it is.</dd>
           </div>
           <div>
             <dt>After the #</dt>

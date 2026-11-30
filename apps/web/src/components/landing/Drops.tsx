@@ -2,7 +2,7 @@
 
 import type { CSSProperties } from 'react'
 import { VMark } from '@/components/gift/VMark.tsx'
-import { DROP_MAX_PEOPLE, vaultOn } from '@/lib/vaults.ts'
+import { DROP_MAX_PEOPLE, currentVaultOn } from '@/lib/vaults.ts'
 import { useSeen } from './useSeen.ts'
 
 // The squares fill in a scattered order, so the crowd seems to arrive from everywhere at once. Multiplying by
@@ -15,14 +15,15 @@ const order = (index: number) => (index * SCATTER) % DROP_MAX_PEOPLE
 /** A drop: one link for a crowd. The picture is one square per person the link can hold. */
 export function Drops() {
   const [element, seen] = useSeen<HTMLElement>(0.3)
-  const base = vaultOn('Base')
+  // Drops go to the vaults new gifts go to, on Base (8453) and on BNB Chain (56).
+  const testing = [8453, 56].some((chainId) => currentVaultOn(chainId)?.live === false)
 
   return (
     <section className="drops" data-seen={seen ? 'true' : 'false'} ref={element} aria-labelledby="drops-title">
       <div className="drops-copy">
         <p className="section-label">
           <VMark width={14} />
-          Drops, on Base{base?.live === false ? ' · in testing' : ''}
+          Drops, on Base and BNB Chain{testing ? ' · in testing' : ''}
         </p>
         <h2 className="drops-title" id="drops-title">
           One link for a whole crowd.
@@ -34,7 +35,7 @@ export function Drops() {
         <ul className="drops-facts">
           <li>Up to {DROP_MAX_PEOPLE} people on one link.</li>
           <li>The same amount for each person, and one gift per person.</li>
-          <li>Shares nobody opens come back to you.</li>
+          <li>Shares nobody opens come back to you by themselves after the gift runs out.</li>
         </ul>
       </div>
       <div className="drops-picture" aria-hidden="true">

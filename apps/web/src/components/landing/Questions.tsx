@@ -1,6 +1,7 @@
 'use client'
 
 import type { ReactNode } from 'react'
+import { BNB_NOT_SOLD_WORDS } from '@/lib/bnbSendWords.ts'
 import { VAULTS, type VaultRecord } from '@/lib/vaults.ts'
 import { useGiftChoice } from './GiftChoice.tsx'
 
@@ -42,6 +43,7 @@ export function Questions() {
   if (feed.state === 'ready') {
     for (const stock of feed.stocks) byChain.set(stock.chain, [...(byChain.get(stock.chain) ?? []), stock.ticker])
   }
+  const bnbListed = feed.state === 'ready' && feed.stocks.some((stock) => stock.bnb === true)
 
   return (
     <section className="questions" id="questions" aria-labelledby="questions-title">
@@ -58,15 +60,22 @@ export function Questions() {
         <Question ask="What does it cost?">
           <p>
             Your friend pays nothing to open a gift: Moi pays the network fee for them. As the sender you pay the
-            market price of the shares and the network fee on your own transaction. Moi charges no fee on either
-            chain.
+            market price of the shares. On Base your wallet pays a small network fee. If it holds under 0.0002 ETH,
+            or cannot send its steps together, Moi sends the purchase and pays the fee instead. On BNB Chain Moi
+            pays the purchase fee, and your wallet pays only for the first approval, a fee well under a cent. Moi
+            charges no fee on either chain.
           </p>
         </Question>
         <Question ask="What if they never open it?">
           <p>
-            Nothing is lost. You choose how long the gift waits, from one day to 90 days. After that the shares
-            go back to the wallet that sent them. On Base that happens by itself. On BNB Chain you press one
-            button.
+            Nothing is lost. You choose how long the gift waits, from one day to 90 days. After that, Moi sends the
+            shares back to the wallet that sent them, on both chains, and you can also bring them back yourself.
+          </p>
+        </Question>
+        <Question ask="Can I take a gift back before it is opened?">
+          <p>
+            Yes, on both chains. A gift to one friend comes back from Your gifts, and a drop can be closed by the
+            wallet that sent it.
           </p>
         </Question>
         <Question ask="Is it a real share?">
@@ -79,8 +88,9 @@ export function Questions() {
         <Question ask="Who can open a gift?">
           <p>
             Anyone holding the link, outside the countries where these stock tokens are not allowed: the United
-            States and a short list of others. Someone who cannot open a gift is told so before anything moves,
-            and the gift stays safe for you.
+            States and a short list of others. They sign in with an email or Google, and each person can open a
+            drop once. Someone who cannot open a gift is told so before anything moves, and the gift stays safe for
+            you.
           </p>
         </Question>
         <Question ask="Which stocks can I send?">
@@ -91,7 +101,8 @@ export function Questions() {
                   On {chain} today: {listed(tickers)}.
                 </p>
               ))}
-              <p>Each list is read from its chain when this page loads, so it is always the current one.</p>
+              {bnbListed ? <p>{BNB_NOT_SOLD_WORDS}</p> : null}
+              <p>Base&rsquo;s list is read from the chain; BNB Chain&rsquo;s prices come from Binance.</p>
             </>
           ) : feed.state === 'loading' ? (
             <p>Reading the list from the chain.</p>

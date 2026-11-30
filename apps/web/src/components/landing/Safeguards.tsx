@@ -2,7 +2,7 @@
 
 import type { Hex } from 'viem'
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { VAULTS, shortAddress } from '@/lib/vaults.ts'
+import { currentVaultOn, firstVaultOn, shortAddress, type VaultRecord } from '@/lib/vaults.ts'
 import { useMinute, useSeen } from './useSeen.ts'
 
 // How long a gift may wait: the four choices the send page offers, from one day to 90 days.
@@ -44,48 +44,65 @@ function ReturnCard() {
           ))}
         </fieldset>
         <p className="guard-answer" aria-live="polite">
-          <span className="guard-label">Unopened, it could only go back to you from</span>
+          <span className="guard-label">Unopened, it comes back to you by itself from</span>
           <span className="guard-date">{back ?? ' '}</span>
         </p>
       </div>
       <h3 className="guard-title">Never opened? It comes back.</h3>
       <p className="guard-text">
-        You choose how long a gift waits, from one day to 90 days. After that the shares can only go back to the
-        wallet that sent them.
+        You choose how long a gift waits, from one day to 90 days. Until then, you can take it back yourself. After
+        that the shares can only go back to the wallet that sent them.
       </p>
     </Guard>
   )
 }
 
+// Base first, then BNB Chain, in both lists, so neither chain is the first choice. Two vaults share each chain id, so
+// a vault is told apart by its chain id and its address together.
+const CHAIN_IDS = [8453, 56] as const
+
+const present = (found: readonly (VaultRecord | null)[]): VaultRecord[] => found.filter((vault): vault is VaultRecord => vault !== null)
+
+function VaultList({ vaults }: { vaults: readonly VaultRecord[] }) {
+  return (
+    <ul className="guard-vaults">
+      {vaults.map((vault) => (
+        <li key={`${vault.chainId}:${vault.address}`}>
+          <p className="guard-vault-name">
+            {vault.chain}
+            <span className="guard-vault-state" data-live={vault.live ? 'true' : 'false'}>
+              {vault.live ? 'Live' : 'In testing'}
+            </span>
+          </p>
+          <p className="guard-vault-where">
+            {vault.network}
+            {' · '}
+            <a href={vault.explorer} target="_blank" rel="noreferrer">
+              {shortAddress(vault.address)}
+            </a>
+          </p>
+          <p className="guard-vault-proof">
+            <a href={vault.source} target="_blank" rel="noreferrer">
+              Read its verified code
+            </a>
+          </p>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 function VaultCard() {
+  const current = present(CHAIN_IDS.map((chainId) => currentVaultOn(chainId)))
+  const first = present(CHAIN_IDS.map((chainId) => firstVaultOn(chainId)))
+
   return (
     <Guard place={1}>
       <div className="guard-ui">
-        <p className="guard-label">Where gifts wait</p>
-        <ul className="guard-vaults">
-          {VAULTS.map((vault) => (
-            <li key={vault.chainId}>
-              <p className="guard-vault-name">
-                {vault.chain}
-                <span className="guard-vault-state" data-live={vault.live ? 'true' : 'false'}>
-                  {vault.live ? 'Live' : 'In testing'}
-                </span>
-              </p>
-              <p className="guard-vault-where">
-                {vault.network}
-                {' · '}
-                <a href={vault.explorer} target="_blank" rel="noreferrer">
-                  {shortAddress(vault.address)}
-                </a>
-              </p>
-              <p className="guard-vault-proof">
-                <a href={vault.source} target="_blank" rel="noreferrer">
-                  Read its verified code
-                </a>
-              </p>
-            </li>
-          ))}
-        </ul>
+        <p className="guard-label">New gifts wait here</p>
+        <VaultList vaults={current} />
+        <p className="guard-label guard-label-second">Gifts sent before 30 Nov 2026</p>
+        <VaultList vaults={first} />
       </div>
       <h3 className="guard-title">Moi cannot move your gift.</h3>
       <p className="guard-text">
@@ -111,8 +128,8 @@ function NoteCard() {
     let live = true
     const timer = window.setTimeout(async () => {
       const { sealNote } = await import('@moi/base/note')
-      const vault = VAULTS.find((entry) => entry.chain === 'Base')
-      if (vault === undefined) return
+      const vault = currentVaultOn(8453)
+      if (vault === null) return
       key.current ??= randomKey()
       try {
         const result = await sealNote(text, key.current, { chainId: vault.chainId, vault: vault.address })
