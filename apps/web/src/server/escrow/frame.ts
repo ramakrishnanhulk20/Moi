@@ -9,8 +9,10 @@ import { platformMeta, type PlatformMeta } from '../platform.ts'
 
 /** A handler's result, shaped as the escrow handlers return them. */
 export type EscrowOutcome = Readonly<{ kind: string; code?: unknown }>
-/** A result with the Set-Cookie lines its reply carries. */
-export type EscrowAnswer = Readonly<{ result: EscrowOutcome; setCookies: readonly string[] }>
+/** The statuses a handler may set itself: a job that ran but failed in part, and a part of its deps not built. */
+export type AnswerStatus = 500 | 503
+/** A result with the Set-Cookie lines its reply carries, and the status it goes out with when the handler sets one. */
+export type EscrowAnswer = Readonly<{ result: EscrowOutcome; setCookies: readonly string[]; status?: AnswerStatus }>
 export type Handled = EscrowOutcome | EscrowAnswer
 export type RouteContext = Readonly<{ request: Request; meta: PlatformMeta }>
 
@@ -87,23 +89,29 @@ function isAnswer(handled: Handled): handled is EscrowAnswer {
   return typeof handled === 'object' && handled !== null && !('kind' in handled) && 'result' in handled
 }
 
+/** A part of a route's deps that could not be built, answered exactly as the frame answers deps it cannot build. */
+export const UNAVAILABLE_ANSWER: EscrowAnswer = Object.freeze({ result: Object.freeze({ kind: 'refused', code: 'unavailable' }), setCookies: [], status: 503 })
+
 /**
  * The HTTP reply for a handler's result. A refusal goes out as `{ kind: 'refused', code }` with statusFor's status,
  * a prefixed code taking the status of its part after the colon unless the whole code has its own (statusOf),
  * and a code that does not have the shape of one of our fixed codes goes out as 'server_error', so no upstream text
- * can leave in a reply. Anything else goes out as 200 with its own fields, bigints as decimal text. Every Set-Cookie
- * line given is added. Replies are never cached.
+ * can leave in a reply. Anything else goes out as 200 with its own fields, bigints as decimal text. An answer that
+ * sets 500 or 503 goes out with that status instead; any other value it sets is ignored. Every Set-Cookie line given
+ * is added. Replies are never cached.
  */
 export function escrowReply(handled: Handled): Response {
-  const { result, setCookies } = isAnswer(handled) ? handled : { result: handled, setCookies: [] as readonly string[] }
+  const answer = isAnswer(handled) ? handled : { result: handled, setCookies: [] as readonly string[], status: undefined }
+  const { result, setCookies } = answer
+  const own = answer.status === 500 || answer.status === 503 ? answer.status : undefined
   if (typeof result !== 'object' || result === null || typeof result.kind !== 'string') return refused('server_error', 500, setCookies)
   if (result.kind === 'refused' || result.kind === 'refuse') {
     const code = isPublicCode(result.code) ? (result.code as string) : 'server_error'
-    return refused(code, statusOf(code), setCookies)
+    return refused(code, own ?? statusOf(code), setCookies)
   }
   const headers = new Headers(HEADERS)
   for (const line of setCookies) headers.append('set-cookie', line)
-  return new Response(toJson(result), { status: 200, headers })
+  return new Response(toJson(result), { status: own ?? 200, headers })
 }
 
 /**

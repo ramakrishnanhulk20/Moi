@@ -167,11 +167,14 @@ export function bnbAlarmReads(
 /**
  * GET /api/bnb/keeper, the daily job: runBnbEscrowKeeper for the version 3 vault, at most BNB_KEEPER_MAX_REFUNDS
  * refunds, then runPurchaseAlarm for it in BNB_ALARM_WINDOW_BLOCKS windows. The alarm runs even when the keeper
- * failed, because it is how a stolen approver key shows itself. Answers { kind: 'keeper', keeper, alarm }, a failure
- * of either named by its kind only.
+ * failed, because it is how a stolen approver key shows itself. Answers { kind: 'keeper', keeper, alarm, failed },
+ * a thrown failure named by its kind only. `failed` lists 'keeper' when the keeper threw, 'purchase_alarm' when the
+ * alarm threw or ended 'failed' at any step, and 'unlogged_purchase' when it found a purchase no logged ServerOk
+ * covers; any of them makes the reply a 500, so the platform's schedule shows the run as failed.
  */
 export async function handleBnbKeeper(deps: BnbKeeperDeps, _context: RouteContext): Promise<Handled> {
   const failure = (error: unknown) => (error instanceof Error ? error.name : 'unknown')
+  const failed: string[] = []
   let keeper: unknown
   try {
     keeper = await runBnbEscrowKeeper({
@@ -185,10 +188,11 @@ export async function handleBnbKeeper(deps: BnbKeeperDeps, _context: RouteContex
   } catch (error) {
     deps.log({ event: 'bnb_keeper_failed', name: failure(error) })
     keeper = { ran: false, reason: 'failed' }
+    failed.push('keeper')
   }
   let alarm: unknown
   try {
-    alarm = await runPurchaseAlarm({
+    const run = await runPurchaseAlarm({
       chainId: 56,
       vault: deps.vault,
       ...bnbAlarmReads(deps.logs, deps.history, deps.client, deps.vault),
@@ -196,10 +200,14 @@ export async function handleBnbKeeper(deps: BnbKeeperDeps, _context: RouteContex
       store: deps.store,
       signatureLog: deps.signatureLog,
     })
+    alarm = run
+    if (run.kind === 'failed') failed.push('purchase_alarm')
+    if (run.kind !== 'up_to_date' && run.unlogged.length > 0) failed.push('unlogged_purchase')
   } catch (error) {
     deps.log({ event: 'bnb_alarm_failed', name: failure(error) })
     alarm = { kind: 'failed', step: 'start' }
+    failed.push('purchase_alarm')
   }
-  const reply = { kind: 'keeper', keeper, alarm }
-  return reply
+  const reply = { kind: 'keeper', keeper, alarm, failed }
+  return failed.length === 0 ? reply : { result: reply, setCookies: [], status: 500 }
 }

@@ -13,7 +13,7 @@ import { parseAddress } from '@moi/escrow/registry'
 import { decideServerOk, type ServerOkChain, type ServerOkDeps } from '@moi/escrow/serverOk'
 import { keyProofDigest, moiDomain, normaliseSignature, recoverStrict, routeHash, serverOkDigest, termsHash, type GiftTerms } from '@moi/escrow/typedData'
 import { buySession, readBuySession } from './buySession.ts'
-import type { Handled, RouteContext } from './frame.ts'
+import { UNAVAILABLE_ANSWER, type Handled, type RouteContext } from './frame.ts'
 import type { SignatureLog } from './signatureLog.ts'
 
 // The three purchase routes of BNB Chain's version 3 vault. buy-challenge hands the browser a one-time payer proof
@@ -22,6 +22,8 @@ import type { SignatureLog } from './signatureLog.ts'
 // buy-relay sends a signed Permit2 purchase through the private RPC, only for a ServerOk Moi's own log holds. The
 // router bytes are kept on the server by their hash: buy-relay names the hash and the server loads the bytes, and
 // the only reply that carries them is the allowance batch, inside the buyAndGift call the payer's own wallet sends.
+// Each route takes null deps while the purchase settings are not set up (bnbDeps.ts BnbDeps.buy) and answers
+// 'unavailable' with 503, so the claims and hand-backs beside them never wait on those settings.
 
 const CHAIN_ID = 56
 /** How long the route bytes a quote names stay on the server for buy-relay (ruling 20): longer than the ServerOk's 300 seconds. */
@@ -34,6 +36,12 @@ export const RELAYER_LOCK_WAIT_MS = 15_000
  * it is refused at the quote. The allowance path is the payer's own send and keeps checkRoute's 16,384.
  */
 export const PERMIT2_ROUTE_MAX_BYTES = 8_192
+/**
+ * The oldest a quote's block may be by the server's clock, as on Base (S7 ruling 2). BNB Chain adds a block about every
+ * second or less, so an older one means the node has fallen behind. A ServerOk runs out 300 seconds after its quote's
+ * block, so this bound leaves at least four minutes to send it.
+ */
+export const QUOTE_BLOCK_MAX_AGE_SECONDS = 60n
 
 const MAX_SLOTS = 500
 const MAX_NOTE_BYTES = 512
@@ -209,7 +217,8 @@ function failed(deps: Pick<BnbBuyDeps, 'shared'>, error: unknown, trail: Trail):
  * and a payer that is an address other than zero ('bad_request'); issuePayerProof for that session ('bad_request',
  * 'store_unavailable'). Answers { kind: 'challenge', typedData } with the Set-Cookie line of a new session.
  */
-export async function handleBnbBuyChallenge(deps: BnbBuyDeps, body: unknown, context: RouteContext): Promise<Handled> {
+export async function handleBnbBuyChallenge(deps: BnbBuyDeps | null, body: unknown, context: RouteContext): Promise<Handled> {
+  if (deps === null) return UNAVAILABLE_ANSWER
   const trail: Trail = { onThrow: 'blocked_place', fields: {} }
   const setCookies: string[] = []
   let result: Readonly<{ kind: string; code?: string }>
@@ -307,7 +316,8 @@ function sameQuote(quote: VaultBuyQuote, want: Readonly<{ token: Address; amount
  * 6. the key proof recovers to terms.claimKey for this payer ('quote:bad_key_proof'), and the claim key was never used
  *    on the vault ('quote:key_used');
  * 7. quoteVaultBuy ('quote:<its code>'); on the Permit2 path, route bytes no longer than PERMIT2_ROUTE_MAX_BYTES
- *    ('quote:route_too_long'); and the bStock watch at the quote's block ('quote:token_under_review');
+ *    ('quote:route_too_long'); the quote's block at most QUOTE_BLOCK_MAX_AGE_SECONDS behind the server's clock
+ *    ('quote:stale_block'); and the bStock watch at the quote's block ('quote:token_under_review');
  * 8. decideServerOk with a ServerOkChain pinned to the quote's block ('approval:<its code>');
  * 9. checkRoute again on the same bytes against the deadline the ServerOk carries ('quote:route_refused');
  * 10. the route bytes stored by their hash for ROUTE_BYTES_TTL_SECONDS ('store_unavailable');
@@ -317,7 +327,8 @@ function sameQuote(quote: VaultBuyQuote, want: Readonly<{ token: Address; amount
  * minStockOut, stockOut, routeHash, termsHash, serverOk, then calls and gas, or typedData, nonce and permit2Allowance }.
  * A reply holds no route bytes except inside the batch's buyAndGift call, which the payer's own wallet must send.
  */
-export async function handleBnbBuyQuote(deps: BnbBuyDeps, body: unknown, context: RouteContext): Promise<Handled> {
+export async function handleBnbBuyQuote(deps: BnbBuyDeps | null, body: unknown, context: RouteContext): Promise<Handled> {
+  if (deps === null) return UNAVAILABLE_ANSWER
   const trail: Trail = { onThrow: 'blocked_place', fields: {} }
   let result: Readonly<{ kind: string; code?: string }>
   try {
@@ -362,6 +373,7 @@ async function quote(deps: BnbBuyDeps, body: unknown, { request, meta }: RouteCo
   if (path === 'permit2' && (q.routerCallData.length - 2) / 2 > PERMIT2_ROUTE_MAX_BYTES) return refusal(trail, 'quote:route_too_long')
   trail.fields.block = q.block.number.toString()
   trail.fields.routeHash = q.routeHash
+  if (deps.payerProof.serverClock() - q.block.timestamp > QUOTE_BLOCK_MAX_AGE_SECONDS) return refusal(trail, 'quote:stale_block')
   const watched = await deps.tokenWatch.checkToken(terms.token, { number: q.block.number, timestamp: q.block.timestamp })
   if (watched !== 'ok') return refusal(trail, TOKEN_CHECKS[watched] ?? 'quote:token_under_review', watched)
 
@@ -476,7 +488,8 @@ function parseRelayBody(deps: BnbBuyDeps, body: unknown): Omit<RelayBody, 'route
  * send lock within RELAYER_LOCK_WAIT_MS ('relayer_busy', 'store_unavailable'); then relayBuy, through the private RPC
  * only. Answers relayBuy's own result: { kind: 'sent', hash, blockNumber, bought, reused }, or its refusal code.
  */
-export async function handleBnbBuyRelay(deps: BnbBuyDeps, body: unknown, context: RouteContext): Promise<Handled> {
+export async function handleBnbBuyRelay(deps: BnbBuyDeps | null, body: unknown, context: RouteContext): Promise<Handled> {
+  if (deps === null) return UNAVAILABLE_ANSWER
   const trail: Trail = { onThrow: 'blocked_place', fields: {} }
   let result: Readonly<{ kind: string; code?: string }>
   try {

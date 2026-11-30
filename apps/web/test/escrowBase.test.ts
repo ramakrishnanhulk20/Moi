@@ -38,6 +38,7 @@ import { LAUNCH_STOCKS, type Stock } from '@moi/base/stocks'
 import { SCRIPTS, type Store, type StoreRedis } from '@moi/base/store'
 import { BASE_ALARM_FINAL_BLOCKS, BASE_ALARM_WINDOW_BLOCKS, runBaseAlarm, type BaseAlarmReader } from '../src/server/escrow/baseAlarm.ts'
 import { BUY_RELAY_WAIT_MS, QUOTE_BLOCK_MAX_AGE_SECONDS, baseBuyChallenge, baseBuyQuote, baseBuyRelay, type BaseBuyDeps } from '../src/server/escrow/baseBuy.ts'
+import { baseBuyPrice, priceCache, type BasePriceDeps } from '../src/server/escrow/basePrice.ts'
 import { baseServerOkChain, buildBaseEscrowDeps, type BaseEscrowConnectors, type BaseMainnetClient } from '../src/server/escrow/baseDeps.ts'
 import { readBaseVenue, type BaseVenueReader } from '../src/server/escrow/baseVenue.ts'
 import { EscrowBootError, escrowReply, type EscrowAnswer, type Handled, type RouteContext } from '../src/server/escrow/frame.ts'
@@ -296,6 +297,7 @@ const LOCK = Object.freeze({ stillHeld: async () => true, release: async () => t
 
 const payer = privateKeyToAccount(generatePrivateKey())
 const claimKey = privateKeyToAccount(generatePrivateKey())
+const IDENTITY_HASH_KEY = '0x1111111111111111111111111111111111111111111111111111111111111111'
 
 type Harness = Readonly<{
   deps: BaseBuyDeps
@@ -384,13 +386,13 @@ async function harness(over: HarnessOptions = {}): Promise<Harness> {
   }
   pinned.length = 0
   const deps: BaseBuyDeps = {
-    shared: { platformCountry: readPlatformCountry, clientAddress: clientAddressKeys, failureKind },
+    shared: { platformCountry: readPlatformCountry, clientAddress: clientAddressKeys, failureKind, identityHashKey: IDENTITY_HASH_KEY },
     limiters,
     adapter,
     payerProof: {
       payerProofStore: payerProofStore(store),
       verifyErc1271: async () => false,
-      identityHashKey: '0x1111111111111111111111111111111111111111111111111111111111111111',
+      identityHashKey: IDENTITY_HASH_KEY,
       serverClock: () => over.clock ?? QUOTE_TIME + 4n,
     },
     signatureLog: signatureLog(store),
@@ -768,6 +770,51 @@ describe('Base buy routes', () => {
     expect(h.relayed).toEqual([])
     // The same request from an allowed place goes on.
     expect((await baseBuyQuote(h.deps, body, contextFor(routeRequest('buy-quote', proof.cookie))) as { kind: string }).kind).toBe('order')
+  })
+})
+
+describe('Base log lines', () => {
+  it('no new log line carries a raw IP', async () => {
+    const h = await harness()
+    const priceLines: object[] = []
+    const priceDeps: BasePriceDeps = {
+      shared: h.deps.shared,
+      limiters: h.deps.limiters,
+      adapter: { chainId: 8453, vault: BASE_VAULT, rules: h.deps.adapter.rules },
+      latestBlock: async () => QUOTE_BLOCK,
+      quote: async (ask) => quoteAt(ask.token, ask.slots, ask.amountIn),
+      cache: priceCache(),
+      log: (line) => priceLines.push(line),
+    }
+    const priceBody = { chainId: 8453, vault: BASE_VAULT, token: NVDA.token, slots: 1, amountIn: AMOUNT_IN.toString() }
+    // Every Base purchase route and the price, from one IPv4 caller and one IPv6 caller.
+    const hashes: unknown[] = []
+    for (const ip of ['198.51.100.23', '2001:db8:abcd:12:1:2:3:4']) {
+      const at = (route: string, cookie?: string) => contextFor(routeRequest(route, cookie), FR, ip)
+      h.lines.length = 0
+      priceLines.length = 0
+      const challenge = (await baseBuyChallenge(h.deps, { chainId: 8453, vault: BASE_VAULT, payer: payer.address }, at('buy-challenge'))) as EscrowAnswer
+      const cookie = challenge.setCookies[0]?.split(';')[0] ?? ''
+      const typedData = (challenge.result as unknown as { typedData: Parameters<typeof payer.signTypedData>[0] & { message: { nonce: Hex } } }).typedData
+      const body = await quoteBody({ payerProof: { nonce: typedData.message.nonce, signature: await payer.signTypedData(typedData) } })
+      expect(((await baseBuyQuote(h.deps, body, at('buy-quote', cookie))) as { kind: string }).kind).toBe('order')
+      await baseBuyRelay(h.deps, {}, at('buy-relay'))
+      expect((await baseBuyPrice(priceDeps, priceBody, at('buy-price'))) as { kind: string }).toMatchObject({ kind: 'price' })
+
+      const lines = [...h.lines, ...priceLines] as Array<Record<string, unknown>>
+      expect(lines.map((line) => line.event)).toEqual(expect.arrayContaining(['buy_challenge', 'buy_order', 'buy_relay_refused', 'buy_price']))
+      const text = JSON.stringify(lines)
+      for (const raw of ['198.51.100', '2001:db8', 'clientKey']) expect(text, ip).not.toContain(raw)
+      // One keyed hash per caller, the same on every route line, so the lines still group by caller. The ServerOk
+      // decision's own line names no caller at all.
+      expect(lines.filter((line) => line.event === 'server_ok_signed').map((line) => Object.keys(line))).toEqual([expect.not.arrayContaining(['clientHash'])])
+      const own = new Set(lines.filter((line) => String(line.event).startsWith('buy_')).map((line) => line.clientHash))
+      expect(own.size, ip).toBe(1)
+      const [hash] = own
+      expect(hash).toMatch(/^[0-9a-f]{64}$/)
+      hashes.push(hash)
+    }
+    expect(hashes[0]).not.toBe(hashes[1])
   })
 })
 

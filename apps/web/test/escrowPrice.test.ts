@@ -78,7 +78,7 @@ const pass = {
   },
 }
 const limiters = { client: pass, clientAggregate: pass, clientIpv4Aggregate: pass, identity: pass, gift: pass, send: pass } as unknown as Limiters
-const shared = { platformCountry: readPlatformCountry, clientAddress: clientAddressKeys, failureKind }
+const shared = { platformCountry: readPlatformCountry, clientAddress: clientAddressKeys, failureKind, identityHashKey: keccak256(toHex('price test identity key')) }
 const lines: object[] = []
 const log = (line: object) => lines.push(line)
 

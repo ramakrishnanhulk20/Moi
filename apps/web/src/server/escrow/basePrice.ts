@@ -4,6 +4,7 @@ import { adapterFor, clientKeysOf, isPublicCode, loggableDetail, regionDecision 
 import { parseAddress } from '@moi/escrow/registry'
 import { quoteBuy, type BuyQuoteResult } from '@moi/base/escrow/buyQuote'
 import { checkLimits, type Limiters } from '@moi/base/ratelimit'
+import { clientLogHash } from './baseBuy.ts'
 import type { BaseEscrowDeps } from './baseDeps.ts'
 import type { Handled, RouteContext } from './frame.ts'
 
@@ -90,7 +91,7 @@ export function tokenOf(value: unknown): Address | undefined {
 type Ask = Readonly<{ vault: Address; token: Address; slots: number; amountIn: bigint; blockNumber: bigint }>
 
 export type BasePriceDeps = Readonly<{
-  shared: Pick<SharedServices, 'platformCountry' | 'clientAddress' | 'failureKind'>
+  shared: Pick<SharedServices, 'platformCountry' | 'clientAddress' | 'failureKind' | 'identityHashKey'>
   limiters: Limiters
   adapter: Pick<ChainAdapter, 'chainId' | 'vault' | 'rules'>
   /** Base's latest block number, read fresh. */
@@ -154,7 +155,7 @@ export async function baseBuyPrice(deps: BasePriceDeps, body: unknown, context: 
     event: result.kind === 'refused' ? 'buy_price_refused' : 'buy_price',
     code: result.kind === 'refused' ? String(result.code) : undefined,
     detail: trail.detail,
-    clientKey: trail.clientKey,
+    clientHash: clientLogHash(deps.shared.identityHashKey, trail.clientKey),
     blockNumber: trail.blockNumber?.toString(),
   }
   deps.log(Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)))

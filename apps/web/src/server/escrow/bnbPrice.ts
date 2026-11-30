@@ -8,7 +8,7 @@ import { parseAddress } from '@moi/escrow/registry'
 import { buyBoundsDecision } from '@moi/escrow/serverOk'
 import { amountOf, exactKeys, priceCache, slotsOf, tokenOf, type PriceCache } from './basePrice.ts'
 import type { BnbDeps } from './bnbDeps.ts'
-import type { Handled, RouteContext } from './frame.ts'
+import { UNAVAILABLE_ANSWER, type Handled, type RouteContext } from './frame.ts'
 
 // The BNB Chain price a sender sees while still typing (RAM 30 Nov): the price part of quoteVaultBuy, for the vault
 // itself, before any wallet opens. Binance's route bytes are read and thrown away, never stored, and no payer, payer
@@ -38,10 +38,11 @@ const bnbCache = priceCache<VaultBuyResult>()
 /**
  * The price route's deps from the version 3 BNB deps: the vault, its region rules, the limiters and quoteVaultBuy
  * only. The store, the approver, the relayer, the payer proof and the signature log are never handed on. One cache
- * per instance.
+ * per instance. Null while the purchase settings are not set up, since the price needs Binance's keys.
  */
-export function bnbPriceDeps(deps: BnbDeps, cache: PriceCache<VaultBuyResult> = bnbCache): BnbPriceDeps {
+export function bnbPriceDeps(deps: BnbDeps, cache: PriceCache<VaultBuyResult> = bnbCache): BnbPriceDeps | null {
   const { buy } = deps
+  if (buy === null) return null
   return Object.freeze({ vault: buy.vault, shared: buy.shared, limiters: buy.limiters, rules: buy.rules, quote: buy.quote, cache, log: buy.log })
 }
 
@@ -63,8 +64,10 @@ function refuse(trail: Trail, code: string, detail?: string): Outcome {
  * with an identical token and amount for PRICE_CACHE_MS because Binance is the costly call; the answer must be for
  * this token, amount and vault, with bytes built for the vault ('quote_refused'). Answers { kind: 'price', block,
  * stockOut, minStockOut, sharesPerSlotAtLeast }, the last being minStockOut / slots rounded down. Sets no cookie.
+ * Answers 'unavailable' with 503 for null deps (bnbPriceDeps).
  */
-export async function bnbBuyPrice(deps: BnbPriceDeps, body: unknown, context: RouteContext): Promise<Handled> {
+export async function bnbBuyPrice(deps: BnbPriceDeps | null, body: unknown, context: RouteContext): Promise<Handled> {
+  if (deps === null) return UNAVAILABLE_ANSWER
   const trail: Trail = { onThrow: 'price:blocked_place', fields: {} }
   let result: Outcome
   try {

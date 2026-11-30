@@ -7,8 +7,10 @@ import { parseAddress } from '@moi/escrow/registry'
 // Each version 3 vault has its own approver key (V3-C81), which signs its claim approvals and its ServerOks. Before
 // a chain's escrow routes serve anything, that key, the address its setting names, the deploy record and the vault's
 // approver() on chain must be one address (ruling 23), the vault's owner must be no key this server holds, and the
-// key must differ from every other key the server holds (V3-C67). A failure stops that chain's escrow routes only.
-// Every problem names settings and fixed text, never a value: these lines end up in logs.
+// key must differ from every other key the server holds (V3-C67). A key the server holds is any setting whose value
+// reads as a private key, whatever the setting is called, so a key added under a new name is never missed. A failure
+// stops that chain's escrow routes only. Every problem names settings and fixed text, never a value: these lines end
+// up in logs.
 
 export type EscrowChain = 'base' | 'bnb'
 
@@ -26,8 +28,9 @@ const CHAINS: Readonly<Record<EscrowChain, ChainSettings>> = {
 }
 
 /**
- * Every other private key setting the server can hold: chains/base/core/src/boot.ts's list, the BNB server's relayer
- * and deployer keys, and the two version 3 approver keys, each of which must differ from the other.
+ * The private key settings the server is known to hold: chains/base/core/src/boot.ts's list, the BNB server's relayer
+ * and deployer keys, and the two version 3 approver keys. Used for naming only: the checks below compare every setting
+ * whose value reads as a key, listed here or not.
  */
 export const HELD_KEY_SETTINGS = [
   'SEPOLIA_APPROVER_KEY',
@@ -62,6 +65,14 @@ function accountOf(value: unknown): PrivateKeyAccount | undefined {
   }
 }
 
+/**
+ * The account of a key setting written strictly, 0x and 64 hex, that is a usable secp256k1 key, through the one parser
+ * every key comparison here uses. Undefined for anything else, so a loader names the setting and never the value.
+ */
+export function strictKeyAccount(value: unknown): PrivateKeyAccount | undefined {
+  return typeof value === 'string' && STRICT_KEY.test(value) ? accountOf(value) : undefined
+}
+
 /** The vault, the record and the approver account for one chain's version 3 vault. */
 export type VaultApprover = Readonly<{
   chain: EscrowChain
@@ -84,7 +95,7 @@ export function loadVaultApprover(
   const settings = CHAINS[chain]
   const problems: string[] = []
   const rawKey = env[settings.key]
-  const account = typeof rawKey === 'string' && STRICT_KEY.test(rawKey) ? accountOf(rawKey) : undefined
+  const account = strictKeyAccount(rawKey)
   if (account === undefined) problems.push(`${settings.key} is ${rawKey === undefined || rawKey === '' ? 'missing' : 'malformed'}.`)
   const rawAddress = env[settings.address]
   const named = parseAddress(rawAddress)
@@ -98,23 +109,43 @@ export function loadVaultApprover(
   return { ok: true, approver: Object.freeze({ chain, chainId: settings.chainId, vault: record.address, account }) }
 }
 
+const PLAIN_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/
+
+// A setting's name as a problem may print it: a known key setting, or any plain name. A name that is not plain is
+// replaced by fixed text, so nothing odd from the environment reaches a log.
+function nameOf(name: string): string {
+  return (HELD_KEY_SETTINGS as readonly string[]).includes(name) || PLAIN_NAME.test(name) ? name : 'a setting with an unusual name'
+}
+
 /**
- * The settings in HELD_KEY_SETTINGS other than `own` that hold the same key as `own`, compared by the address each
- * key controls, so no key is ever printed or compared as text. Settings that are unset or not a usable key are
- * skipped; their own loaders refuse them.
+ * Every key the server holds: each setting in `env` whose value reads as a 32-byte private key (0x and 64 hex, or 64
+ * hex, in any letter case, and a usable secp256k1 key), with the address it controls. Covers every setting by value,
+ * not a list of names. Not covered: a key written in any other form (a seed phrase, a keystore file, base64), which
+ * no loader here reads as a key either.
+ */
+function heldKeys(env: Record<string, string | undefined>): ReadonlyArray<Readonly<{ name: string; address: Address }>> {
+  return Object.entries(env).flatMap(([name, value]) => {
+    const account = accountOf(value)
+    return account === undefined ? [] : [{ name, address: account.address }]
+  })
+}
+
+/**
+ * The settings other than `own` that hold the same key as `own`, found among every key the server holds (heldKeys)
+ * and compared by the address each key controls, so no key is ever printed or compared as text. Answers their names
+ * (nameOf). Empty when `own` is unset or not a usable key; its own loader refuses it.
  */
 export function sameKeyAs(own: (typeof HELD_KEY_SETTINGS)[number], env: Record<string, string | undefined>): readonly string[] {
   const mine = accountOf(env[own])
   if (mine === undefined) return []
-  return HELD_KEY_SETTINGS.filter((name) => name !== own && accountOf(env[name])?.address === mine.address)
+  return heldKeys(env)
+    .filter((held) => held.name !== own && held.address === mine.address)
+    .map((held) => nameOf(held.name))
 }
 
-/** The addresses of every usable key the server holds, for the owner check. */
+/** The addresses of every key the server holds (heldKeys), for the owner check. */
 function heldAddresses(env: Record<string, string | undefined>): readonly Address[] {
-  return HELD_KEY_SETTINGS.flatMap((name) => {
-    const account = accountOf(env[name])
-    return account === undefined ? [] : [account.address]
-  })
+  return heldKeys(env).map((held) => held.address)
 }
 
 /** The chain reads the boot check makes, through the chain's own vault reader at the latest block. */
@@ -124,7 +155,8 @@ export type VaultRoleReader = Readonly<{
   owner: (vault: Address) => Promise<unknown>
 }>
 
-async function withTimeout<T>(work: () => Promise<T>): Promise<T> {
+/** `work`, failing after APPROVER_CHECK_TIMEOUT_MS, as every start-up read does. */
+export async function withTimeout<T>(work: () => Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error('The check ran past its time limit.')), APPROVER_CHECK_TIMEOUT_MS)

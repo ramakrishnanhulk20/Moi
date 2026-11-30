@@ -18,7 +18,16 @@ import { minStockOutFloor } from '@moi/escrow/serverOk'
 import { keyProofTypedData, moiDomain, recoverStrict, serverOkDigest, serverOkTypedData, termsHash, type Purchase } from '@moi/escrow/typedData'
 import { toJson } from '../src/server/http.ts'
 import { buyAndGiftCallData } from '@moi/bnb/escrow/relayer'
-import { handleBnbBuyChallenge, handleBnbBuyQuote, handleBnbBuyRelay, PERMIT2_ROUTE_MAX_BYTES, routeBytesKey, ROUTE_BYTES_TTL_SECONDS, type BnbBuyDeps } from '../src/server/escrow/bnbBuy.ts'
+import {
+  handleBnbBuyChallenge,
+  handleBnbBuyQuote,
+  handleBnbBuyRelay,
+  PERMIT2_ROUTE_MAX_BYTES,
+  QUOTE_BLOCK_MAX_AGE_SECONDS,
+  routeBytesKey,
+  ROUTE_BYTES_TTL_SECONDS,
+  type BnbBuyDeps,
+} from '../src/server/escrow/bnbBuy.ts'
 import { bnbServerOkChain } from '../src/server/escrow/bnbDeps.ts'
 import { BNB_VENUE } from '../src/server/escrow/bnbVenue.ts'
 import type { Handled, RouteContext } from '../src/server/escrow/frame.ts'
@@ -91,7 +100,7 @@ class FakeRedis {
 
 type Calls = { limits: string[]; quotes: VaultBuyRequest[]; approverAt: bigint[]; simulations: number; relayed: unknown[] }
 
-function harness(over: Partial<{ block: typeof BLOCK; balance: bigint; route: Hex }> = {}) {
+function harness(over: Partial<{ block: typeof BLOCK; balance: bigint; route: Hex; clock: bigint }> = {}) {
   const block = over.block ?? BLOCK
   const route = over.route ?? ROUTE
   const routeHash = keccak256(route)
@@ -156,7 +165,7 @@ function harness(over: Partial<{ block: typeof BLOCK; balance: bigint; route: He
     limiters,
     shared,
     rules: bnbChainRules,
-    payerProof: { payerProofStore: payerProofStore(store), verifyErc1271: async () => false, identityHashKey: IDENTITY_KEY, serverClock: () => block.timestamp + 2n },
+    payerProof: { payerProofStore: payerProofStore(store), verifyErc1271: async () => false, identityHashKey: IDENTITY_KEY, serverClock: () => over.clock ?? block.timestamp + 2n },
     signatureLog: log,
     reader: { bscUsdBalance: async () => over.balance ?? 5n * AMOUNT_IN, keyUsed: async () => false, permit2Allowance: async () => 0n, permit2Nonce: async () => 42n },
     tokenWatch: { checkToken: async () => 'ok' },
@@ -294,6 +303,19 @@ describe('the BNB purchase routes', () => {
     expect(h.redis.strings.has(routeBytesKey(h.store, VAULT, ROUTE_HASH))).toBe(false)
     expect(h.calls.simulations).toBe(0)
     expect(h.lines).toContainEqual(expect.objectContaining({ event: 'bnb_buy_quote', code: 'quote:route_refused', detail: 'deadline_too_early' }))
+  })
+
+  it('a BNB quote older than 60 s refuses quote:stale_block', async () => {
+    expect(QUOTE_BLOCK_MAX_AGE_SECONDS).toBe(60n)
+    const late = harness({ clock: BLOCK.timestamp + 61n })
+    expect(await order(late, 'allowance')).toEqual({ kind: 'refused', code: 'quote:stale_block' })
+    // Refused before Moi signed or stored anything for it.
+    expect(late.calls.approverAt).toEqual([])
+    expect(await late.log.entriesFor(56, VAULT)).toEqual([])
+    expect(late.redis.strings.has(routeBytesKey(late.store, VAULT, ROUTE_HASH))).toBe(false)
+    expect(late.lines).toContainEqual(expect.objectContaining({ event: 'bnb_buy_quote', code: 'quote:stale_block', block: BLOCK.number.toString() }))
+    // A block exactly 60 seconds old is still recent enough.
+    expect(await order(harness({ clock: BLOCK.timestamp + 60n }), 'permit2')).toMatchObject({ kind: 'order', block: BLOCK.number })
   })
 
   it('buy-quote never returns the route bytes', async () => {

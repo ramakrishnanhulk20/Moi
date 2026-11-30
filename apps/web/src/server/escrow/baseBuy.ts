@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto'
 import { isAddressEqual, maxUint256, maxUint64, zeroAddress, type Address, type Hex } from 'viem'
 import type { ChainAdapter, ChainBlock, SharedServices } from '@moi/escrow/adapter'
 import { adapterFor, clientKeysOf, isPublicCode, loggableDetail, regionDecision } from '@moi/escrow/gate'
@@ -36,7 +37,7 @@ export type BaseBuyChain = Readonly<{
 }>
 
 export type BaseBuyDeps = Readonly<{
-  shared: Pick<SharedServices, 'platformCountry' | 'clientAddress' | 'failureKind'>
+  shared: Pick<SharedServices, 'platformCountry' | 'clientAddress' | 'failureKind' | 'identityHashKey'>
   limiters: Limiters
   adapter: Pick<ChainAdapter, 'chainId' | 'vault' | 'rules' | 'approverAccount' | 'tokenWatch'>
   payerProof: PayerProofDeps
@@ -60,6 +61,17 @@ export const BUY_RELAY_WAIT_MS = RELAYER_LOCK_WAIT_MS
 const MAX_SLOTS = 500
 const HEX32 = /^0x[0-9a-fA-F]{64}$/
 const SIGNATURE = /^0x[0-9a-fA-F]{130}$/
+
+/**
+ * The caller's rate-limit key (an IP address or prefix) as a log line may carry it: HMAC-SHA256 under the identity
+ * hashing key, the key the claim gate hashes identities with, of "client|" and the key, as 64 hex characters. One
+ * caller always gives one value, so the lines still group by caller, and nobody without the key can turn it back into
+ * an address. Undefined with no client key or a key that is not 32 bytes of hex, so the line simply leaves it out.
+ */
+export function clientLogHash(identityHashKey: string, clientKey: string | undefined): string | undefined {
+  if (clientKey === undefined || typeof identityHashKey !== 'string' || !HEX32.test(identityHashKey)) return undefined
+  return createHmac('sha256', Buffer.from(identityHashKey.slice(2), 'hex')).update(`client|${clientKey}`, 'utf8').digest('hex')
+}
 const DECIMAL = /^(0|[1-9][0-9]*)$/
 const POSITIVE = /^[1-9][0-9]*$/
 const HEX_BYTES = /^0x(?:[0-9a-fA-F]{2})*$/
@@ -172,7 +184,7 @@ async function settle(
     event: result.kind === 'refused' ? `buy_${route}_refused` : `buy_${result.kind}`,
     code: result.kind === 'refused' ? String(result.code) : undefined,
     detail: trail.detail,
-    clientKey: trail.clientKey,
+    clientHash: clientLogHash(deps.shared.identityHashKey, trail.clientKey),
     blockNumber: trail.blockNumber?.toString(),
     deadline: trail.deadline?.toString(),
     ...extra(),

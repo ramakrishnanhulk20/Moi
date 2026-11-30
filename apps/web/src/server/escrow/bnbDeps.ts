@@ -1,6 +1,6 @@
 import 'server-only'
-import type { Address } from 'viem'
-import { privateKeyToAccount } from 'viem/accounts'
+import { toHex, type Address } from 'viem'
+import type { PrivateKeyAccount } from 'viem/accounts'
 import { makeMainnetClient } from '@moi/base/chain'
 import { loadMainnetReadEnv, loadStoreEnv, type MainnetReadEnv, type StoreEnv } from '@moi/base/env'
 import { escrowSlotStore } from '@moi/base/escrow/slotStore'
@@ -8,6 +8,7 @@ import type { Store } from '@moi/base/store'
 import { checkWalletProof, issueWalletChallenge } from '@moi/base/walletProof'
 import { allowance, balanceOf, createBscClient, DEFAULT_BSC_RPC_URL, USDT } from '@moi/bnb/chain'
 import { EnvError, parseServerEnv, type ServerEnv } from '@moi/bnb/env'
+import { bStockGiftVaultAbi } from '@moi/bnb/escrow/abi'
 import { bnbEscrowAdapter } from '@moi/bnb/escrow/adapter'
 import { simulateBnbBuy, unusedPermit2Nonce } from '@moi/bnb/escrow/buyCalls'
 import { createPrivateRpc, PrivateRpcError, privateRpcUrlFrom } from '@moi/bnb/escrow/privateRpc'
@@ -22,52 +23,79 @@ import type { ChainAdapter, ChainBlock, ChainReads, WalletProof } from '@moi/esc
 import type { DeclineDeps } from '@moi/escrow/decline'
 import { loggableDetail, type GateDeps } from '@moi/escrow/gate'
 import type { PayerProofDeps } from '@moi/escrow/payerProof'
+import { loadBnbEscrowRecord, type BnbEscrowRecord } from '@moi/escrow/records'
 import { currentVault, parseAddress } from '@moi/escrow/registry'
 import type { SecondPrice, ServerOkChain, VenueReading } from '@moi/escrow/serverOk'
 import { PERMIT2 } from '@moi/escrow/typedData'
 import type { WalletChallengeDeps } from '@moi/escrow/walletChallenge'
 import { toJson } from '../http.ts'
-import { DEFAULT_BNB_LOGS_RPC } from '../proofCount.ts'
-import { checkVaultApprover } from './approverKeys.ts'
+import { checkVaultApprover, strictKeyAccount, withTimeout } from './approverKeys.ts'
 import type { BnbKeeperDeps } from './bnbAlarm.ts'
 import type { BnbBuyDeps, BnbBuyReader } from './bnbBuy.ts'
 import { bnbVenueReading } from './bnbVenue.ts'
 import { makeErc1271Verifier } from './erc1271.ts'
 import { EscrowBootError, lazyDeps, type LazyDeps } from './frame.ts'
 import { payerProofStore } from './payerProofStore.ts'
+import { FIRST_GIFT_ID } from './purchaseAlarm.ts'
 import { escrowServices, type EscrowServices } from './services.ts'
 import { signatureLog } from './signatureLog.ts'
 import { venueReviews } from './venueReview.ts'
 
 // Everything BNB Chain's version 3 routes use, built once per server instance on the first request and kept
 // (frame.ts lazyDeps). Nothing serves until the approver key, its setting, the deploy record and the vault's
-// approver() agree, the store answers and the history node is on BNB Chain; a failure stops these routes only, and
-// the old BNB routes under the catch-all never see it. Every client handed to @moi/bnb is made by @moi/bnb's own
-// createBscClient, because that package tells reverts and missing receipts apart by its own copy of viem's error
-// classes, and an error from another copy would read as an outage.
+// approver() agree, the store answers, and the history and logs nodes prove they answer what Moi reads from them; a
+// failure stops these routes only, and the old BNB routes under the catch-all never see it. The purchase part is built
+// on top of the exits and needs settings they never read, so a gift can still be claimed, handed back or refunded
+// while purchases are not set up. Every client handed to @moi/bnb is made by @moi/bnb's own createBscClient, because
+// that package tells reverts and missing receipts apart by its own copy of viem's error classes, and an error from
+// another copy would read as an outage.
 
-/** The setting that names a BNB node keeping old state and logs, for each gift's value at creation (ruling 10). */
-export const DEFAULT_BNB_HISTORY_RPC = 'https://bsc-mainnet.public.blastapi.io'
+/**
+ * Blocks from the version 3 vault's deploy block that each BNB node must answer eth_getLogs over at start-up. They hold
+ * the vault's deploy transaction and nothing else of the vault's, so the right answer is known before asking.
+ */
+export const BNB_NODE_PROOF_BLOCKS = 5_000n
+/**
+ * The vault's own logs in its deploy transaction's receipt on the official BSC node (read 30 November 2026). A node that
+ * answers fewer over BNB_NODE_PROOF_BLOCKS is dropping old logs without saying so, and each gift's value and the
+ * purchase alarm read logs from these nodes.
+ */
+export const BNB_DEPLOY_RECEIPT_LOGS = 11
 /** The version 3 relayer's day cap in wei unless BNB_ESCROW_RELAYER_DAILY_CAP_WEI names another: 0.01 BNB (ruling 11). */
 export const DEFAULT_BNB_ESCROW_DAILY_CAP_WEI = 10_000_000_000_000_000n
+/**
+ * The relayer's gas price ceiling in wei unless MOI_RELAYER_MAX_GAS_PRICE_WEI names another: 3 gwei, the default
+ * @moi/bnb's parseServerEnv gives, which escrowBnbDeps.test.ts holds this equal to.
+ */
+export const DEFAULT_BNB_RELAYER_MAX_GAS_PRICE_WEI = 3_000_000_000n
 
 type Env = Readonly<Record<string, string | undefined>>
 type BscClient = ReturnType<typeof createBscClient>
 
-/** Every BNB version 3 route's deps: the handlers' own deps, and the pieces the operator scripts and tests reach. */
-export type BnbDeps = Readonly<{
+/**
+ * What the exits run on (claims, hand-backs, wallet challenges and the daily keeper), and what the purchase part is
+ * built on, with no purchase setting read: no BNB_PRIVATE_RPC, OC_API_KEY, OC_SECRET_KEY or Base feed node.
+ */
+export type BnbExitDeps = Readonly<{
   vault: Address
   approver: Address
   services: EscrowServices
   client: BscClient
   adapter: ChainAdapter
   relayer: EscrowRelayer
+  /** Whether the relayer holds BNB_PRIVATE_RPC, the only way it sends a purchase. */
+  relaysPurchases: boolean
   gate: GateDeps
   decline: DeclineDeps
   challenge: WalletChallengeDeps
-  buy: BnbBuyDeps
   keeper: BnbKeeperDeps
 }>
+
+/**
+ * Every BNB version 3 route's deps. `buy` is null while the purchase settings are missing or malformed: the purchase
+ * routes then answer 'unavailable' with 503, as for deps that could not be built, and every exit still serves.
+ */
+export type BnbDeps = BnbExitDeps & Readonly<{ buy: BnbBuyDeps | null }>
 
 /** What the stock list needs, and nothing more, so a price can show where the purchase settings are not set up. */
 export type BnbReadDeps = Readonly<{ vault: Address; client: BscClient; api: Web3Api }>
@@ -80,17 +108,22 @@ export type BnbBootParts = Readonly<{
   logs?: BscClient
   feedClient?: RouteQuoteDeps['feedClient']
   kv?: KvStore
+  /** The version 3 deploy record the approver and node checks hold the chain to. */
+  record?: BnbEscrowRecord
 }>
 
-type Settings = Readonly<{
-  server: ServerEnv
-  privateRpcUrl: string
+type ExitSettings = Readonly<{
+  relayerAccount: PrivateKeyAccount
+  bscRpc: string
+  maxGasPriceWei: bigint
+  privateRpcUrl: string | null
   historyRpc: string
   logsRpc: string
   dailyCapWei: bigint
-  feed: MainnetReadEnv
   store: StoreEnv
 }>
+
+type BuySettings = Readonly<{ server: ServerEnv; feed: MainnetReadEnv }>
 
 const WEI = /^[1-9][0-9]{0,30}$/
 const PING_SCRIPT = "return redis.call('PING')"
@@ -114,38 +147,81 @@ function httpsSetting(env: Env, name: string, fallback: string, problems: string
   return fallback
 }
 
-// Every message here names settings and fixed text only; the loaders this calls write theirs the same way.
-function readSettings(env: Env, problems: string[]): Settings | undefined {
+// A node setting with no default: a public node that drops old logs or state answers as if there were none.
+function requiredHttps(env: Env, name: string, why: string, problems: string[]): string | undefined {
+  const value = set(env[name])
+  if (value === undefined) {
+    problems.push(`${name} is missing, and ${why}`)
+    return undefined
+  }
+  try {
+    if (new URL(value).protocol === 'https:') return value
+  } catch {
+    // Reported below with the setting's name only.
+  }
+  problems.push(`${name} must be an https URL.`)
+  return undefined
+}
+
+function weiSetting(env: Env, name: string, fallback: bigint, problems: string[]): bigint {
+  const text = set(env[name])
+  if (text === undefined) return fallback
+  if (WEI.test(text)) return BigInt(text)
+  problems.push(`${name} must be a whole number of wei above zero.`)
+  return fallback
+}
+
+function loadWith<T>(env: Env, loader: (source: Record<string, string | undefined>) => T, problems: string[]): T | undefined {
+  try {
+    return loader({ ...env })
+  } catch (error) {
+    problems.push(error instanceof Error ? error.message : 'A settings loader failed.')
+    return undefined
+  }
+}
+
+// Every message here names settings and fixed text only; the loaders this calls write theirs the same way. The rules
+// for RELAYER_PRIVATE_KEY, BSC_RPC_URL and MOI_RELAYER_MAX_GAS_PRICE_WEI are parseServerEnv's, which the exits do not
+// call because it also requires the purchase settings.
+function readExitSettings(env: Env, problems: string[]): ExitSettings | undefined {
+  const relayerAccount = strictKeyAccount(env.RELAYER_PRIVATE_KEY)
+  if (relayerAccount === undefined) problems.push(`RELAYER_PRIVATE_KEY is ${set(env.RELAYER_PRIVATE_KEY) === undefined ? 'missing' : 'malformed'}.`)
+  const bscRpc = httpsSetting(env, 'BSC_RPC_URL', DEFAULT_BSC_RPC_URL, problems)
+  const maxGasPriceWei = weiSetting(env, 'MOI_RELAYER_MAX_GAS_PRICE_WEI', DEFAULT_BNB_RELAYER_MAX_GAS_PRICE_WEI, problems)
+  const dailyCapWei = weiSetting(env, 'BNB_ESCROW_RELAYER_DAILY_CAP_WEI', DEFAULT_BNB_ESCROW_DAILY_CAP_WEI, problems)
+  const historyRpc = requiredHttps(env, 'BNB_HISTORY_RPC', "each gift's value and the purchase alarm's gift counter are read from it.", problems)
+  const logsRpc = requiredHttps(env, 'BNB_LOGS_RPC', "the purchase alarm reads the vault's events from it.", problems)
+  // The exits send nothing privately, but a relayer holding the private RPC can tell whether a purchase stuck at one of
+  // the shared wallet's nonces may still land, so a claim need not wait out that purchase's deadline. A value that
+  // does not read is left out here; the purchase settings refuse it by name.
+  let privateRpcUrl: string | null
+  try {
+    privateRpcUrl = privateRpcUrlFrom(env)
+  } catch {
+    privateRpcUrl = null
+  }
+  const store = loadWith(env, loadStoreEnv, problems)
+  if (relayerAccount === undefined || historyRpc === undefined || logsRpc === undefined || store === undefined) return undefined
+  return { relayerAccount, bscRpc, maxGasPriceWei, privateRpcUrl, historyRpc, logsRpc, dailyCapWei, store }
+}
+
+// The settings only a purchase needs: Binance's Web3 API keys (with the rest of parseServerEnv's server settings, as
+// before the split), the private RPC every purchase goes out through, and the Base node the second price is read from.
+function readBuySettings(env: Env, problems: string[]): BuySettings | undefined {
   let server: ServerEnv | undefined
   try {
     server = parseServerEnv({ ...env })
   } catch (error) {
     problems.push(error instanceof EnvError ? error.message : 'The BNB server settings could not be read.')
   }
-  let privateRpcUrl: string | null = null
   try {
-    privateRpcUrl = privateRpcUrlFrom(env)
-    if (privateRpcUrl === null) problems.push('BNB_PRIVATE_RPC is missing, and a BNB purchase is sent only through the private RPC.')
+    if (privateRpcUrlFrom(env) === null) problems.push('BNB_PRIVATE_RPC is missing, and a BNB purchase is sent only through the private RPC.')
   } catch (error) {
     problems.push(error instanceof PrivateRpcError ? error.message : 'BNB_PRIVATE_RPC could not be read.')
   }
-  const historyRpc = httpsSetting(env, 'BNB_HISTORY_RPC', DEFAULT_BNB_HISTORY_RPC, problems)
-  const logsRpc = httpsSetting(env, 'BNB_LOGS_RPC', DEFAULT_BNB_LOGS_RPC, problems)
-  const capText = set(env.BNB_ESCROW_RELAYER_DAILY_CAP_WEI)
-  if (capText !== undefined && !WEI.test(capText)) problems.push('BNB_ESCROW_RELAYER_DAILY_CAP_WEI must be a whole number of wei above zero.')
-  const dailyCapWei = capText !== undefined && WEI.test(capText) ? BigInt(capText) : DEFAULT_BNB_ESCROW_DAILY_CAP_WEI
-  const load = <T>(loader: (source: Record<string, string | undefined>) => T): T | undefined => {
-    try {
-      return loader({ ...env })
-    } catch (error) {
-      problems.push(error instanceof Error ? error.message : 'A settings loader failed.')
-      return undefined
-    }
-  }
-  const feed = load(loadMainnetReadEnv)
-  const store = load(loadStoreEnv)
-  if (server === undefined || privateRpcUrl === null || feed === undefined || store === undefined) return undefined
-  return { server, privateRpcUrl, historyRpc, logsRpc, dailyCapWei, feed, store }
+  const feed = loadWith(env, loadMainnetReadEnv, problems)
+  if (problems.length > 0 || server === undefined || feed === undefined) return undefined
+  return { server, feed }
 }
 
 /**
@@ -235,14 +311,6 @@ export function bnbBuyReader(client: BscClient, vault: Address): BnbBuyReader {
   })
 }
 
-async function chainIdOf(client: Pick<BscClient, 'getChainId'>): Promise<number | null> {
-  try {
-    return await client.getChainId()
-  } catch {
-    return null
-  }
-}
-
 async function pings(store: Store): Promise<boolean> {
   try {
     return (await store.redis.eval(PING_SCRIPT, [], [])) === 'PONG'
@@ -251,22 +319,80 @@ async function pings(store: Store): Promise<boolean> {
   }
 }
 
+/** The reads the start-up proof makes of a history or logs node. */
+export type ProvenNode = Pick<BscClient, 'getChainId' | 'request' | 'readContract'>
+
+async function passes(check: () => Promise<boolean>): Promise<boolean> {
+  try {
+    return await check()
+  } catch {
+    return false
+  }
+}
+
+// The answer is held like input: exactly BNB_DEPLOY_RECEIPT_LOGS logs, each the vault's own, from its deploy
+// transaction, and none marked removed. A list that is merely not empty can still be missing logs.
+async function answersDeployLogs(node: Pick<BscClient, 'request'>, vault: Address, deploy: BnbEscrowRecord): Promise<boolean> {
+  const fromBlock = toHex(deploy.block)
+  const toBlock = toHex(deploy.block + BNB_NODE_PROOF_BLOCKS - 1n)
+  const raw: unknown = await withTimeout(() => node.request({ method: 'eth_getLogs', params: [{ address: vault, fromBlock, toBlock }] }))
+  if (!Array.isArray(raw) || raw.length !== BNB_DEPLOY_RECEIPT_LOGS) return false
+  return raw.every((entry: unknown) => {
+    const log = (typeof entry === 'object' && entry !== null ? entry : {}) as Readonly<{ address?: unknown; transactionHash?: unknown; removed?: unknown }>
+    return (
+      typeof log.address === 'string' &&
+      log.address.toLowerCase() === vault.toLowerCase() &&
+      typeof log.transactionHash === 'string' &&
+      log.transactionHash.toLowerCase() === deploy.deployTx &&
+      log.removed !== true
+    )
+  })
+}
+
 /**
- * Builds BnbDeps from `env`. First, with no request: the BNB server settings (parseServerEnv: OC_API_KEY,
- * OC_SECRET_KEY, RELAYER_PRIVATE_KEY, MOI_VAULT_ADDRESS, BSC_RPC_URL and the relayer gas ceiling), BNB_PRIVATE_RPC
- * (required: a purchase goes out only through it), BNB_HISTORY_RPC and BNB_LOGS_RPC (https, with their defaults),
- * BNB_ESCROW_RELAYER_DAILY_CAP_WEI (default 0.01 BNB), the Base feed node and the store settings, and the shared
- * services. Then, together: checkVaultApprover('bnb', ...) on the BSC node, the history node's chain id, and a store
- * PING. Throws one EscrowBootError naming every problem found at the first stage that had any, never a value. Then
- * builds the adapter, the relayer with the private RPC and the day cap, and each handler's deps. Makes no request
- * beyond those four checks.
+ * What the node `setting` names failed of the start-up proof, as fixed text naming the setting, never its value: it
+ * reports BNB Chain; it answers eth_getLogs over the vault's first BNB_NODE_PROOF_BLOCKS blocks with exactly its deploy
+ * transaction's BNB_DEPLOY_RECEIPT_LOGS logs; and, with `oldState`, it answers the vault's nextGiftId at the deploy
+ * block as FIRST_GIFT_ID, which only a node keeping old state can. Each read fails after APPROVER_CHECK_TIMEOUT_MS.
  */
-export async function buildBnbDeps(env: Env = process.env, parts: BnbBootParts = {}): Promise<BnbDeps> {
+export async function nodeProblems(
+  setting: 'BNB_HISTORY_RPC' | 'BNB_LOGS_RPC',
+  node: ProvenNode,
+  vault: Address,
+  deploy: BnbEscrowRecord,
+  oldState: boolean,
+): Promise<string[]> {
+  if (!(await passes(async () => (await withTimeout(() => node.getChainId())) === 56))) return [`The ${setting} node did not answer for BNB Chain (56).`]
+  const counterAtDeploy = () => node.readContract({ address: vault, abi: bStockGiftVaultAbi, functionName: 'nextGiftId', blockNumber: deploy.block })
+  const [logs, counter] = await Promise.all([
+    passes(() => answersDeployLogs(node, vault, deploy)),
+    oldState ? passes(async () => (await withTimeout(counterAtDeploy)) === FIRST_GIFT_ID) : Promise.resolve(true),
+  ])
+  const problems: string[] = []
+  if (!counter) problems.push(`The ${setting} node did not answer nextGiftId ${FIRST_GIFT_ID} at the vault's deploy block, so it does not keep old state.`)
+  if (!logs) {
+    problems.push(`The ${setting} node did not answer eth_getLogs over the vault's first ${BNB_NODE_PROOF_BLOCKS} blocks with its deploy transaction's ${BNB_DEPLOY_RECEIPT_LOGS} logs.`)
+  }
+  return problems
+}
+
+/**
+ * Builds the exits' deps from `env`. First, with no request: RELAYER_PRIVATE_KEY, BSC_RPC_URL (the public node by
+ * default) and MOI_RELAYER_MAX_GAS_PRICE_WEI (3 gwei by default) under parseServerEnv's rules, BNB_HISTORY_RPC and
+ * BNB_LOGS_RPC (required, https, no default), BNB_ESCROW_RELAYER_DAILY_CAP_WEI (0.01 BNB by default), the store settings,
+ * and the shared services; BNB_PRIVATE_RPC is taken when it reads and left out when it does not. Then, together:
+ * checkVaultApprover('bnb', ...) on the BSC node, nodeProblems for the history node (its chain, the deploy window's
+ * logs and the counter at the deploy block) and for the logs node (its chain and the deploy window's logs), and a store
+ * PING. Throws one EscrowBootError naming every problem found at the first stage that had any, never a value. Then
+ * builds the relayer with the day cap, the adapter, and the claim, decline, wallet challenge and keeper deps. Never
+ * reads OC_API_KEY, OC_SECRET_KEY or the Base feed node, and makes no request beyond those checks.
+ */
+export async function buildBnbExitDeps(env: Env = process.env, parts: BnbBootParts = {}): Promise<BnbExitDeps> {
   const problems: string[] = []
   const record = currentVault(56)
   if (record === null || record.generation !== 'v3') throw new EscrowBootError(['The registry lists no version 3 vault on BNB Chain.'])
   const vault = record.address
-  const settings = readSettings(env, problems)
+  const settings = readExitSettings(env, problems)
   let services: EscrowServices | undefined
   try {
     services = parts.services ?? escrowServices(env)
@@ -275,10 +401,9 @@ export async function buildBnbDeps(env: Env = process.env, parts: BnbBootParts =
   }
   if (problems.length > 0 || settings === undefined || services === undefined) throw new EscrowBootError(problems)
 
-  const client = parts.client ?? createBscClient(settings.server.BSC_RPC_URL)
+  const client = parts.client ?? createBscClient(settings.bscRpc)
   const history = parts.history ?? createBscClient(settings.historyRpc)
   const logs = parts.logs ?? createBscClient(settings.logsRpc)
-  const feedClient = parts.feedClient ?? (makeMainnetClient(settings.feed) as unknown as RouteQuoteDeps['feedClient'])
   let kv: KvStore
   try {
     kv = parts.kv ?? createUpstashStore({ url: settings.store.UPSTASH_REDIS_REST_URL, token: settings.store.UPSTASH_REDIS_REST_TOKEN })
@@ -291,23 +416,29 @@ export async function buildBnbDeps(env: Env = process.env, parts: BnbBootParts =
     approver: (at: Address) => escrowVault(client, at).approver(),
     owner: (at: Address) => escrowVault(client, at).owner(),
   }
-  const [approverCheck, historyChain, storeAnswers] = await Promise.all([checkVaultApprover('bnb', roles, env), chainIdOf(history), pings(services.store)])
+  const deploy = parts.record ?? loadBnbEscrowRecord()
+  const [approverCheck, historyProblems, logsProblems, storeAnswers] = await Promise.all([
+    checkVaultApprover('bnb', roles, env, deploy),
+    nodeProblems('BNB_HISTORY_RPC', history, vault, deploy, true),
+    nodeProblems('BNB_LOGS_RPC', logs, vault, deploy, false),
+    pings(services.store),
+  ])
   if (!approverCheck.ok) problems.push(...approverCheck.problems)
-  if (historyChain !== 56) problems.push('The BNB_HISTORY_RPC node did not answer for BNB Chain (56).')
+  problems.push(...historyProblems, ...logsProblems)
   if (!storeAnswers) problems.push('The store did not answer a ping.')
   if (problems.length > 0 || !approverCheck.ok) throw new EscrowBootError(problems)
   const approverAccount = approverCheck.approver.account
   const { store, shared } = services
 
   const relayer = createEscrowRelayer({
-    account: privateKeyToAccount(settings.server.RELAYER_PRIVATE_KEY),
+    account: settings.relayerAccount,
     client,
     // viem's sendRawTransaction on a public client never retries, so one send is one broadcast.
     walletClient: client,
-    privateRpc: createPrivateRpc(settings.privateRpcUrl),
+    privateRpc: settings.privateRpcUrl === null ? null : createPrivateRpc(settings.privateRpcUrl),
     vault,
     store: kv,
-    maxGasPriceWei: settings.server.MOI_RELAYER_MAX_GAS_PRICE_WEI,
+    maxGasPriceWei: settings.maxGasPriceWei,
     dailyCapWei: settings.dailyCapWei,
     slotValue: bnbValueAtCreation({ history, vault }),
     log,
@@ -343,38 +474,6 @@ export async function buildBnbDeps(env: Env = process.env, parts: BnbBootParts =
   })
   built = adapter
 
-  const payerProof: PayerProofDeps = Object.freeze({
-    payerProofStore: payerProofStore(store),
-    verifyErc1271: makeErc1271Verifier(56, client),
-    identityHashKey: services.identityHashKey,
-    serverClock: services.serverClock,
-  })
-  const venue = bnbVenueReading(client, venueReviews(store))
-  const api = createWeb3Api({ apiKey: settings.server.OC_API_KEY, secretKey: settings.server.OC_SECRET_KEY })
-  const sigLog = signatureLog(store)
-
-  const buy: BnbBuyDeps = Object.freeze({
-    vault,
-    store,
-    limiters: services.limiters,
-    shared,
-    rules: adapter.rules,
-    payerProof,
-    signatureLog: sigLog,
-    reader: bnbBuyReader(client, vault),
-    tokenWatch: adapter.tokenWatch,
-    approver: approverAccount.address,
-    quote: (request) => quoteVaultBuy(request, { api, client, feedClient }),
-    serverOkChain: bnbServerOkChain({
-      adapter,
-      readSecondPrice: (token, block) => readBnbSecondPrice({ client, feedClient }, token, block),
-      readVenue: (block) => venue(block.number),
-    }),
-    simulate: (batch) => simulateBnbBuy({ client, batch, log: (detail) => log({ event: 'bnb_buy_simulation', detail: loggableDetail(detail) }) }),
-    relayer,
-    log,
-  })
-
   return Object.freeze({
     vault,
     approver: approverAccount.address,
@@ -382,6 +481,7 @@ export async function buildBnbDeps(env: Env = process.env, parts: BnbBootParts =
     client,
     adapter,
     relayer,
+    relaysPurchases: settings.privateRpcUrl !== null,
     gate: { ...shared, adapters: [adapter], log },
     decline: { limits: shared.limits, clientAddress: shared.clientAddress, failureKind: shared.failureKind, adapters: [adapter], log },
     challenge: {
@@ -393,9 +493,72 @@ export async function buildBnbDeps(env: Env = process.env, parts: BnbBootParts =
       adapters: [adapter],
       log,
     },
-    buy,
-    keeper: Object.freeze({ vault, client, history, logs, relayer, store, signatureLog: sigLog, log }),
+    keeper: Object.freeze({ vault, client, history, logs, relayer, store, signatureLog: signatureLog(store), log }),
   })
+}
+
+/**
+ * The purchase routes' deps on top of `exit`, from `env`, with no request: the BNB server settings (parseServerEnv:
+ * OC_API_KEY, OC_SECRET_KEY, RELAYER_PRIVATE_KEY, MOI_VAULT_ADDRESS, BSC_RPC_URL and the relayer gas ceiling),
+ * BNB_PRIVATE_RPC (required: a purchase goes out only through it, and the exits' relayer must hold it) and the Base
+ * feed node. Throws one EscrowBootError naming every problem, never a value. The relayer, adapter, store and services
+ * are the exits' own, so a purchase and a claim share one relayer and one send lock.
+ */
+export function buildBnbBuyDeps(exit: BnbExitDeps, env: Env = process.env, parts: Pick<BnbBootParts, 'feedClient'> = {}): BnbBuyDeps {
+  const problems: string[] = []
+  const settings = readBuySettings(env, problems)
+  if (settings !== undefined && !exit.relaysPurchases) problems.push('BNB_PRIVATE_RPC is not the setting the relayer was built with.')
+  if (problems.length > 0 || settings === undefined) throw new EscrowBootError(problems)
+
+  const { vault, client, adapter, relayer, services } = exit
+  const { store, shared } = services
+  const feedClient = parts.feedClient ?? (makeMainnetClient(settings.feed) as unknown as RouteQuoteDeps['feedClient'])
+  const api = createWeb3Api({ apiKey: settings.server.OC_API_KEY, secretKey: settings.server.OC_SECRET_KEY })
+  const payerProof: PayerProofDeps = Object.freeze({
+    payerProofStore: payerProofStore(store),
+    verifyErc1271: makeErc1271Verifier(56, client),
+    identityHashKey: services.identityHashKey,
+    serverClock: services.serverClock,
+  })
+  const venue = bnbVenueReading(client, venueReviews(store))
+
+  return Object.freeze({
+    vault,
+    store,
+    limiters: services.limiters,
+    shared,
+    rules: adapter.rules,
+    payerProof,
+    signatureLog: signatureLog(store),
+    reader: bnbBuyReader(client, vault),
+    tokenWatch: adapter.tokenWatch,
+    approver: exit.approver,
+    quote: (request) => quoteVaultBuy(request, { api, client, feedClient }),
+    serverOkChain: bnbServerOkChain({
+      adapter,
+      readSecondPrice: (token, block) => readBnbSecondPrice({ client, feedClient }, token, block),
+      readVenue: (block) => venue(block.number),
+    }),
+    simulate: (batch) => simulateBnbBuy({ client, batch, log: (detail) => log({ event: 'bnb_buy_simulation', detail: loggableDetail(detail) }) }),
+    relayer,
+    log,
+  })
+}
+
+/**
+ * BnbDeps from `env`: buildBnbExitDeps, which throws as it does, then buildBnbBuyDeps on top. When the purchase part
+ * cannot be built, `buy` is null and its problems go to the log once, as one escrow_deps_failed line for 'bnb-buy'
+ * naming settings only; its settings cannot change while the instance lives, so it is not tried again.
+ */
+export async function buildBnbDeps(env: Env = process.env, parts: BnbBootParts = {}): Promise<BnbDeps> {
+  const exit = await buildBnbExitDeps(env, parts)
+  let buy: BnbBuyDeps | null = null
+  try {
+    buy = buildBnbBuyDeps(exit, env, parts)
+  } catch (error) {
+    log({ event: 'escrow_deps_failed', route: 'bnb-buy', ...(error instanceof EscrowBootError ? { problems: error.problems } : { name: error instanceof Error ? error.name : 'unknown' }) })
+  }
+  return Object.freeze({ ...exit, buy })
 }
 
 /**

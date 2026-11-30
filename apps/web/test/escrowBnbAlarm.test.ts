@@ -4,17 +4,32 @@
 // or with a purchase's GiftCreated but not its GiftBought; a fake history node answers the vault's gift counter; a fake
 // BSC node answers each transaction's receipt; a fake store runs a copy of the cursor and signature log scripts. So
 // this proves which blocks the alarm reads, that a purchase found in a receipt is held to the log, and that an answer
-// missing a gift or a receipt stops the run; boot-live.mjs reads the real nodes.
+// missing a gift or a receipt stops the run; boot-live.mjs reads the real nodes. The refund keeper the daily job runs
+// first is a stand-in here; its suite is chains/bnb/core.
 import { encodeAbiParameters, encodeEventTopics, getAddress, keccak256, toHex, zeroAddress, type AbiParameter, type Address, type Hex } from 'viem'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SCRIPTS, type Store, type StoreRedis } from '@moi/base/store'
 import { bStockGiftVaultAbi } from '@moi/bnb/escrow/abi'
 import { currentVault } from '@moi/escrow/registry'
-import { ALARM_CONFIRMATIONS, BNB_ALARM_WINDOW_BLOCKS, bnbAlarmReads, type AlarmCounterReader, type AlarmLogReader, type AlarmReceiptReader } from '../src/server/escrow/bnbAlarm.ts'
+import {
+  ALARM_CONFIRMATIONS,
+  BNB_ALARM_WINDOW_BLOCKS,
+  bnbAlarmReads,
+  handleBnbKeeper,
+  type AlarmCounterReader,
+  type AlarmLogReader,
+  type AlarmReceiptReader,
+  type BnbKeeperDeps,
+} from '../src/server/escrow/bnbAlarm.ts'
+import { escrowReply } from '../src/server/escrow/frame.ts'
 import { alarmCursorKey, alarmKey, runPurchaseAlarm } from '../src/server/escrow/purchaseAlarm.ts'
 import { SIGNATURE_LOG_SCRIPTS, signatureLog } from '../src/server/escrow/signatureLog.ts'
 
 vi.mock('server-only', () => ({}))
+vi.mock('@moi/bnb/escrow/keeper', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  runBnbEscrowKeeper: async () => ({ ran: true, refunds: [] }),
+}))
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -183,5 +198,28 @@ describe('the BNB purchase alarm', () => {
     const unknown = nodes()
     ;(unknown.receipts as { request: unknown }).request = async () => null
     expect(await unknown.run()).toMatchObject({ kind: 'failed', step: 'receipt', nextBlock: LATEST - 100n })
+  })
+
+  it('a BNB keeper run that finds an unlogged purchase answers 500', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    vi.spyOn(console, 'log').mockImplementation(() => undefined)
+    const { client, history, receipts, redis, store } = nodes()
+    const deps = { vault: VAULT, client: receipts, history, logs: client, relayer: {}, store, signatureLog: signatureLog(store), log: () => undefined } as unknown as BnbKeeperDeps
+    const context = { request: new Request('https://moigift.site/api/bnb/keeper'), meta: { headers: new Headers(), clientIp: '' } }
+
+    const found = escrowReply(await handleBnbKeeper(deps, context))
+    expect(found.status).toBe(500)
+    expect(await found.json()).toMatchObject({
+      kind: 'keeper',
+      keeper: { ran: true },
+      alarm: { kind: 'scanned', purchases: 1, unlogged: [{ giftId: '41', payer: PAYER, reason: 'not_logged' }] },
+      failed: ['unlogged_purchase'],
+    })
+    expect(redis.strings.has(alarmKey(store, 56, VAULT))).toBe(true)
+
+    // The next run has nothing new to read, and a run that found nothing answers 200.
+    const quiet = escrowReply(await handleBnbKeeper(deps, context))
+    expect(quiet.status).toBe(200)
+    expect(await quiet.json()).toMatchObject({ alarm: { kind: 'up_to_date' }, failed: [] })
   })
 })

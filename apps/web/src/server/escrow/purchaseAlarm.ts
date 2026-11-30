@@ -22,6 +22,11 @@ export const MAX_ALARM_WINDOW_BLOCKS = 100_000n
 export const MAX_ALARM_WINDOWS = 100
 /** GiftEscrow's first gift id (nextGiftId starts at 1), so the counter before the deploy block is this. */
 export const FIRST_GIFT_ID = 1n
+/**
+ * Purchases the stored alarm lists for the person who clears it, so the value stays a few kilobytes however many one
+ * window held; every purchase found also has its own alarm_unlogged_purchase line in the platform log.
+ */
+export const ALARM_PURCHASES_KEPT = 25
 // Receipts asked for at once, so a window full of purchases never sends the chain's node a burst of requests.
 const RECEIPTS_AT_ONCE = 8
 
@@ -63,6 +68,30 @@ const isCounter = (value: unknown): value is bigint => typeof value === 'bigint'
 /** The store key a status check reads: present once an unlogged purchase was found on this vault. */
 export function alarmKey(store: Store, chainId: number, vault: Address): string {
   return `${store.prefix}alarm:{${chainId}:${vault.toLowerCase()}}`
+}
+
+/** What a claim or a purchase approval answers while the vault's alarm stands, or while it cannot be read. */
+export type AlarmHalt = Readonly<{ kind: 'refused'; code: 'alarm_raised' | 'store_unavailable' }>
+
+/**
+ * The refusal for a claim or a purchase approval on `vault` while its alarm is raised: 'alarm_raised' when alarmKey
+ * holds any value at all, 'store_unavailable' when the store does not answer the read, and undefined only when the
+ * key is plainly absent. So once the alarm finds a purchase Moi never approved, the approver signs nothing more on
+ * that vault until a person has checked and cleared it (scripts/clear-purchase-alarm.ts). Writes one log line per
+ * refusal, naming the route, the chain and the vault only. Hand-backs, refunds and the keeper never ask: they only
+ * return gifts to their senders.
+ */
+export async function alarmHalt(store: Store, chainId: number, vault: Address, route: 'claim' | 'buy_quote'): Promise<AlarmHalt | undefined> {
+  let value: unknown
+  try {
+    value = await store.redis.get(alarmKey(store, chainId, vault))
+  } catch {
+    value = undefined
+  }
+  if (value === null) return undefined
+  const code = value === undefined ? 'store_unavailable' : 'alarm_raised'
+  console.log(JSON.stringify({ event: 'alarm_halt', route, code, chainId, vault }))
+  return { kind: 'refused', code }
 }
 
 /** The alarm's own cursor for one vault: the next block it has not read. */
@@ -158,7 +187,8 @@ async function boughtFromReceipts(created: AlarmEvents['created'], readReceipt: 
  * node; a receipt that cannot be read, or that holds other GiftCreated ids than the logs node placed in that
  * transaction, ends the run 'receipt' at that window. The log is read once,
  * after the latest block, so every purchase read had its ServerOk logged before the read. Each purchase it finds
- * writes one console.error line, event alarm_unlogged_purchase, and sets alarmKey. The cursor moves past a window
+ * writes one console.error line, event alarm_unlogged_purchase, and sets alarmKey, whose value names the window, the
+ * count and the first ALARM_PURCHASES_KEPT purchases by gift id and transaction. The cursor moves past a window
  * only after that window is read and any alarm is stored, and only forward, so a failed or overlapping run never
  * skips a block. Answers which step failed instead of throwing. Throws TypeError, before any request, for a vault
  * that is not a version 3 Moi vault on `chainId`, a window outside 1 to MAX_ALARM_WINDOW_BLOCKS, or no counter or
@@ -264,6 +294,7 @@ export async function runPurchaseAlarm(input: PurchaseAlarmInput): Promise<Purch
         giftId: text(first?.giftId ?? null),
         transactionHash: first?.transactionHash ?? null,
         reason: first?.reason ?? null,
+        purchases: found.slice(0, ALARM_PURCHASES_KEPT).map((purchase) => ({ giftId: text(purchase.giftId), transactionHash: purchase.transactionHash })),
       })
       if (!(await raise(store, alarmKey(store, chainId, vault), raised))) return failed('alarm', from, [...unlogged, ...found])
       unlogged.push(...found)

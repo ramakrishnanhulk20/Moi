@@ -27,6 +27,7 @@ import { issuePayerProof, takePayerProof, type PayerProofDeps } from '@moi/escro
 import { loadBaseEscrowRecord, type BaseEscrowRecord } from '@moi/escrow/records'
 import { currentVault, vaultsOn } from '@moi/escrow/registry'
 import { venueCheck, type GiftBoughtEvent, type GiftCreatedEvent, type ServerOkLogEntry } from '@moi/escrow/serverOk'
+import { CLEAR_ALARM_SCRIPT, alarmLines, clearStoredAlarm, readStoredAlarm } from '../scripts/clear-purchase-alarm.ts'
 import { markStoreHistory } from '../scripts/mark-store-history.ts'
 import { MAX_BODY_BYTES } from '../src/server/http.ts'
 import { HELD_KEY_SETTINGS, checkVaultApprover, type VaultRoleReader } from '../src/server/escrow/approverKeys.ts'
@@ -124,6 +125,10 @@ class FakeRedis {
         if (current === undefined || a1.length > current.length || (a1.length === current.length && a1 > current)) this.strings.set(k1, a1)
         return this.strings.get(k1) ?? null
       }
+      case CLEAR_ALARM_SCRIPT:
+        if (this.strings.get(k1) !== a1) return 0
+        this.strings.delete(k1)
+        return 1
       default:
         throw new Error('The fake store does not know this script.')
     }
@@ -681,6 +686,44 @@ describe('approver keys', () => {
     const distinct = Object.fromEntries(HELD_KEY_SETTINGS.map((name) => [name, generatePrivateKey()]))
     expect((await checkVaultApprover('base', reader(), { ...distinct, ...env }, record)).ok).toBe(true)
   })
+
+  it('any env value shaped like a private key counts as held', async () => {
+    // The approver key under a name no list knows, written either way, is still the same key.
+    for (const written of [approverKey, approverKey.slice(2).toUpperCase()]) {
+      const result = await checkVaultApprover('base', reader(), { ...env, PAYOUT_SIGNER: written }, record)
+      expect(result.ok).toBe(false)
+      if (!result.ok) {
+        expect(result.problems).toContain('BASE_VAULT_APPROVER_KEY and PAYOUT_SIGNER must be different keys.')
+        expect(leaks(result.problems, [approverKey, approver.address])).toBe(false)
+      }
+    }
+    // A name that is not a plain setting name is never printed.
+    const odd = await checkVaultApprover('base', reader(), { ...env, 'key\nINJECTED': approverKey }, record)
+    expect(odd.ok).toBe(false)
+    if (!odd.ok) expect(odd.problems).toEqual(['BASE_VAULT_APPROVER_KEY and a setting with an unusual name must be different keys.'])
+
+    // An owner whose key the server holds under any name is refused.
+    const ownerKey = generatePrivateKey()
+    const ownerAddress = privateKeyToAccount(ownerKey).address
+    const owned = await checkVaultApprover('base', reader({ owner: ownerAddress }), { ...env, OLD_TREASURY_SIGNER: ownerKey.slice(2) }, record)
+    expect(owned.ok).toBe(false)
+    if (!owned.ok) {
+      expect(owned.problems).toEqual(["The Base vault's owner is a key this server holds."])
+      expect(leaks(owned.problems, [ownerKey])).toBe(false)
+    }
+
+    // Other keys, and values that only look like hex, are no problem.
+    const harmless = {
+      ...env,
+      ANOTHER_SIGNER: generatePrivateKey(),
+      ZERO: `0x${'0'.repeat(64)}`,
+      ABOVE_THE_CURVE_ORDER: 'f'.repeat(64),
+      TOO_SHORT: approverKey.slice(0, 64),
+      TOO_LONG: `${approverKey}00`,
+      WITH_SPACE: ` ${approverKey}`,
+    }
+    expect((await checkVaultApprover('base', reader(), harmless, record)).ok).toBe(true)
+  })
 })
 
 describe('venue reviews', () => {
@@ -769,7 +812,7 @@ describe('purchase alarm', () => {
     expect(errors).toHaveBeenCalledTimes(1)
     const line = JSON.parse(String(errors.mock.calls[0]?.[0]))
     expect(line).toMatchObject({ event: 'alarm_unlogged_purchase', chainId: 8453, vault: BASE_VAULT, giftId: '2', transactionHash: tx('2'), reason: 'not_logged' })
-    expect(JSON.parse(redis.strings.get(alarmKey(store, 8453, BASE_VAULT)) ?? '')).toMatchObject({ count: 1, giftId: '2', reason: 'not_logged' })
+    expect(JSON.parse(redis.strings.get(alarmKey(store, 8453, BASE_VAULT)) ?? '')).toMatchObject({ count: 1, giftId: '2', reason: 'not_logged', purchases: [{ giftId: '2', transactionHash: tx('2') }] })
     const cursorKey = alarmCursorKey(store, 8453, BASE_VAULT)
     expect(cursorKey).toBe(`moi:test:alarm_cursor:{8453:${BASE_VAULT.toLowerCase()}}`)
     expect(redis.strings.get(cursorKey)).toBe((latest + 1n).toString())
@@ -805,6 +848,72 @@ describe('purchase alarm', () => {
     redis.failNext = ['eval']
     expect(await runPurchaseAlarm(quiet)).toMatchObject({ kind: 'failed', step: 'signature_log', nextBlock: deployBlock })
     expect(redis.strings.has(cursorKey)).toBe(false)
+  })
+})
+
+describe('clearing a purchase alarm', () => {
+  it('the clear script shows the alarm and deletes only the value it showed', async () => {
+    const { store, redis } = fakeStore('moi:v1:')
+    expect(await readStoredAlarm(store, 8453, BASE_VAULT)).toBeNull()
+    const key = alarmKey(store, 8453, BASE_VAULT)
+    const first = hashOf('first unlogged')
+    const second = hashOf('second unlogged')
+    const raw = JSON.stringify({
+      chainId: 8453,
+      vault: BASE_VAULT,
+      fromBlock: '100',
+      toBlock: '199',
+      count: 3,
+      giftId: '7',
+      transactionHash: first,
+      reason: 'not_logged',
+      purchases: [
+        { giftId: '7', transactionHash: first },
+        { giftId: '9', transactionHash: second },
+      ],
+    })
+    redis.strings.set(key, raw)
+    const shown = await readStoredAlarm(store, 8453, BASE_VAULT)
+    if (shown === null || shown === 'store_unavailable') throw new Error('The alarm was not read.')
+    expect(alarmLines(8453, BASE_VAULT, shown)).toEqual([
+      `Purchase alarm raised on chain 8453, vault ${BASE_VAULT}.`,
+      'Purchases with no logged approval: 3, found in blocks 100 to 199. Reason: not_logged.',
+      `  gift 7, https://basescan.org/tx/${first}`,
+      `  gift 9, https://basescan.org/tx/${second}`,
+      '  and 1 more, each in the platform log as alarm_unlogged_purchase.',
+    ])
+    // Reading it writes nothing.
+    expect(redis.strings.get(key)).toBe(raw)
+
+    // An alarm that changed after it was shown is never deleted unseen.
+    const later = JSON.stringify({ ...JSON.parse(raw), count: 4 })
+    redis.strings.set(key, later)
+    expect(await clearStoredAlarm(store, 8453, BASE_VAULT, shown)).toBe('changed')
+    expect(redis.strings.get(key)).toBe(later)
+    const again = await readStoredAlarm(store, 8453, BASE_VAULT)
+    if (again === null || again === 'store_unavailable') throw new Error('The alarm was not read.')
+    expect(await clearStoredAlarm(store, 8453, BASE_VAULT, again)).toBe('cleared')
+    expect(redis.strings.has(key)).toBe(false)
+
+    // A lost reply is settled by reading the key back; a store that answers nothing clears nothing.
+    redis.strings.set(key, raw)
+    redis.loseNext = ['eval']
+    expect(await clearStoredAlarm(store, 8453, BASE_VAULT, shown)).toBe('cleared')
+    redis.strings.set(key, raw)
+    redis.failNext = ['eval', 'get']
+    expect(await clearStoredAlarm(store, 8453, BASE_VAULT, shown)).toBe('store_unavailable')
+    expect(redis.strings.get(key)).toBe(raw)
+
+    // A value not in the alarm's shape is shown by nothing it holds.
+    redis.strings.set(key, '{"reason":"https://node.example/key","purchases":[{"giftId":"<b>","transactionHash":"0x12"}]}')
+    const odd = await readStoredAlarm(store, 8453, BASE_VAULT)
+    if (odd === null || odd === 'store_unavailable') throw new Error('The alarm was not read.')
+    expect(odd).toMatchObject({ reason: null, purchases: [{ giftId: null, transactionHash: null }] })
+    expect(alarmLines(8453, BASE_VAULT, odd).join(' ')).not.toMatch(/node\.example|<b>/)
+    redis.strings.set(key, 'not json')
+    const unreadable = await readStoredAlarm(store, 8453, BASE_VAULT)
+    if (unreadable === null || unreadable === 'store_unavailable') throw new Error('The alarm was not read.')
+    expect(unreadable.readable).toBe(false)
   })
 })
 

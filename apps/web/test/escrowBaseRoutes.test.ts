@@ -17,6 +17,7 @@ const state = vi.hoisted(() => ({
 vi.mock('server-only', () => ({}))
 vi.mock('@/server/escrow/frame.ts', () => import('../src/server/escrow/frame.ts'))
 vi.mock('@/server/http.ts', () => import('../src/server/http.ts'))
+vi.mock('@/server/escrow/purchaseAlarm.ts', () => import('../src/server/escrow/purchaseAlarm.ts'))
 vi.mock('@/server/escrow/baseDeps.ts', async () => ({
   bodyNamesVault: (await import('../src/server/escrow/baseDeps.ts')).bodyNamesVault,
   baseEscrowDeps: async () => {
@@ -84,13 +85,15 @@ const challengeRoute = await import('../src/app/api/base/wallet-challenge/route.
 const keeperRoute = await import('../src/app/api/base/keeper/route.ts')
 
 const BASE_VAULT = currentVault(8453)?.address ?? ''
+// A store with no alarm raised, which is all the claim route reads before its handler.
 const ESCROW_DEPS = {
   gate: 'version 3 gate',
   decline: 'version 3 decline',
   challenge: 'version 3 challenge',
   client: 'base client',
   relayerDeps: 'base relayer',
-  store: 'store',
+  store: { redis: { get: async () => null }, prefix: 'moi:test:' },
+  adapter: { chainId: 8453, vault: BASE_VAULT },
   signatureLog: 'signature log',
   log: () => undefined,
 }
