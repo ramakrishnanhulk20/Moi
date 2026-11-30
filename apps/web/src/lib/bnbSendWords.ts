@@ -6,9 +6,6 @@ import { buyRowLabel } from './sendWords.ts'
 // The words a gift sent on BNB Chain adds to the send page: the sentences around the purchase engine's own
 // messages, and the name of each line of the progress list. It does no I/O, so every line of it is run in the tests.
 
-/** How a person reads the chain's name, as the stock list and the progress lines say it. */
-export const BNB_CHAIN_NAME = 'BNB Chain'
-
 /** Shown under "Paying from" when the connected wallet is the Base passkey wallet and a BNB Chain stock is picked. */
 export const BNB_BASE_ONLY_WORDS = 'This wallet works on Base only. Use another wallet for BNB Chain.'
 

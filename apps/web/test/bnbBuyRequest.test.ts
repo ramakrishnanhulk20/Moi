@@ -97,14 +97,14 @@ describe('bnbChallenge', () => {
 })
 
 describe('bnbQuote', () => {
-  const quoteAsk = (path: 'allowance' | 'permit2'): BnbQuoteAsk => ({
+  const quoteAsk = (): BnbQuoteAsk => ({
     vault: VAULT,
     payer: PAYER,
     terms: TERMS,
     note: '0x01ab',
     amountIn: E18,
     keyProof: SIG65,
-    path,
+    path: 'permit2',
     payerProof: { nonce: HASH, signature: SIG65 },
   })
   const fields = {
@@ -118,20 +118,11 @@ describe('bnbQuote', () => {
     termsHash: HASH,
     serverOk: SIG65,
   }
-  const allowance = {
-    ...fields,
-    path: 'allowance',
-    calls: [
-      { to: '0x55d398326f99059fF775485246999027B3197955', data: '0x095ea7b3', value: '0' },
-      { to: VAULT, data: '0xabcdef01', value: '0' },
-    ],
-    gas: { estimate: '800000', limit: '1040000', used: '700000', approveUsed: '46000' },
-  }
   const permit2 = { ...fields, path: 'permit2', typedData: { primaryType: 'PermitWitnessTransferFrom' }, nonce: '77', permit2Allowance: { needed: E18.toString(), current: '0' } }
 
-  it('posts exactly the keys the server parses, and reads each path', async () => {
-    const posted = serve(200, allowance)
-    const order = await bnbQuote(quoteAsk('allowance'))
+  it('posts exactly the keys the server parses, and reads the order', async () => {
+    const posted = serve(200, permit2)
+    const order = await bnbQuote(quoteAsk())
     expect(posted[0]).toEqual({
       path: '/api/bnb/buy-quote',
       body: {
@@ -143,13 +134,11 @@ describe('bnbQuote', () => {
         amountIn: E18.toString(),
         declarationHash: BNB_DECLARATION_V1_HASH.toLowerCase(),
         keyProof: SIG65,
-        path: 'allowance',
+        path: 'permit2',
         payerProof: { nonce: HASH, signature: SIG65 },
       },
     })
-    expect(order).toMatchObject({ path: 'allowance', deadline: 1_796_019_868n, calls: [{ value: 0n }, { to: VAULT, data: '0xabcdef01', value: 0n }], gas: { limit: 1_040_000n } })
-    serve(200, permit2)
-    expect(await bnbQuote(quoteAsk('permit2'))).toMatchObject({ path: 'permit2', nonce: 77n, permit2Allowance: { needed: E18, current: 0n } })
+    expect(order).toMatchObject({ path: 'permit2', deadline: 1_796_019_868n, nonce: 77n, permit2Allowance: { needed: E18, current: 0n } })
   })
 
   it('names the declaration hash of the words a BNB Chain sender sees', () => {
@@ -157,28 +146,26 @@ describe('bnbQuote', () => {
   })
 
   it('refuses an extra key, and an order on another path', async () => {
-    serve(200, { ...allowance, routerCallData: '0xad43f73d' })
-    expect(await bnbQuote(quoteAsk('allowance'))).toEqual({ kind: 'refused', code: 'bad_reply' })
-    serve(200, permit2)
-    expect(await bnbQuote(quoteAsk('allowance'))).toEqual({ kind: 'refused', code: 'bad_reply' })
+    serve(200, { ...permit2, routerCallData: '0xad43f73d' })
+    expect(await bnbQuote(quoteAsk())).toEqual({ kind: 'refused', code: 'bad_reply' })
+    serve(200, { ...permit2, path: 'allowance' })
+    expect(await bnbQuote(quoteAsk())).toEqual({ kind: 'refused', code: 'bad_reply' })
   })
 
   it('refuses a wrong type', async () => {
     for (const bad of [
-      { ...allowance, deadline: 1_796_019_868 },
-      { ...allowance, serverOk: SIG65.slice(0, -2) },
-      { ...allowance, calls: [allowance.calls[0], { to: VAULT, data: '0xabcdef01', value: '1' }] },
-      { ...allowance, calls: [allowance.calls[0]] },
+      { ...permit2, deadline: 1_796_019_868 },
+      { ...permit2, serverOk: SIG65.slice(0, -2) },
       { ...permit2, nonce: '0x4d' },
     ]) {
       serve(200, bad)
-      expect(await bnbQuote(quoteAsk(bad.path as 'allowance' | 'permit2'))).toEqual({ kind: 'refused', code: 'bad_reply' })
+      expect(await bnbQuote(quoteAsk())).toEqual({ kind: 'refused', code: 'bad_reply' })
     }
   })
 
   it('passes a server refusal through', async () => {
     serve(409, { kind: 'refused', code: 'approval:price_off' })
-    expect(await bnbQuote(quoteAsk('permit2'))).toEqual({ kind: 'refused', code: 'approval:price_off' })
+    expect(await bnbQuote(quoteAsk())).toEqual({ kind: 'refused', code: 'approval:price_off' })
   })
 })
 

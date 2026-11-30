@@ -37,7 +37,6 @@ const APPROVAL = [
   'bad_signature',
   'upstream_error',
 ]
-const SIMULATE = ['not_a_purchase', 'wrong_chain', 'reverted', 'approve_reverted', 'gas_short', 'gas_over_cap', 'no_stock', 'upstream_error']
 const PRICE = ['blocked_place', 'rate_limited', 'store_unavailable', 'bad_request', 'bad_token', 'chain_unavailable', ...VAULT_QUOTE]
 const RELAY = [
   'blocked_place',
@@ -70,7 +69,6 @@ const SERVER_CODES = [
   ...QUOTE_PLAIN,
   ...QUOTE.map((code) => `quote:${code}`),
   ...APPROVAL.map((code) => `approval:${code}`),
-  ...SIMULATE.map((code) => `simulate:${code}`),
   ...PRICE.map((code) => `price:${code}`),
   ...STOCKS,
 ]
@@ -89,12 +87,8 @@ const REASONS: readonly BnbBuyStopReason[] = [
   'no_typed_data',
   'lost_touch',
   'order_mismatch',
-  'batch_refused',
-  'batch_failed',
-  'unconfirmed',
   'signature_refused',
   'deadline_passed',
-  'transaction_refused',
   'purchase_failed',
   'wallet_failed',
   'no_fee',
@@ -132,13 +126,13 @@ describe('bnbBuyWords', () => {
 
   it('says the key is kept when a purchase may still land, and not otherwise', () => {
     expect(bnbBuyWords({ reason: 'relay_refused', code: 'timeout', keySaved: true }).text).toContain('Your gifts')
-    expect(bnbBuyWords({ reason: 'batch_refused', keySaved: true }).text).toContain("The gift's key is saved in this browser.")
-    expect(bnbBuyWords({ reason: 'batch_refused', keySaved: false }).text).not.toContain('saved in this browser')
+    expect(bnbBuyWords({ reason: 'lost_touch', keySaved: true }).text).toContain("The gift's key is saved in this browser.")
+    expect(bnbBuyWords({ reason: 'lost_touch', keySaved: false }).text).not.toContain('saved in this browser')
   })
 
-  it('a relay code is read as the relay meant it, a quote code as the quote meant it', () => {
+  it('a relay code is read as the relay meant it, and only for a relay refusal', () => {
     expect(bnbBuyWords({ reason: 'relay_refused', code: 'reverted', keySaved: false }).text).toContain('BNB Chain undid it')
-    expect(bnbBuyWords({ reason: 'server_refused', code: 'simulate:reverted', keySaved: false }).text).toContain('your wallet was not asked')
+    expect(bnbBuyWords({ reason: 'server_refused', code: 'reverted', keySaved: false })).toBe(fallback)
   })
 
   it('keeps the house rules: no em-dash, no jargon words, short', () => {

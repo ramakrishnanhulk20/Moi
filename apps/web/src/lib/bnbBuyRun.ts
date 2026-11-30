@@ -96,8 +96,6 @@ export type BnbBuyEvent =
   | Readonly<{ kind: 'path'; path: BnbBuyPath; rows: readonly BnbBuyRow[] }>
   | Readonly<{ kind: 'row'; row: BnbBuyRow; state: RowState; hash?: Hex }>
 
-// batch_refused, batch_failed, unconfirmed and transaction_refused belonged to the retired wallet-sent paths and are no
-// longer reached. They stay while bnbBuyWords.ts still keys its words on this list.
 export type BnbBuyStopReason =
   | 'no_storage'
   | 'bad_input'
@@ -113,13 +111,9 @@ export type BnbBuyStopReason =
   | 'server_refused'
   | 'lost_touch'
   | 'order_mismatch'
-  | 'batch_refused'
-  | 'batch_failed'
-  | 'unconfirmed'
   | 'signature_refused'
   | 'deadline_passed'
   | 'relay_refused'
-  | 'transaction_refused'
   | 'purchase_failed'
   | 'wallet_failed'
   | 'no_fee'
@@ -358,7 +352,7 @@ async function buy(input: BnbBuyInput, ports: BnbBuyPorts, onRow: (event: BnbBuy
     return { kind: 'sent', giftId: found.giftId, link: vaultGiftLink(ports.origin, BNB_CHAIN_ID, vault, found.giftId, key), kept, received: found.received, perSlot: found.perSlot }
   }
 
-  const payPermit2 = async (payment: Extract<CheckedBnbOrder, { path: 'permit2' }>): Promise<BnbBuyOutcome> => {
+  const payPermit2 = async (payment: CheckedBnbOrder): Promise<BnbBuyOutcome> => {
     row('sign_payment', 'in_wallet')
     let permitSignature: Hex
     try {
@@ -403,7 +397,7 @@ async function buy(input: BnbBuyInput, ports: BnbBuyPorts, onRow: (event: BnbBuy
   }
   const order = await proveAndQuote()
   if (isStop(order)) return order
-  return order.path === 'permit2' ? payPermit2(order) : stop('order_mismatch', 'wrong_path')
+  return payPermit2(order)
 }
 
 /** What the sender sees while typing: a gift of `dollars` (millionths of a dollar) in `token` for `people`. */

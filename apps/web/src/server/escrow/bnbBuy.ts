@@ -1,7 +1,7 @@
 import { isAddressEqual, isHex, keccak256, maxUint256, maxUint64, zeroAddress, type Address, type Hex } from 'viem'
 import { checkLimits, type Limiters } from '@moi/base/ratelimit'
 import type { Store } from '@moi/base/store'
-import { permit2Purchase, type BnbAllowanceBatch, type BnbBuyOrder, type BnbBuySimulation } from '@moi/bnb/escrow/buyCalls'
+import { permit2Purchase, type BnbBuyOrder } from '@moi/bnb/escrow/buyCalls'
 import type { BuyToRelay, EscrowRelayer } from '@moi/bnb/escrow/relayer'
 import { checkRoute } from '@moi/bnb/escrow/routeCheck'
 import type { VaultBuyQuote, VaultBuyRequest, VaultBuyResult } from '@moi/bnb/escrow/routeQuote'
@@ -79,8 +79,6 @@ export type BnbBuyDeps = Readonly<{
   approver: Address
   quote: (request: VaultBuyRequest) => Promise<VaultBuyResult>
   serverOkChain: (quote: VaultBuyQuote) => ServerOkChain
-  /** No route calls it since the allowance path was retired; it stays while bnbDeps.ts still builds it. */
-  simulate: (batch: BnbAllowanceBatch) => Promise<BnbBuySimulation>
   relayer: Pick<EscrowRelayer, 'withRelayerLock' | 'relayBuy'>
   log: (line: object) => void
 }>

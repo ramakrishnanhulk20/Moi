@@ -1,6 +1,6 @@
 // Not covered here: BNB Chain, Binance's API, Base's Chainlink feeds, the real store and Next.js. The quote is a real
 // captured Binance route (chains/bnb/core/test/fixtures/escrow-routes/nvdab-1.json) handed back by a stub, the chain
-// reads, the second price, the venue, the simulation and the relayer are fakes, and the store is a fake that runs a
+// reads, the second price, the venue and the relayer are fakes, and the store is a fake that runs a
 // copy of each script it is sent. The payer proof, the ServerOk decision and signature, the signature log, the
 // route check and the route bytes store are the real modules. scratchpad/s12a/bnb/routes-live.mjs walks the routes
 // on the deployed site.
@@ -98,7 +98,7 @@ class FakeRedis {
   }
 }
 
-type Calls = { limits: string[]; quotes: VaultBuyRequest[]; approverAt: bigint[]; simulations: number; relayed: unknown[] }
+type Calls = { limits: string[]; quotes: VaultBuyRequest[]; approverAt: bigint[]; relayed: unknown[] }
 
 function harness(over: Partial<{ block: typeof BLOCK; balance: bigint; route: Hex; clock: bigint }> = {}) {
   const block = over.block ?? BLOCK
@@ -106,7 +106,7 @@ function harness(over: Partial<{ block: typeof BLOCK; balance: bigint; route: He
   const routeHash = keccak256(route)
   const redis = new FakeRedis()
   const store: Store = Object.freeze({ redis: redis as unknown as StoreRedis, prefix: 'moi:test:' })
-  const calls: Calls = { limits: [], quotes: [], approverAt: [], simulations: 0, relayed: [] }
+  const calls: Calls = { limits: [], quotes: [], approverAt: [], relayed: [] }
   const pass = { limit: async (id: string) => (calls.limits.push(id), { success: true, limit: 12, remaining: 11, reset: 0, pending: Promise.resolve() }) }
   const limiters = { client: pass, clientAggregate: pass, clientIpv4Aggregate: pass, identity: pass, gift: pass, send: pass } as unknown as Limiters
   const shared = baseSharedServices({ privy: { verifyIdentityToken: () => Promise.reject(new Error('no sign-in here')) }, limiters, identityHashKey: IDENTITY_KEY })
@@ -172,10 +172,6 @@ function harness(over: Partial<{ block: typeof BLOCK; balance: bigint; route: He
     approver: approver.address,
     quote,
     serverOkChain,
-    simulate: async () => {
-      calls.simulations += 1
-      return { ok: true, blockNumber: block.number, gas: { estimate: 700_000n, limit: 910_000n, used: 690_000n, approveUsed: 46_000n }, giftId: 9n, spent: AMOUNT_IN, received: STOCK_OUT, remainder: 0n, stockToVault: STOCK_OUT }
-    },
     relayer: relayer as unknown as BnbBuyDeps['relayer'],
     log: (line) => lines.push(line),
   }
@@ -289,7 +285,6 @@ describe('the BNB purchase routes', () => {
     const key = routeBytesKey(h.store, VAULT, ROUTE_HASH)
     expect(h.redis.strings.get(key)).toBe(ROUTE)
     expect(h.redis.expiries.get(key)).toBe(ROUTE_BYTES_TTL_SECONDS)
-    expect(h.calls.simulations).toBe(0)
   })
 
   it('BNB buy-quote refuses the allowance path', async () => {
@@ -299,7 +294,6 @@ describe('the BNB purchase routes', () => {
     // Refused before Moi read the chain, asked Binance, signed, stored or tried anything for it.
     expect(h.calls.quotes).toEqual([])
     expect(h.calls.approverAt).toEqual([])
-    expect(h.calls.simulations).toBe(0)
     expect(await h.log.entriesFor(56, VAULT)).toEqual([])
     expect(h.redis.strings.has(routeBytesKey(h.store, VAULT, ROUTE_HASH))).toBe(false)
     expect(h.lines).toContainEqual(expect.objectContaining({ event: 'bnb_buy_quote', outcome: 'refused', code: 'quote:bad_request', path: 'allowance' }))
@@ -320,7 +314,6 @@ describe('the BNB purchase routes', () => {
     expect(entry?.deadline).toBe(late.timestamp + 300n)
     expect(entry !== undefined && entry.deadline > ROUTE_DEADLINE).toBe(true)
     expect(h.redis.strings.has(routeBytesKey(h.store, VAULT, ROUTE_HASH))).toBe(false)
-    expect(h.calls.simulations).toBe(0)
     expect(h.lines).toContainEqual(expect.objectContaining({ event: 'bnb_buy_quote', code: 'quote:route_refused', detail: 'deadline_too_early' }))
   })
 

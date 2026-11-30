@@ -257,7 +257,7 @@ describe('the sentences the page adds for BNB Chain', () => {
       else if (typeof value === 'object' && value !== null) Object.values(value).forEach(collect)
     }
     collect(words)
-    expect(strings.length).toBeGreaterThanOrEqual(20)
+    expect(strings.length).toBeGreaterThanOrEqual(19)
     for (const text of strings) {
       expect(text).not.toContain(EM_DASH)
       expect(text).not.toMatch(/by itself/i)

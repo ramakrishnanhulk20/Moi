@@ -1,37 +1,23 @@
-import { bStockGiftVaultAbi } from '@moi/bnb/escrow/abi'
-import { checkRoute } from '@moi/bnb/escrow/routeCheck'
 import { loadBnbEscrowRecord } from '@moi/escrow/records'
 import { parseAddress } from '@moi/escrow/registry'
-import { BNB_USDT, moiDomain, permit2BuyTypedData, permit2BuyTypes, PERMIT2, recoverStrict, routeHash, serverOkDigest, termsHash, type GiftTerms, type Purchase } from '@moi/escrow/typedData'
-import { decodeFunctionData, encodeFunctionData, erc20Abi, maxUint256, maxUint64, type Address, type Hex } from 'viem'
-import type { BnbCall, BnbOrder, BnbPath } from './bnbBuyRequest.ts'
+import { BNB_USDT, moiDomain, permit2BuyTypedData, permit2BuyTypes, PERMIT2, recoverStrict, serverOkDigest, termsHash, type GiftTerms, type Purchase } from '@moi/escrow/typedData'
+import { maxUint256, maxUint64, type Address, type Hex } from 'viem'
+import type { BnbOrder, BnbPath } from './bnbBuyRequest.ts'
 import { FLOOR_PERCENT, ORDER_WINDOW_SECONDS, addressOf, decimalBig, hexBytes } from './buyCommon.ts'
 
-// The page's own check of a BNB Chain order before any wallet sees it (V3-C32): every value the wallet will sign or
-// send is rebuilt here from what the sender set up and compared with what Moi answered, and Moi's ServerOk must be
-// the vault approver's signature over exactly this purchase. A server that is not Moi's, or a reply changed on the
-// way, cannot get the wallet to pay for anything else.
-// Not covered: on the Permit2 path the route bytes never reach the page, so only their hash is bound (by the ServerOk
-// and the witness); the server checks the bytes and the vault holds the outcome to minStockOut. The price itself is
-// judged on the server against a second source.
+// The page's own check of a BNB Chain order before any wallet sees it (V3-C32): every value the wallet will sign is
+// rebuilt here from what the sender set up and compared with what Moi answered, and Moi's ServerOk must be the vault
+// approver's signature over exactly this purchase. A server that is not Moi's, or a reply changed on the way, cannot
+// get the wallet to pay for anything else.
+// Not covered: the route bytes never reach the page, so only their hash is bound (by the ServerOk and the witness);
+// the server checks the bytes and the vault holds the outcome to minStockOut. The price itself is judged on the server
+// against a second source.
 
 /** The vault approver every ServerOk must recover to, from the version 3 BNB deploy record. */
 export const BNB_APPROVER: Address = loadBnbEscrowRecord().approver as Address
 
-/**
- * The most gas a purchase may be given: the relayer's own buyAndGift cap (relayer.ts DEFAULT_GAS_CAPS), which the
- * server's simulation also holds every allowance batch to.
- */
-export const BUY_GAS_MOST = 1_600_000n
-
 /** The least time an order may leave before its deadline: less, and the wallet and the chain could not finish in time. */
 export const ORDER_LEAST_SECONDS = 60
-
-/**
- * The longest route Moi's relayer sends (relayer.ts MAX_ROUTER_CALL_BYTES, PERMIT2_ROUTE_MAX_BYTES in bnbBuy.ts). An
- * allowance order with a longer route cannot be reused on the Permit2 path.
- */
-export const PERMIT2_ROUTE_MOST_BYTES = 8_192
 
 const BSC_USD = addressOf(BNB_USDT)
 const PERMIT2_ADDRESS = addressOf(PERMIT2)
@@ -53,13 +39,10 @@ export type BnbOrderExpect = Readonly<{
  * not the path or amount asked. 'wrong_terms': its terms hash is not this gift's terms and note. 'deadline_too_soon'
  * and 'deadline_too_far': its deadline is under ORDER_LEAST_SECONDS or over ORDER_WINDOW_SECONDS from chain time.
  * 'loose_floor': minStockOut is below 99 percent of the quote, above it, or zero. 'bad_server_ok': the ServerOk is not
- * the approver's signature over this payer, terms, amount, minimum, route hash and deadline. Allowance: 'wrong_approve'
- * (the first call is not BSC-USD.approve(vault, amountIn)), 'wrong_buy_call' (the second is not this vault's
- * buyAndGift with exactly this gift's values, encoded canonically), 'route_hash' (the route bytes do not hash to the
- * route hash), 'route_refused' (checkRoute refuses them against the deadline), 'gas_out_of_range'. Permit2:
- * 'wrong_typed_data' (Moi's message is not the page's own), 'wrong_permit2_need'.
+ * the approver's signature over this payer, terms, amount, minimum, route hash and deadline. 'wrong_typed_data': Moi's
+ * message is not the page's own. 'wrong_permit2_need': it asks for another amount allowed to Permit2 than the gift.
  */
-export type BnbOrderFault =
+type BnbOrderFault =
   | 'wrong_path'
   | 'wrong_amount'
   | 'wrong_terms'
@@ -67,11 +50,6 @@ export type BnbOrderFault =
   | 'deadline_too_far'
   | 'loose_floor'
   | 'bad_server_ok'
-  | 'wrong_approve'
-  | 'wrong_buy_call'
-  | 'route_hash'
-  | 'route_refused'
-  | 'gas_out_of_range'
   | 'wrong_typed_data'
   | 'wrong_permit2_need'
 
@@ -80,13 +58,8 @@ export type BnbPermit2TypedData = ReturnType<typeof permit2BuyTypedData>
 
 type CheckedFields = Readonly<{ deadline: bigint; minStockOut: bigint; stockOut: bigint; routeHash: Hex; serverOk: Hex; purchase: Purchase }>
 
-/**
- * An order that passed every rule. Allowance: the two calls exactly as checked, the gas limit for a wallet that sends
- * them one by one, and the route's length in bytes. Permit2: the page's own message for the wallet to sign.
- */
-export type CheckedBnbOrder =
-  | (CheckedFields & Readonly<{ path: 'allowance'; calls: readonly [BnbCall, BnbCall]; gasLimit: bigint; routeBytes: number }>)
-  | (CheckedFields & Readonly<{ path: 'permit2'; nonce: bigint; typedData: BnbPermit2TypedData }>)
+/** An order that passed every rule, with the page's own Permit2 message for the wallet to sign. */
+export type CheckedBnbOrder = CheckedFields & Readonly<{ path: 'permit2'; nonce: bigint; typedData: BnbPermit2TypedData }>
 
 type Plain = Record<string, unknown>
 
@@ -158,37 +131,13 @@ function samePermit2(given: unknown, own: BnbPermit2TypedData): boolean {
   )
 }
 
-function approveData(spender: Address, amount: bigint): Hex {
-  return encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [spender, amount] })
-}
-
-// The route bytes carried inside the buyAndGift call, or null when the call is not buyAndGift.
-function routeIn(data: Hex): Hex | null {
-  try {
-    const decoded = decodeFunctionData({ abi: bStockGiftVaultAbi, data })
-    if (decoded.functionName !== 'buyAndGift') return null
-    const route = decoded.args[4]
-    return typeof route === 'string' ? (route.toLowerCase() as Hex) : null
-  } catch {
-    return null
-  }
-}
-
-function buyData(expect: BnbOrderExpect, purchase: Purchase, serverOk: Hex, route: Hex): Hex {
-  const buy = { payer: purchase.payer, amountIn: purchase.amountIn, minStockOut: purchase.minStockOut, deadline: purchase.deadline }
-  return encodeFunctionData({ abi: bStockGiftVaultAbi, functionName: 'buyAndGift', args: [expect.terms, expect.note, expect.keyProof, buy, route, '0x', serverOk] })
-}
-
 /**
  * Checks a quote reply before anything of it reaches the wallet, and answers the first rule it breaks (BnbOrderFault)
- * or the order as it may be signed or sent. Every purchase value is the page's own: the payer, terms, note, key proof
- * and amount it asked with, plus the reply's minStockOut, route hash and deadline once each has passed its rule. The
- * ServerOk must recover to `approver` (BNB_APPROVER unless a test names another). Allowance: calls[0] must be exactly
- * BSC-USD.approve(vault, amountIn); calls[1] must be this vault's buyAndGift and must equal, byte for byte, the call
- * the page encodes from its own values and the route bytes it carries, with an empty payment; those bytes must hash to
- * the route hash and pass checkRoute for this stock and amount against the deadline; and 0 < gas.estimate <= gas.limit
- * <= BUY_GAS_MOST. Permit2: Moi's message must equal permit2BuyTypedData(vault, purchase, nonce) field by field, and
- * permit2Allowance.needed must be amountIn. Never throws.
+ * or the order as it may be signed. Every purchase value is the page's own: the payer, terms, note, key proof and
+ * amount it asked with, plus the reply's minStockOut, route hash and deadline once each has passed its rule. The
+ * ServerOk must recover to `approver` (BNB_APPROVER unless a test names another). Moi's message must equal
+ * permit2BuyTypedData(vault, purchase, nonce) field by field, and permit2Allowance.needed must be amountIn. Never
+ * throws.
  */
 export async function checkBnbOrder(order: BnbOrder, expect: BnbOrderExpect, approver: Address = BNB_APPROVER): Promise<CheckedBnbOrder | BnbOrderFault> {
   if (order.path !== expect.path) return 'wrong_path'
@@ -215,18 +164,6 @@ export async function checkBnbOrder(order: BnbOrder, expect: BnbOrderExpect, app
   }
   if (signer === null || parseAddress(signer) !== parseAddress(approver)) return 'bad_server_ok'
   const fields: CheckedFields = { deadline: order.deadline, minStockOut: order.minStockOut, stockOut: order.stockOut, routeHash: order.routeHash, serverOk: order.serverOk, purchase }
-
-  if (order.path === 'allowance') {
-    const [approve, buy] = order.calls
-    if (!sameAddress(approve.to, BSC_USD) || approve.value !== 0n || approve.data !== approveData(expect.vault, expect.amountIn)) return 'wrong_approve'
-    const route = routeIn(buy.data)
-    if (!sameAddress(buy.to, expect.vault) || buy.value !== 0n || route === null || buy.data !== buyData(expect, purchase, order.serverOk, route)) return 'wrong_buy_call'
-    if (routeHash(route) !== order.routeHash.toLowerCase()) return 'route_hash'
-    if (!checkRoute(route, { stock: expect.terms.token, amountIn: expect.amountIn, serverOkDeadline: order.deadline }).ok) return 'route_refused'
-    const { estimate, limit } = order.gas
-    if (estimate <= 0n || estimate > limit || limit > BUY_GAS_MOST) return 'gas_out_of_range'
-    return { ...fields, path: 'allowance', calls: [approve, buy], gasLimit: limit, routeBytes: (route.length - 2) / 2 }
-  }
 
   const typedData = permit2BuyTypedData(addressOf(expect.vault), purchase, order.nonce)
   if (!samePermit2(order.typedData, typedData)) return 'wrong_typed_data'

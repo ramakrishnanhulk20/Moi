@@ -10,7 +10,7 @@ import { allowance, balanceOf, createBscClient, DEFAULT_BSC_RPC_URL, USDT } from
 import { EnvError, parseServerEnv, type ServerEnv } from '@moi/bnb/env'
 import { bStockGiftVaultAbi } from '@moi/bnb/escrow/abi'
 import { bnbEscrowAdapter } from '@moi/bnb/escrow/adapter'
-import { simulateBnbBuy, unusedPermit2Nonce } from '@moi/bnb/escrow/buyCalls'
+import { unusedPermit2Nonce } from '@moi/bnb/escrow/buyCalls'
 import { createPrivateRpc, PrivateRpcError, privateRpcUrlFrom } from '@moi/bnb/escrow/privateRpc'
 import { createEscrowRelayer, type EscrowRelayer } from '@moi/bnb/escrow/relayer'
 import { quoteVaultBuy, readBnbSecondPrice, type RouteQuoteDeps, type VaultBuyQuote } from '@moi/bnb/escrow/routeQuote'
@@ -21,7 +21,7 @@ import { createUpstashStore, type KvStore } from '@moi/bnb/store'
 import { createWeb3Api, type Web3Api } from '@moi/bnb/web3api'
 import type { ChainAdapter, ChainBlock, ChainReads, WalletProof } from '@moi/escrow/adapter'
 import type { DeclineDeps } from '@moi/escrow/decline'
-import { loggableDetail, type GateDeps } from '@moi/escrow/gate'
+import type { GateDeps } from '@moi/escrow/gate'
 import type { PayerProofDeps } from '@moi/escrow/payerProof'
 import { loadBnbEscrowRecord, type BnbEscrowRecord } from '@moi/escrow/records'
 import { currentVault, parseAddress } from '@moi/escrow/registry'
@@ -539,7 +539,6 @@ export function buildBnbBuyDeps(exit: BnbExitDeps, env: Env = process.env, parts
       readSecondPrice: (token, block) => readBnbSecondPrice({ client, feedClient }, token, block),
       readVenue: (block) => venue(block.number),
     }),
-    simulate: (batch) => simulateBnbBuy({ client, batch, log: (detail) => log({ event: 'bnb_buy_simulation', detail: loggableDetail(detail) }) }),
     relayer,
     log,
   })

@@ -56,18 +56,6 @@ const COMMON: Readonly<Record<string, RefusalWords>> = {
   bad_signature: words(`Moi's approval did not match this purchase. ${NOTHING} Try again.`, true),
 }
 
-// The trial run of the whole batch on the server. Nothing reached the wallet.
-const SIMULATE: Readonly<Record<string, RefusalWords>> = {
-  not_a_purchase: words(`Moi's trial of the purchase did not match this gift, so your wallet was not asked. ${NOTHING} Reload the page and try again.`, false),
-  wrong_chain: words(RELOAD, false),
-  reverted: words(`Moi tried the purchase out and it would fail, so your wallet was not asked. ${NOTHING} Check this wallet holds the USDT, then try again.`, true),
-  approve_reverted: words(`Moi tried the USDT approval out and it would fail, so your wallet was not asked. ${MINUTE}`, true),
-  gas_short: words(`Moi tried the purchase out and it ran short of network fee room, so your wallet was not asked. ${MINUTE}`, true),
-  gas_over_cap: words('This trade needs more network fee than Moi allows for one gift. Try a slightly different amount.', false),
-  no_stock: words(`Moi tried the purchase out and the stock did not arrive as it should, so your wallet was not asked. ${NOTHING} Try again later.`, true),
-  upstream_error: words(`BNB Chain did not answer while Moi tried the purchase out. ${MINUTE}`, true),
-}
-
 // Moi's relay of a signed Permit2 purchase. Its codes are unprefixed, so they are read only for a relay refusal.
 const RELAY: Readonly<Record<string, RefusalWords>> = {
   not_approved: words(`Moi's server did not find its own approval for this purchase, so it did not send it. ${NOTHING} Start the gift again.`, false),
@@ -107,12 +95,8 @@ const REASONS: Readonly<Record<OwnReason, RefusalWords>> = {
   no_typed_data: words('This wallet cannot sign the messages Moi needs for a gift. Use another wallet, such as MetaMask.', false),
   lost_touch: words('This page lost touch with Moi before it heard back. Try again in a minute.', true),
   order_mismatch: words("Moi's answer did not match the gift you set up, so your wallet was not asked to pay. Nothing was spent. Reload the page and try again.", false),
-  batch_refused: words('You said no in your wallet.', true),
-  batch_failed: words('BNB Chain did not go through with the purchase. It was sent as one piece that either all happens or not at all, so your USDT should not have moved. Look at your wallet before trying again.', true),
-  unconfirmed: words('Your wallet sent the purchase, but BNB Chain has not confirmed it yet.', false),
   signature_refused: words('You said no to the payment signature, so nothing was spent.', true),
   deadline_passed: words("Moi's price ran out of time before the purchase was sent. Nothing was spent. Press Send again for a fresh price.", true),
-  transaction_refused: words('You said no in your wallet.', true),
   purchase_failed: words('The purchase did not go through on BNB Chain. The price may have moved, or its time ran out. Your USDT should still be in your wallet.', true),
   wallet_failed: words('Your wallet could not do that just now. Try again, or use another wallet.', true),
   no_fee: words('This wallet does not hold enough BNB for the network fee. Add a little BNB, about 0.001, and try again.', true),
@@ -125,7 +109,6 @@ function codeWords(code: string, relay: boolean): RefusalWords {
   const at = code.indexOf(':')
   const prefix = at < 0 ? '' : code.slice(0, at)
   const tail = at < 0 ? code : code.slice(at + 1)
-  if (prefix === 'simulate') return SIMULATE[tail] ?? UNKNOWN
   if (prefix !== '' && prefix !== 'quote' && prefix !== 'approval' && prefix !== 'price') return UNKNOWN
   return COMMON[tail] ?? UNKNOWN
 }

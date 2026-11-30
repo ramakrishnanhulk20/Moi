@@ -1,10 +1,10 @@
 import { BNB_DECLARATION_V1_HASH } from '@moi/bnb/escrow/region'
 import type { GiftTerms } from '@moi/escrow/typedData'
 import { maxUint256, maxUint64, type Address, type Hex } from 'viem'
-import { addressOf, decimalBig, hexBytes, postJson } from './buyCommon.ts'
+import { decimalBig, hexBytes, postJson } from './buyCommon.ts'
 
 // The four BNB Chain purchase routes as the send page asks them: the price while the sender types, then the payer
-// proof, the quote and, on the Permit2 path, the relay. Each reply is read strictly into one known shape; a refusal
+// proof, the quote and the relay. Each reply is read strictly into one known shape; a refusal
 // keeps the server's own code, and anything else is 'bad_reply'. Nothing here judges whether an order is right for
 // the gift: bnbBuyCheck does that.
 
@@ -22,15 +22,16 @@ const MOST_CODE_LENGTH = 64
 export type BnbRefused = Readonly<{ kind: 'refused'; code: string }>
 /** No answer at all: the network failed or the request was called off. */
 export type BnbUnreachable = Readonly<{ kind: 'unreachable' }>
-export type BnbAnswer<T> = T | BnbRefused | BnbUnreachable
+type BnbAnswer<T> = T | BnbRefused | BnbUnreachable
 
-export type BnbPriceAsk = Readonly<{ vault: Address; token: Address; slots: number; amountIn: bigint }>
-export type BnbPrice = Readonly<{ kind: 'price'; block: bigint; stockOut: bigint; minStockOut: bigint; sharesPerSlotAtLeast: bigint }>
+type BnbPriceAsk = Readonly<{ vault: Address; token: Address; slots: number; amountIn: bigint }>
+type BnbPrice = Readonly<{ kind: 'price'; block: bigint; stockOut: bigint; minStockOut: bigint; sharesPerSlotAtLeast: bigint }>
 
 /** `typedData` is left unread here: payerProofLooksRight reads it against chain time taken after this reply. */
-export type BnbChallenge = Readonly<{ kind: 'challenge'; typedData: unknown }>
+type BnbChallenge = Readonly<{ kind: 'challenge'; typedData: unknown }>
 
-export type BnbPath = 'allowance' | 'permit2'
+/** The quote route still reads a path, and Permit2 is the only one it takes. */
+export type BnbPath = 'permit2'
 
 export type BnbQuoteAsk = Readonly<{
   vault: Address
@@ -42,9 +43,6 @@ export type BnbQuoteAsk = Readonly<{
   path: BnbPath
   payerProof: Readonly<{ nonce: Hex; signature: Hex }>
 }>
-
-/** One call of the allowance batch, as the payer's wallet sends it. */
-export type BnbCall = Readonly<{ to: Address; data: Hex; value: 0n }>
 
 type OrderFields = Readonly<{
   kind: 'order'
@@ -58,13 +56,6 @@ type OrderFields = Readonly<{
   serverOk: Hex
 }>
 
-export type BnbAllowanceOrder = OrderFields &
-  Readonly<{
-    path: 'allowance'
-    calls: readonly [BnbCall, BnbCall]
-    gas: Readonly<{ estimate: bigint; limit: bigint; used: bigint; approveUsed: bigint }>
-  }>
-
 /** `typedData` is left unread here: bnbBuyCheck compares it with the page's own copy. */
 export type BnbPermit2Order = OrderFields &
   Readonly<{
@@ -74,7 +65,7 @@ export type BnbPermit2Order = OrderFields &
     permit2Allowance: Readonly<{ needed: bigint; current: bigint }>
   }>
 
-export type BnbOrder = BnbAllowanceOrder | BnbPermit2Order
+export type BnbOrder = BnbPermit2Order
 
 export type BnbRelayAsk = Readonly<{
   vault: Address
@@ -88,7 +79,7 @@ export type BnbRelayAsk = Readonly<{
   serverOk: Hex
 }>
 
-export type BnbRelayed = Readonly<{
+type BnbRelayed = Readonly<{
   kind: 'sent'
   hash: Hex
   blockNumber: bigint
@@ -189,16 +180,9 @@ export function bnbChallenge(challengeAsk: Readonly<{ vault: Address; payer: Add
   )
 }
 
-function readCall(value: unknown): BnbCall {
-  const c = exact(value, ['to', 'data', 'value'])
-  if (c.value !== '0') throw new RangeError('A call carries no coin.')
-  return { to: addressOf(c.to), data: hexBytes(c.data), value: 0n }
-}
-
 function readOrder(body: unknown, path: BnbPath): BnbOrder {
   const common = ['kind', 'path', 'block', 'deadline', 'amountIn', 'minStockOut', 'stockOut', 'routeHash', 'termsHash', 'serverOk']
-  const own = path === 'allowance' ? ['calls', 'gas'] : ['typedData', 'nonce', 'permit2Allowance']
-  const b = exact(body, [...common, ...own])
+  const b = exact(body, [...common, 'typedData', 'nonce', 'permit2Allowance'])
   if (b.kind !== 'order' || b.path !== path) throw new RangeError('Not an order on this path.')
   const fields: OrderFields = {
     kind: 'order',
@@ -210,16 +194,6 @@ function readOrder(body: unknown, path: BnbPath): BnbOrder {
     routeHash: hexBytes(b.routeHash, 32),
     termsHash: hexBytes(b.termsHash, 32),
     serverOk: hexBytes(b.serverOk, 65),
-  }
-  if (path === 'allowance') {
-    if (!Array.isArray(b.calls) || b.calls.length !== 2) throw new RangeError('The batch is two calls.')
-    const g = exact(b.gas, ['estimate', 'limit', 'used', 'approveUsed'])
-    return {
-      ...fields,
-      path,
-      calls: [readCall(b.calls[0]), readCall(b.calls[1])],
-      gas: { estimate: uint(g.estimate), limit: uint(g.limit), used: uint(g.used), approveUsed: uint(g.approveUsed) },
-    }
   }
   const p = exact(b.permit2Allowance, ['needed', 'current'])
   return { ...fields, path, typedData: b.typedData, nonce: uint(b.nonce), permit2Allowance: { needed: uint(p.needed), current: uint(p.current) } }

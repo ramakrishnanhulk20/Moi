@@ -196,7 +196,6 @@ function bnbDeps() {
         return bnbAnswer(request)
       },
       serverOkChain: trap('bnb buy.serverOkChain'),
-      simulate: trap('bnb buy.simulate'),
       relayer: trap('bnb buy.relayer'),
       log,
     },
