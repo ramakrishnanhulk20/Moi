@@ -3,6 +3,7 @@
 // and the transaction it signs, not how a live node or mempool behaves. test/claim.fork.test.ts
 // runs the same code against a BSC fork. Cross-process locking needs a shared store (Upstash);
 // these tests use the in-process memory store.
+import { readFileSync } from "node:fs";
 import {
   CallExecutionError,
   decodeFunctionData,
@@ -26,6 +27,9 @@ import {
 } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { currentVault } from "@moi/escrow/registry";
+import type { PrivateRpc, SendOutcome } from "../src/escrow/privateRpc.ts";
+import { buyAndGiftCallData } from "../src/escrow/relayer.ts";
 import { GasLimitError, gasLimitFor } from "../src/gas.ts";
 import { giftVaultAbi } from "../src/generated/giftVaultAbi.ts";
 import { newClaimKey, signClaim } from "../src/gift.ts";
@@ -37,6 +41,7 @@ import {
   GasPriceTooHighError,
   RelayerBusyError,
   RelayerInputError,
+  RelayerUnsettledError,
   SENDER_SHARE_DIVISOR,
   SenderCapReachedError,
 } from "../src/relayer.ts";
@@ -157,7 +162,7 @@ const recordIn = async (store: KvStore, giftId = 1n, vault: Hex = VAULT) => JSON
 function relayerFor(
   chain: ReturnType<typeof fakeChain>,
   store: KvStore = createMemoryStore(),
-  extra: { dailyCapWei?: bigint; maxGasPriceWei?: bigint; vault?: Hex } = {},
+  extra: { dailyCapWei?: bigint; maxGasPriceWei?: bigint; vault?: Hex; privateRpc?: PrivateRpc } = {},
 ) {
   return createRelayer({
     account: relayerAccount,
@@ -169,6 +174,7 @@ function relayerFor(
     dailyCapWei: extra.dailyCapWei ?? 10n ** 16n,
     now: () => DAY,
     allowMemoryStore: true,
+    privateRpc: extra.privateRpc ?? null,
   });
 }
 
@@ -654,7 +660,8 @@ describe("submitClaim", () => {
     const spent = await store.get(keys.relayerSpent(relayerAccount.address, "2026-10-07"));
     chain.dropped.add(keccak256(chain.sent[0] as Hex));
     chain.node.pending = 7;
-    await expect(relayer.submitClaim(await claimInput(3n))).rejects.toThrow("node refused the bytes");
+    // Another node behind the same address may still hold them, so the nonce is not reused (V3-C52).
+    await expect(relayer.submitClaim(await claimInput(3n))).rejects.toBeInstanceOf(RelayerUnsettledError);
     expect(chain.sent).toHaveLength(2);
     expect(await store.get(keys.relayerSpent(relayerAccount.address, "2026-10-07"))).toBe(spent);
     expect(await store.get(keys.relayerNonce(relayerAccount.address))).toBe("9");
@@ -732,6 +739,88 @@ describe("submitClaim", () => {
     const chain = fakeChain();
     expect(() => relayerFor(chain, createMemoryStore(), { dailyCapWei: 0n })).toThrow();
     expect(() => relayerFor(chain, createMemoryStore(), { maxGasPriceWei: 0n })).toThrow();
+  });
+});
+
+describe("submitClaim: one nonce sequence with the version 3 relayer (V3-C52)", () => {
+  const ESCROW_VAULT = currentVault(56)?.address as Hex;
+  const vector = JSON.parse(readFileSync(new URL("../../contracts/test/vectors/v3-bnb.json", import.meta.url), "utf8"));
+  const dayKey = keys.relayerSpent(relayerAccount.address, "2026-10-07");
+
+  // Nonce 7 holds a relayed purchase this wallet signed for the version 3 vault, sent only to the
+  // private RPC, so the node's pending count stays at 7 while the shared counter says 8.
+  async function pendingPurchase(store: KvStore, deadline: bigint): Promise<Hex> {
+    const data = buyAndGiftCallData({
+      terms: { ...vector.terms, slots: Number(vector.terms.slots), opensAt: BigInt(vector.terms.opensAt), expiry: BigInt(vector.terms.expiry), gateMin: BigInt(vector.terms.gateMin) },
+      note: vector.note,
+      keyProof: vector.keyProof.signature,
+      buy: { payer: vector.buy.payer, amountIn: BigInt(vector.buy.amountIn), minStockOut: BigInt(vector.buy.minStockOut), deadline },
+      routerCallData: vector.routerCallData,
+      permitNonce: BigInt(vector.permit2.nonce),
+      permitSignature: vector.permit2.signature,
+      serverOk: vector.serverOk.signature,
+    });
+    const raw = (await relayerAccount.signTransaction({ type: "legacy", chainId: 56, to: ESCROW_VAULT, value: 0n, data, gas: 1_000_000n, gasPrice: GAS_PRICE, nonce: 7 })).toLowerCase() as Hex;
+    await store.set(keys.relayerTx(relayerAccount.address, 7n), raw);
+    await store.set(keys.relayerNonce(relayerAccount.address), "8");
+    return raw;
+  }
+
+  function privateEndpoint(answer: SendOutcome) {
+    const sent: Hex[] = [];
+    const rpc: PrivateRpc = { host: "rpc.48.club", verify: async () => "ok", send: async (raw) => (sent.push(raw), answer) };
+    return { rpc, sent };
+  }
+
+  it("the first vault's claim does not take the nonce of a pending private purchase", async () => {
+    const store = createMemoryStore();
+    const chain = fakeChain();
+    const purchase = await pendingPurchase(store, BLOCK_TIME + 300n);
+    const endpoint = privateEndpoint({ kind: "unknown", detail: "timed out" });
+    const err = await relayerFor(chain, store, { privateRpc: endpoint.rpc }).submitClaim(await claimInput()).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(RelayerUnsettledError);
+    expect(err).toBeInstanceOf(RelayerBusyError);
+    expect(endpoint.sent).toEqual([purchase]);
+    expect(chain.tried).toEqual([]);
+    expect(await store.get(keys.relayerNonce(relayerAccount.address))).toBe("8");
+    expect(await store.get(dayKey)).toBe("0");
+    expect(await store.get(keys.relayerSendLock(relayerAccount.address))).toBeNull();
+  });
+
+  it("a private purchase past its deadline frees its nonce for the first vault's claim", async () => {
+    const store = createMemoryStore();
+    const chain = fakeChain();
+    await pendingPurchase(store, BLOCK_TIME - 1n);
+    const endpoint = privateEndpoint({ kind: "held" });
+    await relayerFor(chain, store, { privateRpc: endpoint.rpc }).submitClaim(await claimInput());
+    const floor = (GAS_PRICE * 115n + 99n) / 100n;
+    const claim = parseTransaction(chain.sent[0] as Hex);
+    expect([claim.nonce, claim.gasPrice, claim.to]).toEqual([7, floor, VAULT.toLowerCase()]);
+    expect(endpoint.sent).toEqual([]);
+    expect(await store.get(keys.relayerNonce(relayerAccount.address))).toBe("8");
+    expect(await store.get(dayKey)).toBe((PADDED_GAS * floor).toString());
+  });
+
+  it("no private RPC set and a purchase still in its deadline is unsure, not lost", async () => {
+    const store = createMemoryStore();
+    const chain = fakeChain();
+    await pendingPurchase(store, BLOCK_TIME + 300n);
+    await expect(relayerFor(chain, store).submitClaim(await claimInput())).rejects.toBeInstanceOf(RelayerUnsettledError);
+    expect(chain.tried).toEqual([]);
+    expect(await store.get(keys.relayerNonce(relayerAccount.address))).toBe("8");
+    expect(await store.get(dayKey)).toBe("0");
+  });
+
+  it("offers a held purchase again only to the private RPC, and the claim takes the nonce after it", async () => {
+    const store = createMemoryStore();
+    const chain = fakeChain();
+    chain.node.pending = 7;
+    const purchase = await pendingPurchase(store, BLOCK_TIME + 300n);
+    const endpoint = privateEndpoint({ kind: "held" });
+    await relayerFor(chain, store, { privateRpc: endpoint.rpc }).submitClaim(await claimInput());
+    expect(endpoint.sent).toEqual([purchase]);
+    expect(chain.tried.map((raw) => parseTransaction(raw).nonce)).toEqual([8]);
+    expect(chain.tried).not.toContain(purchase);
   });
 });
 

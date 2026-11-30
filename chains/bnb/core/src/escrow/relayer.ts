@@ -40,7 +40,6 @@ import type {
   RelayerLock,
   RelayRefusalCode,
 } from '@moi/escrow/adapter'
-import { SPONSOR_GAS_FLOOR_USD8 } from '@moi/escrow/gate'
 import { parseAddress, vaultByAddress, vaultsOn } from '@moi/escrow/registry'
 import { normaliseSignature } from '@moi/escrow/typedData'
 import { CHAIN_ID } from '../chain.ts'
@@ -58,10 +57,12 @@ import { escrowVault, type EscrowEvent } from './vault.ts'
 // the vault's own event in a mined receipt. Purchases go out only through the private RPC (V3-C87).
 //
 // One nonce sequence (V3-C52). The first BNB relayer (../relayer.ts) signs from the same wallet, so both take the
-// same send lock, read the same nonce counter and keep their signed bytes under the same per-nonce keys. A private
-// purchase is invisible to the public node until it lands, so a stored counter above the node's pending count is
-// normal here. The bytes in such a gap are offered again only by the route they first went out on, so purchase
-// bytes never reach the public node.
+// same send lock, read the same nonce counter, keep their signed bytes under the same per-nonce keys and judge a gap
+// in that sequence by the one rule here, gapStanding. A private purchase is invisible to the public node until it
+// lands, so a stored counter above the node's pending count is normal. The bytes in such a gap are offered again
+// only by the route they first went out on, so purchase bytes never reach the public node.
+//
+// ../relayer.ts reaches the browser through confirmClaim, so this module imports nothing that needs Node.
 
 /** The four vault functions the relayer signs for, by selector, checked against the generated ABI at load. */
 export const ESCROW_SELECTORS = Object.freeze({
@@ -110,6 +111,12 @@ export const PURCHASE_SHARE_PERCENT = 50n
 export const SENDER_SHARE_DIVISOR = 10n
 /** No claim is sent this close to its gift's expiry by the latest block's time (V3-C52). */
 export const EXPIRY_MARGIN_SECONDS = 60n
+/**
+ * Moi pays for a decline or a refund only when one slot was worth at least $0.50 at creation, in dollars with 8
+ * decimals: @moi/escrow's SPONSOR_GAS_FLOOR_USD8, which a test holds this equal to. Not imported, because that module
+ * needs node:crypto and this one must load in a browser.
+ */
+export const SPONSOR_FLOOR_USD8 = 50_000_000n
 
 // Long enough for a simulation, an estimate and a send on a slow node; checked again right before signing.
 const LOCK_TTL_SECONDS = 30
@@ -146,6 +153,8 @@ const RAW_TX_TEXT = /^0x(?:[0-9a-f]{2})+$/
 const HASH_TEXT = /^0x[0-9a-f]{64}$/
 
 const firstVault = vaultsOn(CHAIN_ID).find((record) => record.generation === 'v1-bnb')?.address ?? null
+/** The registry's version 3 vault on BNB Chain, which ../relayer.ts names in its GapContext. */
+export const BNB_ESCROW_VAULT: Address | null = vaultsOn(CHAIN_ID).find((record) => record.generation === 'v3' && record.live)?.address ?? null
 const firstVaultClaim = giftVaultAbi.find((item) => item.type === 'function' && item.name === 'claim')
 if (firstVaultClaim === undefined) throw new Error('The generated GiftVault ABI has no claim function.')
 const FIRST_VAULT_CLAIM_SELECTOR = toFunctionSelector(firstVaultClaim)
@@ -418,8 +427,135 @@ function utcDay(timestamp: bigint): string {
   return new Date(Number(timestamp) * 1000).toISOString().slice(0, 10)
 }
 
-/** Signed bytes read back from the store and judged ours: where they went, at what nonce and price. */
-type OwnTx = Readonly<{ raw: Hex; hash: Hex; nonce: number; gasPrice: bigint; route: 'public' | 'private'; buyDeadline: bigint | null }>
+/**
+ * Offers signed bytes to the normal node once and says what it answered. Only a JSON-RPC error reply, or a 429, is
+ * the node's own answer that it did not take them; any other failure is 'unknown'. Never throws.
+ */
+async function sendPublic(walletClient: Pick<WalletClient, 'sendRawTransaction'>, raw: Hex): Promise<SendOutcome> {
+  const expected = keccak256(raw)
+  try {
+    const hash = await walletClient.sendRawTransaction({ serializedTransaction: raw as TransactionSerialized })
+    if (typeof hash === 'string' && hash.toLowerCase() === expected) return { kind: 'accepted', hash: expected }
+    return { kind: 'unknown', detail: 'the node named another hash' }
+  } catch (err) {
+    const chain = causes(err)
+    const answered = chain.some((e) => e instanceof RpcRequestError) || chain.some((e) => e instanceof HttpRequestError && e.status === 429)
+    const text = chain
+      .flatMap((e) => [(e as { details?: unknown }).details, (e as { shortMessage?: unknown }).shortMessage, (e as { message?: unknown }).message])
+      .filter((t): t is string => typeof t === 'string')
+      .join(' | ')
+    if (!answered) return { kind: 'unknown', detail: 'no answer from the node' }
+    const kind = classifyRefusal(text)
+    return kind === 'refused' ? { kind, detail: text } : { kind }
+  }
+}
+
+async function nodeKnows(client: Pick<PublicClient, 'getTransaction'>, hash: Hex): Promise<boolean> {
+  try {
+    await client.getTransaction({ hash })
+    return true
+  } catch (err) {
+    if (err instanceof TransactionNotFoundError) return false
+    throw err
+  }
+}
+
+/** What either BNB relayer tells gapStanding about one nonce of the wallet's shared sequence. */
+export type GapContext = Readonly<{
+  /** The relayer wallet both relayers sign with. */
+  relayer: Address
+  /** The first BNB vault, whose one relayed call is claim, and the version 3 vault: the only places it sends to. */
+  vaults: Readonly<{ first: Address | null; escrow: Address | null }>
+  /** The gap nonce the bytes were stored under. */
+  nonce: number
+  /** The latest block's time, by which a purchase's deadline is judged. */
+  timestamp: bigint
+  privateRpc: PrivateRpc | null
+  walletClient: Pick<WalletClient, 'sendRawTransaction'>
+  client: Pick<PublicClient, 'getTransaction'>
+}>
+
+export type GapStanding = 'kept' | 'lost' | 'unsure'
+
+/** Signed bytes read back from the store and judged this wallet's: where they went, at what nonce and price. */
+export type GapTx = Readonly<{ raw: Hex; hash: Hex; nonce: number; gasPrice: bigint; route: 'public' | 'private'; buyDeadline: bigint | null }>
+
+/**
+ * The bytes stored for `ctx.nonce`, when they are what one of the two BNB relayers signs: a legacy, zero-value
+ * transaction on chain 56 from `ctx.relayer` at exactly that nonce, to the version 3 vault under one of the four
+ * pinned selectors, or to the first vault decoding as its claim (standard 3). Anything else is null.
+ */
+export async function readGapTx(value: unknown, ctx: GapContext): Promise<GapTx | null> {
+  if (typeof value !== 'string' || value.length > MAX_STORED_TX_HEX || !RAW_TX_TEXT.test(value)) return null
+  const raw = value as Hex
+  try {
+    const tx = parseTransaction(raw)
+    if (tx.type !== 'legacy' || tx.chainId !== CHAIN_ID || tx.nonce !== ctx.nonce || (tx.value ?? 0n) !== 0n) return null
+    if (typeof tx.to !== 'string' || tx.data === undefined || typeof tx.gasPrice !== 'bigint') return null
+    const to = getAddress(tx.to)
+    let route: GapTx['route'] = 'public'
+    let buyDeadline: bigint | null = null
+    if (ctx.vaults.escrow !== null && to === getAddress(ctx.vaults.escrow)) {
+      const call = decodeFunctionData({ abi: bStockGiftVaultAbi, data: tx.data })
+      if (!Object.hasOwn(ESCROW_SELECTORS, call.functionName)) return null
+      if (slice(tx.data, 0, 4) !== ESCROW_SELECTORS[call.functionName as CallKind]) return null
+      if (call.functionName === 'buyAndGift') {
+        route = 'private'
+        buyDeadline = call.args[3].deadline
+      }
+    } else if (ctx.vaults.first !== null && to === getAddress(ctx.vaults.first)) {
+      if (slice(tx.data, 0, 4) !== FIRST_VAULT_CLAIM_SELECTOR) return null
+      if (decodeFunctionData({ abi: giftVaultAbi, data: tx.data }).functionName !== 'claim') return null
+    } else {
+      return null
+    }
+    const signer = await recoverTransactionAddress({ serializedTransaction: raw as TransactionSerialized })
+    if (getAddress(signer) !== getAddress(ctx.relayer)) return null
+    return { raw, hash: keccak256(raw), nonce: tx.nonce, gasPrice: tx.gasPrice, route, buyDeadline }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Whether the transaction stored under one gap nonce may still land: the one rule both BNB relayers apply before
+ * they reuse a nonce of the shared wallet (V3-C52). A nonce is reused only when nothing this wallet signed for it can
+ * still land.
+ * - 'lost': no bytes, bytes neither relayer would sign (readGapTx), or a purchase past its deadline, which can only
+ *   revert and is never offered again.
+ * - 'kept': the bytes were offered again by their own route and taken, already held, or their nonce is already mined,
+ *   or the node still knows their hash. A purchase only ever goes to the private RPC.
+ * - 'unsure': they may still land and nobody could say. The private RPC gave anything but a clear take (a refusal
+ *   does not prove it dropped an earlier copy); no private RPC is set while the purchase is inside its deadline; or
+ *   the node refused other bytes and does not know them, when another node behind it may.
+ * Never throws: a failure anywhere is 'unsure'.
+ */
+export async function gapStanding(value: string | null, ctx: GapContext): Promise<GapStanding> {
+  try {
+    const tx = await readGapTx(value, ctx)
+    if (tx === null) return 'lost'
+    if (tx.route === 'private') {
+      if (tx.buyDeadline !== null && tx.buyDeadline < ctx.timestamp) return 'lost'
+      if (ctx.privateRpc === null) return 'unsure'
+      const outcome = await ctx.privateRpc.send(tx.raw)
+      return outcome.kind === 'accepted' || outcome.kind === 'held' || outcome.kind === 'nonce_used' ? 'kept' : 'unsure'
+    }
+    const outcome = await sendPublic(ctx.walletClient, tx.raw)
+    if (outcome.kind === 'accepted' || outcome.kind === 'held' || outcome.kind === 'nonce_used') return 'kept'
+    return (await nodeKnows(ctx.client, tx.hash)) ? 'kept' : 'unsure'
+  } catch {
+    return 'unsure'
+  }
+}
+
+/**
+ * The lowest gas price a send that reuses `ctx.nonce` may pay: 15 percent above the stored bytes, rounded up, so a
+ * pool still holding them takes the new send as their replacement. 0 for bytes readGapTx does not accept.
+ */
+export async function replacementFloor(value: string | null, ctx: GapContext): Promise<bigint> {
+  const tx = await readGapTx(value, ctx)
+  return tx === null ? 0n : (tx.gasPrice * REPLACEMENT_PRICE_PERCENT + 99n) / 100n
+}
 
 type PurchaseRecord = Readonly<{ hash: Hex; nonce: number; sentAt: string }>
 
@@ -567,94 +703,11 @@ export function createEscrowRelayer(opts: Readonly<{
     }
   }
 
-  // Bytes read back from the store count only when they are what signVaultTx or ../relayer.ts signs: a legacy,
-  // zero-value transaction on chain 56 from this wallet, to this vault under a pinned selector or to the first BNB
-  // vault's claim (standard 3). Anything else is null, which the nonce chooser treats as missing.
-  async function ownTx(value: string): Promise<OwnTx | null> {
-    if (value.length > MAX_STORED_TX_HEX || !RAW_TX_TEXT.test(value)) return null
-    const raw = value as Hex
-    try {
-      const tx = parseTransaction(raw)
-      if (tx.type !== 'legacy' || tx.chainId !== CHAIN_ID || typeof tx.nonce !== 'number' || (tx.value ?? 0n) !== 0n) return null
-      if (typeof tx.to !== 'string' || tx.data === undefined || typeof tx.gasPrice !== 'bigint') return null
-      const to = getAddress(tx.to)
-      let route: OwnTx['route'] = 'public'
-      let buyDeadline: bigint | null = null
-      if (to === vault) {
-        const call = decodeFunctionData({ abi: bStockGiftVaultAbi, data: tx.data })
-        if (!Object.hasOwn(ESCROW_SELECTORS, call.functionName)) return null
-        if (slice(tx.data, 0, 4) !== ESCROW_SELECTORS[call.functionName as CallKind]) return null
-        if (call.functionName === 'buyAndGift') {
-          route = 'private'
-          buyDeadline = call.args[3].deadline
-        }
-      } else if (to !== firstVault || slice(tx.data, 0, 4) !== FIRST_VAULT_CLAIM_SELECTOR) {
-        return null
-      }
-      const signer = await recoverTransactionAddress({ serializedTransaction: raw as TransactionSerialized })
-      if (getAddress(signer) !== relayer) return null
-      return { raw, hash: keccak256(raw), nonce: tx.nonce, gasPrice: tx.gasPrice, route, buyDeadline }
-    } catch {
-      return null
-    }
-  }
-
-  async function sendPublic(raw: Hex): Promise<SendOutcome> {
-    const expected = keccak256(raw)
-    try {
-      const hash = await walletClient.sendRawTransaction({ serializedTransaction: raw as TransactionSerialized })
-      if (typeof hash === 'string' && hash.toLowerCase() === expected) return { kind: 'accepted', hash: expected }
-      return { kind: 'unknown', detail: 'the node named another hash' }
-    } catch (err) {
-      // Only a JSON-RPC error reply, or a 429, is the node's own answer that it did not take the bytes.
-      const chain = causes(err)
-      const answered = chain.some((e) => e instanceof RpcRequestError) || chain.some((e) => e instanceof HttpRequestError && e.status === 429)
-      const text = chain
-        .flatMap((e) => [(e as { details?: unknown }).details, (e as { shortMessage?: unknown }).shortMessage, (e as { message?: unknown }).message])
-        .filter((t): t is string => typeof t === 'string')
-        .join(' | ')
-      if (!answered) return { kind: 'unknown', detail: 'no answer from the node' }
-      const kind = classifyRefusal(text)
-      return kind === 'refused' ? { kind, detail: text } : { kind }
-    }
-  }
-
-  async function nodeKnows(hash: Hex): Promise<boolean> {
-    try {
-      await client.getTransaction({ hash })
-      return true
-    } catch (err) {
-      if (err instanceof TransactionNotFoundError) return false
-      throw err
-    }
-  }
-
-  /**
-   * Whether a gap transaction is still on its way. Purchase bytes go only to the private RPC, and not at all once
-   * their deadline has passed, since then they can only revert. 'unsure' when the private RPC gives no clear
-   * answer, so the relayer does not race a purchase that may be pending.
-   */
-  async function reoffer(tx: OwnTx, timestamp: bigint): Promise<'kept' | 'lost' | 'unsure'> {
-    if (tx.route === 'private') {
-      if (privateRpc === null || (tx.buyDeadline !== null && tx.buyDeadline < timestamp)) return 'lost'
-      const outcome = await privateRpc.send(tx.raw)
-      if (outcome.kind === 'unknown') return 'unsure'
-      return outcome.kind === 'refused' ? 'lost' : 'kept'
-    }
-    const outcome = await sendPublic(tx.raw)
-    if (outcome.kind === 'accepted' || outcome.kind === 'held' || outcome.kind === 'nonce_used') return 'kept'
-    try {
-      return (await nodeKnows(tx.hash)) ? 'kept' : 'lost'
-    } catch {
-      return 'unsure'
-    }
-  }
-
   /**
    * The nonce for the next send, under the send lock. The node's pending count, unless the shared counter is above
-   * it; then each nonce in between (at most five, lowest first) is offered again from its stored bytes. The first
-   * one that is gone (no bytes, refused, or a purchase past its deadline) is the answer, the counter goes back to
-   * it, and the new send must pay 15 percent over the bytes it may replace. All kept: the counter is the answer.
+   * it; then each nonce in between (at most five, lowest first) is judged by gapStanding. The first 'lost' one is
+   * the answer, the counter goes back to it, and the new send pays at least replacementFloor; an 'unsure' one refuses
+   * 'relayer_unsettled' and changes nothing. All kept: the counter is the answer.
    */
   async function chooseNonce(timestamp: bigint): Promise<Readonly<{ nonce: number; floorPrice: bigint }> | EscrowRefused> {
     let counted: number | null
@@ -674,16 +727,15 @@ export function createEscrowRelayer(opts: Readonly<{
     if (counted === null || counted <= pending) return { nonce: pending, floorPrice: 0n }
     const top = Math.min(counted, pending + MAX_GAP_REFILL)
     for (let n = pending; n < top; n += 1) {
-      let stored: OwnTx | null
+      const ctx: GapContext = { relayer, vaults: { first: firstVault, escrow: vault }, nonce: n, timestamp, privateRpc, walletClient, client }
+      let stored: string | null
       try {
-        const value = await store.get(keys.relayerTx(relayer, BigInt(n)))
-        const parsed = value === null ? null : await ownTx(value)
-        stored = parsed !== null && parsed.nonce === n ? parsed : null
+        stored = await store.get(keys.relayerTx(relayer, BigInt(n)))
       } catch {
         return refused('store_unavailable', 'sent transaction')
       }
-      const standing = stored === null ? 'lost' : await reoffer(stored, timestamp)
-      if (standing === 'unsure') return refused('relayer_unsettled', `nonce ${n}: no clear answer about the transaction sent with it`)
+      const standing = await gapStanding(stored, ctx)
+      if (standing === 'unsure') return refused('relayer_unsettled', `nonce ${n}: what was sent with it may still land`)
       if (standing === 'lost') {
         try {
           await store.set(keys.relayerNonce(relayer), String(n))
@@ -691,8 +743,7 @@ export function createEscrowRelayer(opts: Readonly<{
           return refused('store_unavailable', 'nonce counter')
         }
         note({ event: 'relayer_nonce_reset', nonce: n, counter: counted })
-        const floorPrice = stored === null ? 0n : (stored.gasPrice * REPLACEMENT_PRICE_PERCENT + 99n) / 100n
-        return { nonce: n, floorPrice }
+        return { nonce: n, floorPrice: await replacementFloor(stored, ctx) }
       }
     }
     return { nonce: counted, floorPrice: 0n }
@@ -835,7 +886,7 @@ export function createEscrowRelayer(opts: Readonly<{
     if (route === 'private') {
       outcome = privateRpc === null ? { kind: 'refused', detail: 'no private RPC' } : await privateRpc.send(raw)
     } else {
-      outcome = await sendPublic(raw)
+      outcome = await sendPublic(walletClient, raw)
     }
     if (outcome.kind === 'refused' || outcome.kind === 'nonce_used') {
       // The endpoint answered and holds nothing of this call. A refusal leaves the nonce free, so the counter goes
@@ -888,7 +939,7 @@ export function createEscrowRelayer(opts: Readonly<{
       return refused('store_unavailable', 'gift value')
     }
     if (reading?.kind === 'store_unavailable') return refused('store_unavailable', 'gift value')
-    if (reading?.kind !== 'priced' || typeof reading.perSlotUsd8 !== 'bigint' || reading.perSlotUsd8 < SPONSOR_GAS_FLOOR_USD8) {
+    if (reading?.kind !== 'priced' || typeof reading.perSlotUsd8 !== 'bigint' || reading.perSlotUsd8 < SPONSOR_FLOOR_USD8) {
       return refused('not_sponsored', 'a slot was worth less than $0.50 at creation, or has no price')
     }
     return null

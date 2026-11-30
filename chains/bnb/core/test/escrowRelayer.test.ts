@@ -31,6 +31,7 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { bsc } from 'viem/chains'
 import { describe, expect, it } from 'vitest'
 import type { GiftValueReading } from '@moi/escrow/adapter'
+import { SPONSOR_GAS_FLOOR_USD8 } from '@moi/escrow/gate'
 import { currentVault, vaultsOn } from '@moi/escrow/registry'
 import { termsHash } from '@moi/escrow/typedData'
 import { bStockGiftVaultAbi } from '../src/escrow/abi.ts'
@@ -45,6 +46,7 @@ import {
   PURCHASE_SHARE_PERCENT,
   refusedBeforeSend,
   SENDER_SHARE_DIVISOR,
+  SPONSOR_FLOOR_USD8,
   type BuyToRelay,
   type EscrowRelayer,
 } from '../src/escrow/relayer.ts'
@@ -435,6 +437,10 @@ describe('day caps for this vault', () => {
     expect(await locked(relayer, (lock) => relayer.relayRefund(lock, { giftId: 7n, sender: SENDER }))).toMatchObject({ kind: 'sent', refunded: { amount: AMOUNT } })
   })
 
+  it("holds its $0.50 floor equal to @moi/escrow's gate, which it does not import", () => {
+    expect(SPONSOR_FLOOR_USD8).toBe(SPONSOR_GAS_FLOOR_USD8)
+  })
+
   it('pays for a decline or a refund only when a slot was worth at least $0.50 at creation', async () => {
     const below: GiftValueReading = { kind: 'priced', perSlotUsd8: 49_999_999n, totalUsd8: 49_999_999n }
     const chain = fakeChain()
@@ -501,6 +507,16 @@ describe('one nonce sequence across the private and public routes', () => {
     const claim = parseTransaction(chain.publicSent[0] as Hex)
     expect(claim.nonce).toBe(7)
     expect(claim.gasPrice).toBe((GAS_PRICE * 115n + 99n) / 100n)
+  })
+
+  it('with no private RPC set, treats a purchase still inside its deadline as unsure, never as lost', async () => {
+    const chain = fakeChain({ privateMining: 'never' })
+    const { relayer, store } = relayerFor(chain)
+    await locked(relayer, (lock) => relayer.relayBuy(lock, VECTOR_BUY))
+    const blind = relayerFor(chain, { store, privateRpc: null }).relayer
+    expect(await locked(blind, (lock) => blind.relayClaim(lock, claimOf()))).toMatchObject({ code: 'relayer_unsettled' })
+    expect(chain.publicSent).toEqual([])
+    expect(await store.get(keys.relayerNonce(RELAYER))).toBe('8')
   })
 
   it('waits rather than race a purchase the private RPC gives no clear answer about', async () => {

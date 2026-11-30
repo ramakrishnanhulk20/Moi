@@ -23,6 +23,8 @@ import {
 } from "viem";
 import { z } from "zod";
 import { CHAIN_ID } from "./chain.ts";
+import type { PrivateRpc } from "./escrow/privateRpc.ts";
+import type { GapContext } from "./escrow/relayer.ts";
 import { gasLimitFor } from "./gas.ts";
 import { giftVaultAbi } from "./generated/giftVaultAbi.ts";
 import { parseGiftId } from "./gift.ts";
@@ -61,13 +63,15 @@ const NONCE_TEXT = /^(?:0|[1-9][0-9]{0,15})$/;
 // A signed claim is about 340 bytes. Four times that is still far below anything a real claim needs.
 const MAX_RAW_TX_HEX = 2 + 2 * 1_400;
 const RAW_TX_TEXT = /^0x(?:[0-9a-f]{2})+$/;
-// geth, the client BSC nodes run, answers this when its pool already holds the exact bytes sent.
-// Other wordings are not matched here; the node is asked for the hash instead.
-const ALREADY_KNOWN_TEXT = /already known/i;
 
 const claimFunction = giftVaultAbi.find((item) => item.type === "function" && item.name === "claim");
 if (claimFunction === undefined) throw new Error("The generated GiftVault ABI has no claim function.");
 const CLAIM_SELECTOR = toFunctionSelector(claimFunction);
+
+// The gap judge both BNB relayers share (V3-C52), loaded only when a gap needs judging: the browser
+// imports confirmClaim from this file, and the judge brings the version 3 vault's ABI and the vault
+// list with it, which a bundler then keeps in a chunk the page never fetches.
+const gapJudge = () => import("./escrow/relayer.ts");
 
 /**
  * What the relayer stores per gift once a claim is broadcast: the hash, the signed bytes, when, and
@@ -128,6 +132,19 @@ export class ClaimRefusedError extends RelayerError {
 export class RelayerBusyError extends RelayerError {
   constructor() {
     super("RelayerBusyError", "The relayer is busy. Try again shortly.");
+  }
+}
+
+/**
+ * A nonce of the wallet's shared sequence holds a transaction that may still land, a version 3 purchase still in
+ * the private RPC for one, and nobody could say whether it will (V3-C52). Nothing was sent and the counter is
+ * unchanged. A RelayerBusyError, so every route answers it as busy: try again shortly.
+ */
+export class RelayerUnsettledError extends RelayerBusyError {
+  constructor() {
+    super();
+    this.name = "RelayerUnsettledError";
+    this.message = "A transaction this relayer sent may still land. Try again shortly.";
   }
 }
 
@@ -201,20 +218,6 @@ function isRevert(err: unknown): boolean {
   );
 }
 
-// viem nests the node's own message a few levels down, so the whole cause chain is read. The
-// bound keeps a cyclic chain finite.
-function saysAlreadyKnown(err: unknown): boolean {
-  let node: unknown = err;
-  for (let depth = 0; depth < 16 && typeof node === "object" && node !== null; depth += 1) {
-    const { message, details } = node as { message?: unknown; details?: unknown };
-    if ((typeof message === "string" && ALREADY_KNOWN_TEXT.test(message)) || (typeof details === "string" && ALREADY_KNOWN_TEXT.test(details))) {
-      return true;
-    }
-    node = (node as { cause?: unknown }).cause;
-  }
-  return false;
-}
-
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 const newToken = () => globalThis.crypto.randomUUID();
@@ -227,6 +230,10 @@ const newToken = () => globalThis.crypto.randomUUID();
  * `store` must be the shared store (createUpstashStore). Any other store, the in-process memory
  * store included, is accepted only with `allowMemoryStore: true`, which is for tests and a
  * one-process script, never a server (C38).
+ * The same wallet sends for the version 3 vault (escrow/relayer.ts), whose purchases go only through
+ * the private RPC. `privateRpc` is that endpoint, so a purchase still waiting there can be offered
+ * again before a claim takes a later nonce; without it such a purchase leaves claims refused with
+ * RelayerUnsettledError until it lands or passes its deadline (V3-C52).
  * Throws at creation when an option is missing or not above zero, the account is not local, or
  * the store is not shared and allowMemoryStore is not true.
  */
@@ -241,8 +248,10 @@ export function createRelayer(opts: {
   claimGasCap?: bigint;
   now?: () => Date;
   allowMemoryStore?: boolean;
+  privateRpc?: PrivateRpc | null;
 }): { submitClaim(input: ClaimInput, options?: ClaimOptions): Promise<{ txHash: Hex; reused: boolean }> } {
   const { account, client, walletClient, store, maxGasPriceWei, dailyCapWei } = opts;
+  const privateRpc = opts.privateRpc ?? null;
   const claimGasCap = opts.claimGasCap ?? DEFAULT_CLAIM_GAS_CAP;
   const now = opts.now ?? (() => new Date());
   if (account?.type !== "local" || typeof account.signTransaction !== "function") {
@@ -432,55 +441,35 @@ export function createRelayer(opts: {
     return account.signTransaction({ type: "legacy", chainId: CHAIN_ID, to: vault, value: 0n, data: tx.data, gas: tx.gas, gasPrice: tx.gasPrice, nonce: tx.nonce });
   }
 
-  // Bytes stored for a nonce count only when ownClaimTx accepts them and they carry that nonce.
-  // Anything else is null, which the gap refill treats as missing.
-  async function readSentRaw(nonce: number): Promise<Hex | null> {
-    const value = await store.get(keys.relayerTx(relayer, BigInt(nonce)));
-    if (value === null) return null;
-    const tx = await ownClaimTx(value);
-    return tx !== null && tx.nonce === nonce ? (value as Hex) : null;
-  }
-
-  // The same bytes carry the same nonce, so sending them again can only refill that nonce, never
-  // add a second transaction. Success is the node taking them, saying its pool already holds them,
-  // or knowing the hash when asked: behind a load balancer the node that answers the send may not
-  // be the one that answers the lookup.
-  async function rebroadcast(raw: Hex): Promise<void> {
-    const hash = keccak256(raw);
-    try {
-      const nodeHash = await walletClient.sendRawTransaction({ serializedTransaction: raw });
-      if (typeof nodeHash !== "string" || nodeHash.toLowerCase() !== hash) {
-        throw new Error("The node reported a different hash for a rebroadcast transaction.");
-      }
-    } catch (err) {
-      if (saysAlreadyKnown(err) || (await nodeKnows(hash))) return;
-      throw err;
-    }
-  }
-
   /**
    * The nonce for the next claim, read under the send lock (C39). The node's pending count is used
-   * unless the relayer's stored counter is above it. Then the nonces from the pending count up to
-   * the counter, at most five, are gaps the node has lost: their stored signed bytes are sent again,
-   * lowest first, and the counter is the answer. A rebroadcast the node refuses and does not hold
-   * throws, so nothing new is signed above a gap that could not be refilled.
+   * unless the stored counter, which the version 3 relayer shares, is above it. Then each nonce from
+   * the pending count up to the counter, at most five, lowest first, is judged by gapStanding, the
+   * one rule both BNB relayers use (V3-C52): bytes still on their way have been offered again by
+   * their own route, a purchase only to the private RPC, and the walk goes on. The first nonce
+   * whose bytes can no longer land is the answer, the counter goes back to it, and the claim must
+   * pay at least replacementFloor. A nonce whose bytes may still land, and nobody could say,
+   * throws RelayerUnsettledError and changes nothing. All kept, the counter is the answer.
    */
-  async function chooseNonce(): Promise<number> {
+  async function chooseNonce(timestamp: bigint): Promise<{ nonce: number; floorPrice: bigint }> {
     const [counted, pending] = await Promise.all([readNonceCounter(), client.getTransactionCount({ address: relayer, blockTag: "pending" })]);
-    if (counted === null || counted <= pending) return pending;
-    const gap = Array.from({ length: Math.min(counted - pending, MAX_GAP_REFILL) }, (_, i) => pending + i);
-    const raws = await Promise.all(gap.map(readSentRaw));
-    if (raws.some((raw) => raw === null)) {
-      // WHY: without the signed bytes for a lost nonce the gap cannot be refilled, and a claim sent
-      // above a gap waits behind it for good. Going back to the node's count lets this claim take
-      // the lowest free nonce and close the gap. The claim that was dropped keeps its own record;
-      // once this claim is mined on that nonce, the C35 path finds that record dead and the next
-      // request for its gift claims afresh.
-      await store.set(keys.relayerNonce(relayer), String(pending));
-      return pending;
+    if (counted === null || counted <= pending) return { nonce: pending, floorPrice: 0n };
+    const top = Math.min(counted, pending + MAX_GAP_REFILL);
+    const { BNB_ESCROW_VAULT, gapStanding, replacementFloor } = await gapJudge();
+    for (let n = pending; n < top; n += 1) {
+      const ctx: GapContext = { relayer, vaults: { first: vault, escrow: BNB_ESCROW_VAULT }, nonce: n, timestamp, privateRpc, walletClient, client };
+      const stored = await store.get(keys.relayerTx(relayer, BigInt(n)));
+      const standing = await gapStanding(stored, ctx);
+      if (standing === "unsure") throw new RelayerUnsettledError();
+      if (standing === "lost") {
+        // WHY: nothing fills this nonce unless this claim does, and every later send waits behind
+        // it. A claim that was dropped keeps its own record; once this claim is mined on that
+        // nonce, the C35 path finds that record dead and the next request for its gift claims afresh.
+        await store.set(keys.relayerNonce(relayer), String(n));
+        return { nonce: n, floorPrice: await replacementFloor(stored, ctx) };
+      }
     }
-    for (const raw of raws) await rebroadcast(raw as Hex);
-    return counted;
+    return { nonce: counted, floorPrice: 0n };
   }
 
   async function claimUnderLock(
@@ -541,7 +530,8 @@ export function createRelayer(opts: {
       const gasPrice = await client.getGasPrice();
       if (gasPrice <= 0n || gasPrice > maxGasPriceWei) throw new GasPriceTooHighError();
 
-      const cost = gas * gasPrice;
+      // A let: a replacement price found under the send lock adds to it, and giveBack returns it all.
+      let cost = gas * gasPrice;
       const day = now().toISOString().slice(0, 10);
       const spentKey = keys.relayerSpent(relayer, day);
       const spent = await store.incrBy(spentKey, cost, SPENT_TTL_SECONDS);
@@ -604,8 +594,25 @@ export function createRelayer(opts: {
         // sent, and reusing its nonce would replace or jam that claim. The relayer's own counter in
         // the shared store remembers every send; the chain count wins only when it is ahead, which
         // covers transactions sent outside this code. Both are read under the send lock.
-        const nonce = await chooseNonce();
-        raw = (await signClaimTx({ data, gas, gasPrice, nonce })).toLowerCase() as Hex;
+        const { nonce, floorPrice } = await chooseNonce(latest.timestamp);
+        let price = gasPrice;
+        if (floorPrice > gasPrice) {
+          // WHY (V3-C52): this nonce's earlier bytes may still sit in a pool, which takes a
+          // replacement only at a higher price. The ceiling holds, and the extra counts against the
+          // day and the sender's share before anything is signed. Both adds land before cost grows,
+          // so giveBack returns exactly what was added; if one threw, the other stays counted.
+          if (floorPrice > maxGasPriceWei) throw new GasPriceTooHighError();
+          const extra = gas * (floorPrice - gasPrice);
+          const [dayTotal, shareTotal] = await Promise.all([
+            store.incrBy(spentKey, extra, SPENT_TTL_SECONDS),
+            senderKey === null ? Promise.resolve(0n) : store.incrBy(senderKey, extra, SPENT_TTL_SECONDS),
+          ]);
+          cost += extra;
+          if (dayTotal > dailyCapWei) throw new DailyCapReachedError();
+          if (senderKey !== null && shareTotal > dailyCapWei / SENDER_SHARE_DIVISOR) throw new SenderCapReachedError();
+          price = floorPrice;
+        }
+        raw = (await signClaimTx({ data, gas, gasPrice: price, nonce })).toLowerCase() as Hex;
         txHash = keccak256(raw);
         releaseClaimLock = false;
         const nodeHash = await walletClient.sendRawTransaction({ serializedTransaction: raw });
@@ -684,10 +691,13 @@ export function createRelayer(opts: {
    *    thrown with nothing signed or sent (C41); and the gift's record is read once more: one that
    *    another request wrote in between is returned with reused true, the reservations given back
    *    and nothing signed (C47). Then the nonce is the node's
-   *    pending count, or the relayer's stored counter when that is higher (C39). In that case the
-   *    stored signed bytes for the nonces in between, at most five, are sent again first, lowest
-   *    first ("already known" counts as sent); if any of them is missing, the counter goes back to
-   *    the pending count and that is the nonce. The transaction is then signed and sent, its
+   *    pending count, or the stored counter when that is higher (C39). In that case each nonce in
+   *    between, at most five, lowest first, is judged by gapStanding (V3-C52): bytes still on their
+   *    way are offered again by their own route; at the first nonce whose bytes can no longer land
+   *    the counter goes back to it, that is the nonce, and the claim pays at least replacementFloor,
+   *    the extra counted against both caps (GasPriceTooHighError, DailyCapReachedError or
+   *    SenderCapReachedError past them); a nonce whose bytes may still land and nobody could say
+   *    throws RelayerUnsettledError with the counter unchanged. The transaction is then signed and sent, its
    *    signed bytes are stored under its nonce for a day, the counter is set to nonce plus one, and
    *    the record {hash, raw, sentAt, attempts} is stored for 30 days, all before the send lock is
    *    released;
