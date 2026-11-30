@@ -1,14 +1,21 @@
 import type { Address, Hex } from 'viem'
+import { firstVaultOn, vaultByAddress } from './vaults.ts'
 
 // What this browser keeps for someone who sends gifts: the key of a gift while it is being made, and the gifts
 // already made. A gift's key is the gift's link, so it is saved before a wallet is asked for anything, and a tab
 // that closes halfway can never lose it. Nothing here is logged, sent anywhere or put in an address: these
 // functions only read and write the browser's own storage, and every access is guarded because a browser can
 // block storage outright.
+//
+// Two vaults share one chain id on Base and on BNB Chain, so gift 5 of one is not gift 5 of the other. A saved
+// gift is named by its chain, its vault and its id together (sentGiftKey). Records saved before there were two
+// vaults carry no vault and mean their chain's first vault, which is what every page before then read.
 
 /** A gift whose key is saved and whose making has begun. `stage` says how far it got. */
 export type MakingGift = Readonly<{
   chainId: number
+  /** The vault the gift is made in, checksummed. Absent from older records, which mean their chain's first vault. */
+  vault?: Address
   sender: Address
   claimKey: Hex
   /** The vault's next gift id when the key was saved: the gift, if it exists, has this id or a later one. */
@@ -49,6 +56,8 @@ export type FinalState = 'claimed' | 'declined' | 'closed' | 'refunded'
 /** A gift that is on the chain. `claimKey` is null once the gift has ended: the key has done its job and is erased. */
 export type SentGift = Readonly<{
   chainId: number
+  /** The vault the gift is in, checksummed. Absent from older records, which mean their chain's first vault. */
+  vault?: Address
   giftId: string
   sender: Address
   claimKey: Hex | null
@@ -151,6 +160,25 @@ function writeList(name: string, list: unknown[]): boolean {
 const text = (value: unknown, most: number): string => (typeof value === 'string' ? value.slice(0, most) : '')
 const wholeNumber = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0
 
+// The vault a stored value names on `chainId`: undefined when it names none, the checksummed address of one of
+// Moi's vaults on that chain, or null for anything else. A record whose vault is null is not read at all, never
+// read as its chain's first vault, so a gift in one vault is never shown or ended as a gift in another.
+function savedVault(chainId: number, value: unknown): Address | null | undefined {
+  if (value === undefined) return undefined
+  return vaultByAddress(chainId, value)?.address ?? null
+}
+
+/**
+ * The one name of a saved gift, `<chainId>:<vault>:<giftId>`, for every list key, lookup and finals key. A gift
+ * that names no vault has its chain's first vault. The vault goes through the registry's one address parser, so a
+ * lowercase and a checksummed address give the same name. A vault that is not one of Moi's on that chain, or a
+ * chain with no first vault, gives an empty vault part, which no gift in a Moi vault ever has.
+ */
+export function sentGiftKey(gift: Readonly<{ chainId: number; vault?: string; giftId: string | bigint }>): string {
+  const vault = gift.vault === undefined ? firstVaultOn(gift.chainId) : vaultByAddress(gift.chainId, gift.vault)
+  return `${gift.chainId}:${vault?.address ?? ''}:${gift.giftId}`
+}
+
 function asMaking(value: unknown): MakingGift | null {
   if (typeof value !== 'object' || value === null) return null
   const v = value as Record<string, unknown>
@@ -162,8 +190,11 @@ function asMaking(value: unknown): MakingGift | null {
   if (typeof v.firstId !== 'string' || !GIFT_ID.test(v.firstId)) return null
   if (typeof v.usdcIn !== 'string' || !DIGITS.test(v.usdcIn)) return null
   if (typeof v.expiry !== 'string' || !DIGITS.test(v.expiry)) return null
+  const vault = savedVault(v.chainId, v.vault)
+  if (vault === null) return null
   return {
     chainId: v.chainId,
+    ...(vault === undefined ? {} : { vault }),
     sender: v.sender as Address,
     claimKey: v.claimKey as Hex,
     firstId: v.firstId,
@@ -189,11 +220,14 @@ function asSent(value: unknown): SentGift | null {
   if (typeof v.giftId !== 'string' || !GIFT_ID.test(v.giftId)) return null
   if (typeof v.sender !== 'string' || !ADDRESS.test(v.sender)) return null
   if (typeof v.usdcIn !== 'string' || !DIGITS.test(v.usdcIn)) return null
+  const vault = savedVault(v.chainId, v.vault)
+  if (vault === null) return null
   const final = typeof v.final === 'string' && FINALS.includes(v.final) ? (v.final as FinalState) : null
   // A key left beside an ended gift is not read, so it never reaches the screen.
   const claimKey = final === null && typeof v.claimKey === 'string' && KEY.test(v.claimKey) ? (v.claimKey as Hex) : null
   return {
     chainId: v.chainId,
+    ...(vault === undefined ? {} : { vault }),
     giftId: v.giftId,
     sender: v.sender as Address,
     claimKey,
@@ -209,9 +243,9 @@ function asSent(value: unknown): SentGift | null {
 const hasKey = (entry: unknown, claimKey: string): boolean =>
   typeof entry === 'object' && entry !== null && typeof (entry as { claimKey?: unknown }).claimKey === 'string' && (entry as { claimKey: string }).claimKey.toLowerCase() === claimKey.toLowerCase()
 
-const isGift = (entry: unknown, chainId: number, giftId: string): boolean => {
+const isGift = (entry: unknown, key: string): boolean => {
   const sent = asSent(entry)
-  return sent !== null && sent.chainId === chainId && sent.giftId === giftId
+  return sent !== null && sentGiftKey(sent) === key
 }
 
 /** The gifts whose making has begun and not finished, oldest first. */
@@ -219,11 +253,17 @@ export function listMaking(): MakingGift[] {
   return (readList(MAKING) ?? []).map(asMaking).filter((entry): entry is MakingGift => entry !== null)
 }
 
-/** Saves a gift's key before anything is sent. False when the browser would not keep it, and then nothing may be sent. */
+/**
+ * Saves a gift's key before anything is sent. False when the browser would not keep it, or the record names a
+ * vault that is not one of Moi's on its chain, and then nothing may be sent.
+ */
 export function keepMaking(making: MakingGift): boolean {
+  const vault = savedVault(making.chainId, making.vault)
+  if (vault === null) return false
   const list = readList(MAKING)
   if (list === null) return false
-  const saved = writeList(MAKING, [...list.filter((entry) => !hasKey(entry, making.claimKey)), making])
+  const record = vault === undefined ? making : { ...making, vault }
+  const saved = writeList(MAKING, [...list.filter((entry) => !hasKey(entry, making.claimKey)), record])
   // Read back, because a browser in a private window can accept a write and keep nothing.
   return saved && listMaking().some((entry) => hasKey(entry, making.claimKey))
 }
@@ -264,14 +304,19 @@ export function listSent(): SentGift[] {
 }
 
 /**
- * Adds a gift to the sent list. A gift already there is replaced, unless it has ended: its key is not put back
- * on the device. False when the browser would not keep it.
+ * Adds a gift to the sent list. A gift already there, the same chain, vault and id, is replaced, unless it has
+ * ended: its key is not put back on the device. False when the browser would not keep it, or the gift names a
+ * vault that is not one of Moi's on its chain.
  */
 export function keepSent(gift: SentGift): boolean {
+  const vault = savedVault(gift.chainId, gift.vault)
+  if (vault === null) return false
   const list = readList(SENT)
   if (list === null) return false
-  if (list.some((entry) => isGift(entry, gift.chainId, gift.giftId) && asSent(entry)?.final !== null)) return true
-  return writeList(SENT, [...list.filter((entry) => !isGift(entry, gift.chainId, gift.giftId)), gift])
+  const key = sentGiftKey(gift)
+  if (list.some((entry) => isGift(entry, key) && asSent(entry)?.final !== null)) return true
+  const record = vault === undefined ? gift : { ...gift, vault }
+  return writeList(SENT, [...list.filter((entry) => !isGift(entry, key)), record])
 }
 
 /**
@@ -281,6 +326,7 @@ export function keepSent(gift: SentGift): boolean {
 export function finishMaking(making: MakingGift, giftId: bigint): boolean {
   const kept = keepSent({
     chainId: making.chainId,
+    ...(making.vault === undefined ? {} : { vault: making.vault }),
     giftId: giftId.toString(),
     sender: making.sender,
     claimKey: making.claimKey,
@@ -295,17 +341,39 @@ export function finishMaking(making: MakingGift, giftId: bigint): boolean {
   return kept
 }
 
+// A finals key in either spelling, put in the form sentGiftKey writes: `<chainId>:<vault>:<giftId>`, or
+// `<chainId>:<giftId>` as pages before version 3 write it, which names the chain's first vault. Null for anything
+// else, a vault that is not one of Moi's on that chain included, so an answer read from one vault never ends a
+// gift in another.
+function finalsKey(name: string): string | null {
+  const parts = name.split(':')
+  if (parts.length !== 2 && parts.length !== 3) return null
+  const chain = parts[0] ?? ''
+  const giftId = parts[parts.length - 1] ?? ''
+  const chainId = Number(chain)
+  if (!DIGITS.test(chain) || !Number.isSafeInteger(chainId) || !GIFT_ID.test(giftId)) return null
+  if (parts.length === 2) return sentGiftKey({ chainId, giftId })
+  const vault = parts[1] ?? ''
+  return vaultByAddress(chainId, vault) === null ? null : sentGiftKey({ chainId, vault, giftId })
+}
+
 /**
  * Marks each gift named in `finals` as ended and erases its key, so no key stays on the device for a gift that
- * can no longer be opened. `finals` is keyed by `${chainId}:${giftId}`. True when a record changed and was saved.
+ * can no longer be opened. `finals` is keyed by sentGiftKey, `${chainId}:${vault}:${giftId}`; the older
+ * `${chainId}:${giftId}` still names the chain's first vault. True when a record changed and was saved.
  */
 export function sealEnded(finals: Readonly<Record<string, FinalState>>): boolean {
   const list = readList(SENT)
   if (list === null) return false
+  const ended = new Map<string, FinalState>()
+  for (const [name, final] of Object.entries(finals)) {
+    const key = finalsKey(name)
+    if (key !== null) ended.set(key, final)
+  }
   let touched = false
   const next = list.map((entry) => {
     const sent = asSent(entry)
-    const final = sent === null ? undefined : finals[`${sent.chainId}:${sent.giftId}`]
+    const final = sent === null ? undefined : ended.get(sentGiftKey(sent))
     if (sent === null || final === undefined) return entry
     if (sent.final === final && !('claimKey' in (entry as object) && (entry as { claimKey: unknown }).claimKey !== null)) return entry
     touched = true
@@ -314,12 +382,16 @@ export function sealEnded(finals: Readonly<Record<string, FinalState>>): boolean
   return touched && writeList(SENT, next)
 }
 
-/** Takes a gift off the sent list. For a gift that has ended, when its sender no longer wants the line. */
-export function dropSent(chainId: number, giftId: string): boolean {
+/**
+ * Takes a gift off the sent list. For a gift that has ended, when its sender no longer wants the line. With no
+ * `vault`, the gift is the one in its chain's first vault.
+ */
+export function dropSent(chainId: number, giftId: string, vault?: string): boolean {
   const list = readList(SENT)
   if (list === null) return false
+  const key = sentGiftKey({ chainId, vault, giftId })
   return writeList(
     SENT,
-    list.filter((entry) => !isGift(entry, chainId, giftId)),
+    list.filter((entry) => !isGift(entry, key)),
   )
 }

@@ -1,13 +1,26 @@
-// Not covered here: the chain reads, the sign-in or the claim itself. These tests prove what the gift pages work
-// out before any of that: how a pasted link is read, where a gift stands, and how its figures and names are shown.
-import { claimKeyFragment } from '@moi/base/link'
+// Not covered here: the chain reads, the sign-in or the claim itself, or the page route for a link that names its
+// vault. These tests prove what the gift pages work out before any of that: how a pasted link is read, where a
+// gift stands, how its figures and names are shown, and how its key is kept in the tab.
+import { claimKeyFragment, giftPath } from '@moi/base/link'
 import { GiftState } from '@moi/base/vault'
-import { describe, expect, it } from 'vitest'
-import { readPastedLink } from '../src/lib/giftLink.ts'
+import type { Hex } from 'viem'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { claimKeyFor, claimKeyFragmentFor, forgetClaimKey, takeClaimKeyIn, type KeyPlace } from '../src/lib/claimKeyStore.ts'
+import { parseVaultGiftLink, readPastedLink, vaultGiftLink, vaultGiftPath } from '../src/lib/giftLink.ts'
 import { giftStanding, sharesText, tokenLabel } from '../src/lib/giftView.ts'
+import { currentVaultOn, firstVaultOn, type VaultRecord } from '../src/lib/vaults.ts'
 
 const KEY = '0x00000000000000000000000000000000000000000000000000000000000000a1'
 const FRAGMENT = claimKeyFragment(KEY)
+
+function need(vault: VaultRecord | null): VaultRecord {
+  if (vault === null) throw new Error('The vault list is missing a vault these tests read.')
+  return vault
+}
+
+const BASE_V3 = need(currentVaultOn(8453)).address
+const BNB_V3 = need(currentVaultOn(56)).address
+const BASE_FIRST = need(firstVaultOn(8453)).address
 
 describe('readPastedLink', () => {
   it.each([
@@ -87,6 +100,138 @@ describe('readPastedLink', () => {
     ['a BNB Chain link with an extra segment', `https://moi.example/g/bnb/42/x#${FRAGMENT}`, 'not_a_gift'],
   ])('answers the problem for %s', (_, pasted, problem) => {
     expect(readPastedLink(pasted)).toEqual({ kind: 'problem', problem })
+  })
+})
+
+describe('readPastedLink, for a link that names its vault', () => {
+  const href = `/g/base/${BASE_V3}/42#${FRAGMENT}`
+
+  it.each([
+    ['a whole address', `https://moi.example/g/base/${BASE_V3}/42#${FRAGMENT}`],
+    ['an address with no https', `moi.example/g/base/${BASE_V3}/42#${FRAGMENT}`],
+    ['a path alone', `/g/base/${BASE_V3}/42#${FRAGMENT}`],
+    ['the vault in lowercase', `https://moi.example/g/base/${BASE_V3.toLowerCase()}/42#${FRAGMENT}`],
+    ['a local address', `http://localhost:3010/g/base/${BASE_V3}/42#${FRAGMENT}`],
+  ])('reads %s, and hands on the vault checksummed', (_, pasted) => {
+    const read = readPastedLink(pasted)
+    expect(read).toMatchObject({ kind: 'gift', place: { vault: { chainId: 8453, address: BASE_V3, generation: 'v3' }, giftId: 42n }, href })
+    expect(read).not.toHaveProperty('route')
+  })
+
+  it('reads a BNB Chain link that names the version 3 BNB vault', () => {
+    expect(readPastedLink(`https://moi.example/g/bnb/${BNB_V3}/7#${FRAGMENT}`)).toMatchObject({
+      kind: 'gift',
+      place: { vault: { chainId: 56, address: BNB_V3, generation: 'v3' }, giftId: 7n },
+      href: `/g/bnb/${BNB_V3}/7#${FRAGMENT}`,
+    })
+  })
+
+  it('reads back what vaultGiftLink writes, from a lowercase vault, as the same gift', () => {
+    const link = vaultGiftLink('https://moi.example', 8453, BASE_V3.toLowerCase(), 42n, KEY)
+    expect(link).toBe(`https://moi.example${href}`)
+    expect(readPastedLink(link)).toMatchObject({ kind: 'gift', href })
+    expect(parseVaultGiftLink(link)).toMatchObject({ vault: { address: BASE_V3 }, giftId: 42n, claimKey: KEY })
+  })
+
+  it('writes, for the first Base vault, the very path the Base core writes, which still reads as before', () => {
+    const path = vaultGiftPath(8453, BASE_FIRST, 42n)
+    expect(path).toBe(giftPath({ chainId: 8453, giftId: 42n }))
+    expect(readPastedLink(`${path}#${FRAGMENT}`)).toEqual({ kind: 'gift', route: { chainId: 8453, giftId: 42n }, href: `/g/base/42#${FRAGMENT}` })
+  })
+
+  it.each([
+    ['a vault with a wrong checksum', `/g/base/${BASE_V3.replace(/[a-f]/, (letter) => letter.toUpperCase())}/42#${FRAGMENT}`, 'not_a_gift'],
+    ['the first Base vault named in the path', `/g/base/${BASE_FIRST}/42#${FRAGMENT}`, 'not_a_gift'],
+    ['the Base vault under the BNB Chain word', `/g/bnb/${BASE_V3}/42#${FRAGMENT}`, 'not_a_gift'],
+    ['an address Moi has no vault at', `/g/base/0x1111111111111111111111111111111111111111/42#${FRAGMENT}`, 'not_a_gift'],
+    ['a gift number with a leading zero', `/g/base/${BASE_V3}/042#${FRAGMENT}`, 'not_a_gift'],
+    ['an extra segment', `/g/base/${BASE_V3}/42/x#${FRAGMENT}`, 'not_a_gift'],
+    ['its key cut off', `/g/base/${BASE_V3}/42`, 'no_key'],
+    ['an empty key', `/g/base/${BASE_V3}/42#`, 'no_key'],
+    ['a key one character short', `/g/base/${BASE_V3}/42#${FRAGMENT.slice(1)}`, 'bad_key'],
+    ['a key as 64 hex characters, which only the first BNB links carried', `/g/bnb/${BNB_V3}/7#${'ab'.repeat(32)}`, 'bad_key'],
+    ['a key of the right length that is not a key', `/g/base/${BASE_V3}/42#${'A'.repeat(43)}`, 'unreadable_key'],
+  ])('answers the problem for %s', (_, pasted, problem) => {
+    expect(readPastedLink(pasted)).toEqual({ kind: 'problem', problem })
+  })
+})
+
+type Tab = { replaced: string[]; saved: Map<string, string> }
+
+/** A stand-in for the browser's address bar, history and tab storage, since these tests run in Node. */
+function openTab(hash: string, saved: Map<string, string> = new Map()): Tab {
+  const location = { hash, pathname: '/g/base/42', search: '' }
+  const tab: Tab = { replaced: [], saved }
+  const history = {
+    state: null,
+    replaceState: (_state: unknown, _title: string, url: string) => {
+      tab.replaced.push(url)
+      location.hash = url.includes('#') ? url.slice(url.indexOf('#')) : ''
+    },
+  }
+  const sessionStorage = {
+    getItem: (name: string) => saved.get(name) ?? null,
+    setItem: (name: string, value: string) => void saved.set(name, value),
+    removeItem: (name: string) => void saved.delete(name),
+  }
+  vi.stubGlobal('window', { location, history, sessionStorage })
+  return tab
+}
+
+describe('the claim key store', () => {
+  const KEY_TWO: Hex = '0x00000000000000000000000000000000000000000000000000000000000000b2'
+  const first: KeyPlace = { chainId: 8453, giftId: 42n }
+  const v3: KeyPlace = { chainId: 8453, vault: BASE_V3, giftId: 42n }
+
+  afterEach(() => {
+    openTab('')
+    forgetClaimKey(first)
+    forgetClaimKey(v3)
+    vi.unstubAllGlobals()
+  })
+
+  it('keeps a key under a slot that names its vault, and not under the old name', () => {
+    const tab = openTab(`#${FRAGMENT}`)
+    takeClaimKeyIn(first)
+    expect(tab.replaced).toEqual(['/g/base/42'])
+    expect([...tab.saved.keys()]).toEqual([`moi-gift-key:8453:${BASE_FIRST}:42`])
+    expect(claimKeyFor(first)).toBe(KEY)
+  })
+
+  it('still reads a key a page before version 3 saved, for the first vault only', () => {
+    openTab('', new Map([['moi-gift-key:8453:42', FRAGMENT]]))
+    expect(claimKeyFragmentFor(first)).toBe(FRAGMENT)
+    expect(claimKeyFragmentFor({ ...first, vault: BASE_FIRST.toLowerCase() })).toBe(FRAGMENT)
+    expect(claimKeyFragmentFor(v3)).toBe('')
+  })
+
+  it('keeps gift 42 of the first vault and gift 42 of the version 3 vault apart', () => {
+    const saved = new Map<string, string>()
+    openTab(`#${FRAGMENT}`, saved)
+    takeClaimKeyIn(first)
+    openTab(`#${claimKeyFragment(KEY_TWO)}`, saved)
+    takeClaimKeyIn(v3)
+    expect(claimKeyFor(first)).toBe(KEY)
+    expect(claimKeyFor(v3)).toBe(KEY_TWO)
+    forgetClaimKey(v3)
+    expect(claimKeyFor(v3)).toBeUndefined()
+    expect(claimKeyFor(first)).toBe(KEY)
+  })
+
+  it('forgets a first-vault key under both its slot names', () => {
+    const tab = openTab('', new Map([['moi-gift-key:8453:42', FRAGMENT], [`moi-gift-key:8453:${BASE_FIRST}:42`, FRAGMENT]]))
+    forgetClaimKey(first)
+    expect(tab.saved.size).toBe(0)
+    expect(claimKeyFor(first)).toBeUndefined()
+  })
+
+  it('keeps nothing for a vault that is not one of Moi\'s, and still wipes the address bar', () => {
+    const tab = openTab(`#${FRAGMENT}`)
+    const stranger: KeyPlace = { chainId: 8453, vault: '0x1111111111111111111111111111111111111111', giftId: 42n }
+    takeClaimKeyIn(stranger)
+    expect(tab.replaced).toEqual(['/g/base/42'])
+    expect(tab.saved.size).toBe(0)
+    expect(claimKeyFor(stranger)).toBeUndefined()
   })
 })
 

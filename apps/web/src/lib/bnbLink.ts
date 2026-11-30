@@ -1,13 +1,18 @@
 import { claimKeyFragment, parseFirstLinkPath } from '@moi/base/link'
+import type { LinkChain } from '@moi/escrow/link'
 import { maxUint256, type Hex } from 'viem'
 
 // A BNB Chain gift link is `<origin>/g/bnb/<giftId>#<claim key>`, named like a Base link so no chain is the
 // default. These live in the app, not in the Base core's LINK_CHAINS: that list serves the Base server and its
 // audited parsers, while a BNB gift is read and claimed by the BNB core, which has its own server. The claim key
 // and the gift number are written and read by the Base core's functions, which do not depend on the chain.
+//
+// Every path here names the first BNB vault, the only one there was when these links were handed out. A gift in
+// the version 3 BNB vault has a link that names its vault, written and read by vaultGiftLink and
+// parseVaultGiftPath in giftLink.ts; parseBnbGiftPath never reads one, so it can never be taken for a first-vault gift.
 
-/** The word BNB Chain goes by in a gift link. */
-export const BNB_LINK_WORD = 'bnb'
+/** The word BNB Chain goes by in a gift link, the same word the shared escrow links use. */
+export const BNB_LINK_WORD = 'bnb' satisfies LinkChain
 
 /**
  * The page path for a BNB Chain gift: `/g/bnb/<giftId>`, as in `/g/bnb/42`.

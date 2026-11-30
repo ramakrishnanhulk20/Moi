@@ -3,11 +3,19 @@
 // link is written and read, where the gift stands, and how its key is read from the link, kept in the tab and
 // wiped from the address bar.
 import { claimKeyFragment } from '@moi/base/link'
+import { LINK_CHAINS } from '@moi/escrow/link'
 import { maxUint256, type Hex } from 'viem'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { bnbGiftStanding } from '../src/lib/bnbGiftView.ts'
 import { BNB_LINK_WORD, bnbGiftLink, bnbGiftPath, parseBnbGiftPath } from '../src/lib/bnbLink.ts'
-import { bnbAddressBarIsClean, bnbKeyFor, forgetBnbKey, takeBnbKeyIn, watchBnbKeys } from '../src/lib/bnbLinkKey.ts'
+import { bnbAddressBarIsClean, bnbKeyFor, bnbKeyIsCutShort, forgetBnbKey, takeBnbKeyIn, watchBnbKeys } from '../src/lib/bnbLinkKey.ts'
+import { vaultGiftPath } from '../src/lib/giftLink.ts'
+import { currentVaultOn, firstVaultOn } from '../src/lib/vaults.ts'
+
+const BNB_FIRST = firstVaultOn(56)?.address ?? ''
+const BNB_V3 = currentVaultOn(56)?.address ?? ''
+// Where this tab keeps the key of gift 7 in the first BNB vault.
+const FIRST_SLOT = `moi:claim:56:${BNB_FIRST}:7`
 
 const NOW = 1_800_000_000n
 const LATER = NOW + 3_600n
@@ -86,6 +94,16 @@ describe('bnbGiftPath and parseBnbGiftPath', () => {
     expect(() => bnbGiftPath(0n)).toThrow(RangeError)
     expect(() => bnbGiftPath(-1n)).toThrow(RangeError)
     expect(() => bnbGiftPath(maxUint256 + 1n)).toThrow(RangeError)
+  })
+
+  it('writes, for the first BNB vault, the path the shared escrow links write, under the same chain word', () => {
+    expect(LINK_CHAINS[BNB_LINK_WORD]).toBe(56)
+    expect(vaultGiftPath(56, BNB_FIRST, 7n)).toBe(bnbGiftPath(7n))
+  })
+
+  it('never reads a link that names the version 3 BNB vault as a first-vault gift', () => {
+    expect(vaultGiftPath(56, BNB_V3, 7n)).toBe(`/g/bnb/${BNB_V3}/7`)
+    expect(parseBnbGiftPath(`/g/bnb/${BNB_V3}/7`)).toBeUndefined()
   })
 })
 
@@ -211,7 +229,7 @@ describe('takeBnbKeyIn', () => {
     takeBnbKeyIn(GIFT)
     expect(tab.replaced).toEqual(['/g/7?from=chat'])
     expect(bnbAddressBarIsClean()).toBe(true)
-    expect(tab.saved.get('moi:claim:7')).toBe(`0x${HEX}`)
+    expect(tab.saved.get(FIRST_SLOT)).toBe(`0x${HEX}`)
     expect(bnbKeyFor(GIFT)).toBe(`0x${HEX}`)
   })
 
@@ -220,7 +238,7 @@ describe('takeBnbKeyIn', () => {
     takeBnbKeyIn(GIFT)
     expect(tab.replaced).toEqual(['/g/bnb/7?from=chat'])
     expect(bnbAddressBarIsClean()).toBe(true)
-    expect(tab.saved.get('moi:claim:7')).toBe(LINK_KEY)
+    expect(tab.saved.get(FIRST_SLOT)).toBe(LINK_KEY)
     expect(bnbKeyFor(GIFT)).toBe(LINK_KEY)
   })
 
@@ -266,5 +284,58 @@ describe('forgetBnbKey', () => {
     forgetBnbKey(GIFT)
     expect(tab.saved.size).toBe(0)
     expect(bnbKeyFor(GIFT)).toBeUndefined()
+  })
+
+  it('erases a first-vault key under both its slot names', () => {
+    const tab = openTab('')
+    tab.saved.set('moi:claim:7', `0x${HEX}`)
+    tab.saved.set(FIRST_SLOT, `0x${HEX}`)
+    forgetBnbKey(GIFT)
+    expect(tab.saved.size).toBe(0)
+  })
+})
+
+describe('the BNB key store with two vaults on BNB Chain', () => {
+  afterEach(() => {
+    if (typeof window !== 'undefined') forgetBnbKey(GIFT, BNB_V3)
+  })
+
+  it('still reads a key a page before version 3 saved, for the first vault only', () => {
+    const tab = openTab('')
+    tab.saved.set('moi:claim:7', `0x${HEX}`)
+    expect(bnbKeyFor(GIFT)).toBe(`0x${HEX}`)
+    expect(bnbKeyFor(GIFT, BNB_FIRST.toLowerCase())).toBe(`0x${HEX}`)
+    expect(bnbKeyFor(GIFT, BNB_V3)).toBeUndefined()
+  })
+
+  it('keeps gift 7 of the first vault and gift 7 of the version 3 vault apart', () => {
+    const tab = openTab(`#${HEX}`)
+    takeBnbKeyIn(GIFT)
+    const saved = tab.saved
+    const second = openTab(`#${LINK_FRAGMENT}`, { pathname: `/g/bnb/${BNB_V3}/7` })
+    for (const [name, value] of saved) second.saved.set(name, value)
+    takeBnbKeyIn(GIFT, BNB_V3)
+    expect(second.saved.get(`moi:claim:56:${BNB_V3}:7`)).toBe(LINK_KEY)
+    expect(bnbKeyFor(GIFT, BNB_V3)).toBe(LINK_KEY)
+    expect(bnbKeyFor(GIFT)).toBe(`0x${HEX}`)
+    forgetBnbKey(GIFT, BNB_V3)
+    expect(bnbKeyFor(GIFT, BNB_V3)).toBeUndefined()
+    expect(bnbKeyFor(GIFT)).toBe(`0x${HEX}`)
+  })
+
+  it('does not tell a first-vault gift its link was cut short because a version 3 gift of the same number was', () => {
+    openTab(`#${'a'.repeat(63)}`, { pathname: `/g/bnb/${BNB_V3}/7` })
+    takeBnbKeyIn(GIFT, BNB_V3)
+    expect(bnbKeyIsCutShort(GIFT, BNB_V3)).toBe(true)
+    expect(bnbKeyIsCutShort(GIFT)).toBe(false)
+  })
+
+  it('keeps nothing for a vault that is not one of Moi\'s, and still wipes the address bar', () => {
+    const stranger = '0x1111111111111111111111111111111111111111'
+    const tab = openTab(`#${HEX}`)
+    takeBnbKeyIn(GIFT, stranger)
+    expect(tab.replaced).toEqual(['/g/7?from=chat'])
+    expect(tab.saved.size).toBe(0)
+    expect(bnbKeyFor(GIFT, stranger)).toBeUndefined()
   })
 })
