@@ -5,8 +5,10 @@
 // one on each chain, in the order BNB first vault, BNB new vault, Base first vault, Base new vault.
 // What it reads: each vault's GiftClaimed events from its stored cursor on (Base through the Coinbase node,
 // BNB Chain through BNB_LOGS_RPC, default publicnode, with each live BNB claim checked against the official
-// node's receipt), each new gift's sender, and the BNB claims history in chains/bnb/deployments (the first BNB
-// vault only). Then each vault's stored claims (the newest 200), and its reserves at one block: its listed
+// node's receipt), each new gift's sender, the BNB claims history in chains/bnb/deployments (the first BNB
+// vault only), and, after each finished scan, every gift's claims at the block the scan reached (nextGiftId and
+// getGift on the vault, through the reserves' endpoint), printed beside the claims counted. Then each vault's
+// stored claims (the newest 200), and its reserves at one block: its listed
 // tokens, its balance of each, what open gifts owe in each (the vault's own liabilities view), and each token's
 // symbol and decimals.
 // Settings come from the project .env through the project's own loaders, in memory, and none is printed.
@@ -49,6 +51,7 @@ for (const [i, chain] of deps.chains.entries()) {
   const from = cursor === null ? fresh : cursor === 'store_unavailable' ? 'an unreadable cursor' : `the stored cursor, block ${cursor}`
   console.log(`\n${entry.chain} (chain ${entry.chainId}), vault ${entry.vault}`)
   console.log(`  people ${entry.people}, of whom from team gifts ${entry.peopleFromTeamGifts}; claims ${entry.claims}`)
+  console.log(`  claims counted ${entry.claims}, claims the vault's own gifts hold ${entry.vaultClaims ?? 'not read'}`)
   console.log(`  this run began from ${from}; scanned to ${entry.scannedTo} of latest ${entry.latest}`)
   console.log(`  complete: ${entry.complete ? 'yes' : `no (${entry.reason ?? 'unknown'})`}`)
   console.log(`  claims listed: ${shown.claims.length} of ${shown.claimsTotal}, newest first`)

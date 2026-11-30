@@ -793,12 +793,15 @@ describe('Base purchase alarm', () => {
     ]
   }
 
-  // A Base node with one purchase, gift 1, in `purchaseBlock`; the vault's counter moves past it there.
+  // A Base node with one purchase, gift 1, in `purchaseBlock`; the vault's counter moves past it there. Its logs answer
+  // only the GiftCreated the alarm asks for; the receipt holds the whole transaction.
   function alarmNode(latest: bigint, purchaseBlock: bigint) {
     const windows: Array<[bigint, bigint]> = []
     const blockReads: bigint[] = []
     const counterReads: bigint[] = []
     const cacheTimes: unknown[] = []
+    const receipts: Hash[] = []
+    const createdTopic = encodeEventTopics({ abi: b20GiftVaultAbi, eventName: 'GiftCreated' })[0]
     const client = {
       chain: { id: 8453 },
       getChainId: async () => 8453,
@@ -808,9 +811,15 @@ describe('Base purchase alarm', () => {
       },
       getLogs: async (args: { address: Address; fromBlock: bigint; toBlock: bigint; events: readonly unknown[] }) => {
         expect(args.address).toBe(BASE_VAULT)
-        expect(args.events).toHaveLength(2)
+        expect(args.events).toHaveLength(1)
         windows.push([args.fromBlock, args.toBlock])
-        return purchaseBlock >= args.fromBlock && purchaseBlock <= args.toBlock ? purchaseLogs(purchaseBlock) : []
+        const inRange = purchaseBlock >= args.fromBlock && purchaseBlock <= args.toBlock ? purchaseLogs(purchaseBlock) : []
+        return inRange.filter((log) => log.topics[0] === createdTopic)
+      },
+      getTransactionReceipt: async (args: { hash: Hash }) => {
+        receipts.push(args.hash)
+        if (args.hash !== tx) throw new Error('Transaction receipt could not be found.')
+        return { status: 'success', transactionHash: tx, blockNumber: purchaseBlock, logs: purchaseLogs(purchaseBlock) }
       },
       getBlock: async (args: { blockNumber: bigint }) => {
         blockReads.push(args.blockNumber)
@@ -822,7 +831,7 @@ describe('Base purchase alarm', () => {
         return args.blockNumber >= purchaseBlock ? 2n : 1n
       },
     } as unknown as BaseAlarmReader
-    return { client, windows, blockReads, counterReads, cacheTimes }
+    return { client, windows, blockReads, counterReads, cacheTimes, receipts }
   }
 
   it('the alarm reads events only up to ten blocks behind the latest', async () => {
@@ -830,7 +839,7 @@ describe('Base purchase alarm', () => {
     vi.spyOn(console, 'log').mockImplementation(() => undefined)
     const latest = deployBlock + 2n * BASE_ALARM_WINDOW_BLOCKS + 2_000n
     const purchaseBlock = deployBlock + BASE_ALARM_WINDOW_BLOCKS + 7n
-    const { client, windows, blockReads, cacheTimes } = alarmNode(latest, purchaseBlock)
+    const { client, windows, blockReads, cacheTimes, receipts } = alarmNode(latest, purchaseBlock)
     const { store } = fakeStore()
 
     const run = await runBaseAlarm({ client, store, signatureLog: signatureLog(store) })
@@ -844,6 +853,8 @@ describe('Base purchase alarm', () => {
     expect(cacheTimes).toEqual([0])
     expect(run.purchases).toBe(1)
     expect(run.unlogged).toEqual([{ giftId: 1n, transactionHash: tx, payer: payer.address, amountIn: AMOUNT_IN, reason: 'not_logged' }])
+    // The purchase came from its receipt, where the imitator's GiftBought is dropped as another contract's.
+    expect(receipts).toEqual([tx])
     expect(blockReads).toEqual([purchaseBlock])
     expect(errors).toHaveBeenCalledTimes(1)
 

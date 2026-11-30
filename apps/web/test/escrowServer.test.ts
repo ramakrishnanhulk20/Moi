@@ -18,7 +18,7 @@ import { BUY_SESSION_COOKIE, buySession, readBuySession } from '../src/server/es
 import { ERC1271_MAGIC_VALUE, makeErc1271Verifier } from '../src/server/escrow/erc1271.ts'
 import { DEPS_RETRY_MS, escrowGet, escrowPost, escrowReply, lazyDeps } from '../src/server/escrow/frame.ts'
 import { PAYER_PROOF_SCRIPTS, payerProofStore } from '../src/server/escrow/payerProofStore.ts'
-import { alarmCursorKey, alarmKey, runPurchaseAlarm, type AlarmEvents } from '../src/server/escrow/purchaseAlarm.ts'
+import { alarmCursorKey, alarmKey, runPurchaseAlarm, type AlarmEvents, type ReceiptEvents } from '../src/server/escrow/purchaseAlarm.ts'
 import { SIGNATURE_LOG_PAGE, SIGNATURE_LOG_RETENTION_SECONDS, SIGNATURE_LOG_SCRIPTS, signatureLog } from '../src/server/escrow/signatureLog.ts'
 import { venueReviews } from '../src/server/escrow/venueReview.ts'
 
@@ -631,7 +631,7 @@ describe('purchase alarm', () => {
     const { store, redis } = fakeStore()
     const log = signatureLog(store)
     await expect(
-      runPurchaseAlarm({ chainId: 8453, vault: BASE_VAULT, readEvents: async () => ({ bought: [], created: [] }), latestBlock: async () => 1n, windowBlocks: 100_001n, nextGiftIdAt: async () => 1n, store, signatureLog: log }),
+      runPurchaseAlarm({ chainId: 8453, vault: BASE_VAULT, readEvents: async () => ({ created: [] }), readReceipt: async () => ({ createdIds: [], bought: [] }), latestBlock: async () => 1n, windowBlocks: 100_001n, nextGiftIdAt: async () => 1n, store, signatureLog: log }),
     ).rejects.toThrow(TypeError)
     expect(await log.record(entryFor())).toBe('recorded')
     const latest = deployBlock + 2n * ALARM_WINDOW_BLOCKS + 7n
@@ -641,11 +641,16 @@ describe('purchase alarm', () => {
     const readEvents = async (from: bigint, to: bigint): Promise<AlarmEvents> => {
       windows.push([from, to])
       const inRange = [logged, stolen].filter((p) => p.bought.blockNumber >= from && p.bought.blockNumber <= to)
-      return { bought: inRange.map((p) => p.bought), created: inRange.map((p) => p.created) }
+      return { created: inRange.map((p) => p.created) }
+    }
+    // The chain's own node: each purchase's receipt holds its GiftCreated and its GiftBought.
+    const readReceipt = async (hash: Hex): Promise<ReceiptEvents> => {
+      const inTx = [logged, stolen].filter((p) => p.created.transactionHash === hash)
+      return { createdIds: inTx.map((p) => p.created.giftId), bought: inTx.map((p) => p.bought) }
     }
     // The vault's own counter: one more for each gift made by the end of the block.
     const nextGiftIdAt = async (block: bigint) => 1n + BigInt([logged, stolen].filter((p) => p.bought.blockNumber <= block).length)
-    const input = { chainId: 8453, vault: BASE_VAULT, readEvents, latestBlock: async () => latest, windowBlocks: ALARM_WINDOW_BLOCKS, nextGiftIdAt, store, signatureLog: log }
+    const input = { chainId: 8453, vault: BASE_VAULT, readEvents, readReceipt, latestBlock: async () => latest, windowBlocks: ALARM_WINDOW_BLOCKS, nextGiftIdAt, store, signatureLog: log }
 
     const run = await runPurchaseAlarm(input)
     expect(run.kind).toBe('scanned')
@@ -680,7 +685,7 @@ describe('purchase alarm', () => {
       latestBlock: async () => latest + 50n,
       readEvents: async () => {
         redis.strings.set(cursorKey, ahead)
-        return { bought: [], created: [] }
+        return { created: [] }
       },
     })
     expect(overlapping.kind).toBe('scanned')
@@ -688,7 +693,7 @@ describe('purchase alarm', () => {
 
     // A cursor that cannot be advanced stops the run, so the window is read again next time.
     redis.strings.delete(cursorKey)
-    const quiet = { ...input, readEvents: async () => ({ bought: [], created: [] }), latestBlock: async () => deployBlock + 1n }
+    const quiet = { ...input, readEvents: async () => ({ created: [] }), latestBlock: async () => deployBlock + 1n }
     redis.failNext = ['eval']
     expect(await runPurchaseAlarm({ ...quiet, signatureLog: { entriesFor: async () => [] } })).toMatchObject({ kind: 'failed', step: 'advance', nextBlock: deployBlock })
     expect(redis.strings.has(cursorKey)).toBe(false)

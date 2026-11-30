@@ -7,12 +7,13 @@ import { escrowVault } from '@moi/bnb/escrow/vault'
 import type { createBscClient } from '@moi/bnb/chain'
 import type { GiftBoughtEvent, GiftCreatedEvent } from '@moi/escrow/serverOk'
 import type { Handled, RouteContext } from './frame.ts'
-import { runPurchaseAlarm, type AlarmEvents } from './purchaseAlarm.ts'
+import { runPurchaseAlarm, type AlarmEvents, type ReceiptEvents } from './purchaseAlarm.ts'
 import type { SignatureLog } from './signatureLog.ts'
 
 // BNB Chain's daily job (GET /api/bnb/keeper, vercel.json): the version 3 refund keeper, then the stolen-key alarm
-// over the vault's purchases (ruling 8). The alarm reads GiftBought and GiftCreated from BNB_LOGS_RPC, the endpoint
-// the proof count reads events from, and only through blocks BNB Chain treats as final.
+// over the vault's purchases (ruling 8). The alarm reads GiftCreated from BNB_LOGS_RPC, the endpoint the proof count
+// reads events from, and only through blocks BNB Chain treats as final; each purchase's GiftBought comes from its
+// transaction's receipt on BSC_RPC_URL (the official data seed by default), never from the logs endpoint.
 
 /** Blocks the alarm leaves unread behind the latest, as the proof count does on BNB Chain, so a short reorganisation never moves an event it read. */
 export const ALARM_CONFIRMATIONS = 15n
@@ -23,19 +24,19 @@ export const BNB_ALARM_WINDOW_BLOCKS = 5_000n
  * twenty leave the alarm its share of the route's 300 seconds on a normal day; the rest wait for the next run.
  */
 export const BNB_KEEPER_MAX_REFUNDS = 20
-// Block times are asked for a few at a time, so a window full of purchases never sends a burst of requests.
-const BLOCK_READS_AT_ONCE = 8
 
 type BscClient = ReturnType<typeof createBscClient>
 
 /** The reads the alarm makes of the logs endpoint. A viem public client on BNB Chain fits. */
-export type AlarmLogReader = Pick<BscClient, 'chain' | 'getChainId' | 'getBlockNumber' | 'getBlock' | 'request'>
+export type AlarmLogReader = Pick<BscClient, 'chain' | 'getChainId' | 'getBlockNumber' | 'request'>
 /** The read the alarm makes of the history node, which keeps old state: the vault's gift counter at a past block. */
 export type AlarmCounterReader = Pick<BscClient, 'getChainId' | 'readContract'>
+/** The reads the alarm makes of the chain's own node: a transaction's receipt, and its block's time. */
+export type AlarmReceiptReader = Pick<BscClient, 'getChainId' | 'getBlock' | 'request'>
 
 export type BnbKeeperDeps = Readonly<{
   vault: Address
-  /** The BSC node the relayer reads. */
+  /** The BSC node the relayer reads, and the alarm's receipts node. */
   client: BscClient
   /** The node that keeps old state and logs, for each gift's value at creation. */
   history: BscClient
@@ -47,28 +48,34 @@ export type BnbKeeperDeps = Readonly<{
   log: (line: object) => void
 }>
 
-const BOUGHT = toEventSelector(getAbiItem({ abi: bStockGiftVaultAbi, name: 'GiftBought' }))
 const CREATED = toEventSelector(getAbiItem({ abi: bStockGiftVaultAbi, name: 'GiftCreated' }))
 const QUANTITY = /^0x(?:0|[1-9a-fA-F][0-9a-fA-F]{0,15})$/
+const HASH = /^0x[0-9a-fA-F]{64}$/
 
 type RawLog = Readonly<{ address?: unknown; topics?: unknown; data?: unknown; blockNumber?: unknown; transactionHash?: unknown; removed?: unknown }>
+type RawReceipt = Readonly<{ status?: unknown; transactionHash?: unknown; blockNumber?: unknown; logs?: unknown }>
 
 /**
- * The alarm's three reads for the version 3 BNB vault (purchaseAlarm.ts PurchaseAlarmInput), the first two through
- * `client`, the logs endpoint, and the counter through `history`:
- * - readEvents(from, to): one eth_getLogs for the vault's GiftBought and GiftCreated topics, each log decoded by the
- *   vault reader, which counts a log only when this vault emitted it and throws for one of its logs that does not
- *   decode; then each purchase block's time. Throws for a node on another chain, an answer that is not a list of
- *   logs, or a log outside the blocks asked for, so the alarm stops at that window instead of skipping it.
+ * The alarm's four reads for the version 3 BNB vault (purchaseAlarm.ts PurchaseAlarmInput), the first two through
+ * `client`, the logs endpoint, the counter through `history`, and receipts through `receipts`, the chain's own node:
+ * - readEvents(from, to): one eth_getLogs for the vault's GiftCreated topic, each log decoded by the vault reader,
+ *   which counts a log only when this vault emitted it and throws for one of its logs that does not decode. Throws
+ *   for a node on another chain, an answer that is not a list of logs, or a log outside the blocks asked for, so the
+ *   alarm stops at that window instead of skipping it.
  * - latestBlock(): the logs node's latest block less ALARM_CONFIRMATIONS.
  * - nextGiftIdAt(block): the vault's nextGiftId at that block on the history node, which must be on BNB Chain.
+ * - readReceipt(hash): eth_getTransactionReceipt on the receipts node, which must be on BNB Chain and answer a
+ *   successful receipt for that hash; its logs are decoded by the same vault reader, and each purchase's block time
+ *   comes from that node too. Throws for a hash that is not one, a receipt the node does not have, a failed
+ *   transaction, or a receipt or block out of shape.
  * Throws, before any request, unless the client names BNB Chain and the vault is the registry's version 3 BNB vault.
  */
 export function bnbAlarmReads(
   client: AlarmLogReader,
   history: AlarmCounterReader,
+  receipts: AlarmReceiptReader,
   vault: Address,
-): Pick<Parameters<typeof runPurchaseAlarm>[0], 'readEvents' | 'latestBlock' | 'nextGiftIdAt'> {
+): Pick<Parameters<typeof runPurchaseAlarm>[0], 'readEvents' | 'readReceipt' | 'latestBlock' | 'nextGiftIdAt'> {
   const reader = escrowVault(client as BscClient, vault)
   let onChain = false
   const checkChain = async () => {
@@ -89,10 +96,9 @@ export function bnbAlarmReads(
     await checkChain()
     const raw: unknown = await client.request({
       method: 'eth_getLogs',
-      params: [{ address: reader.address, fromBlock: toHex(fromBlock), toBlock: toHex(toBlock), topics: [[BOUGHT, CREATED]] }],
+      params: [{ address: reader.address, fromBlock: toHex(fromBlock), toBlock: toHex(toBlock), topics: [CREATED] }],
     })
     if (!Array.isArray(raw)) throw new Error('The logs node did not answer with a list.')
-    const bought: Array<Omit<GiftBoughtEvent, 'blockTimestamp'>> = []
     const created: GiftCreatedEvent[] = []
     for (const log of raw as RawLog[]) {
       if (typeof log?.blockNumber !== 'string' || !QUANTITY.test(log.blockNumber)) throw new Error('A log has no block number.')
@@ -100,31 +106,53 @@ export function bnbAlarmReads(
       if (blockNumber < fromBlock || blockNumber > toBlock) throw new Error('The logs node answered with a log outside the blocks asked for.')
       if (!Array.isArray(log.topics) || typeof log.data !== 'string' || !isHex(log.data)) throw new Error('A log is malformed.')
       const event = reader.decodeEvent({ address: String(log.address), topics: log.topics as Hex[], data: log.data, removed: log.removed === true })
-      // Left as found: findUnloggedPurchases flags a purchase whose transaction hash is not one.
+      // Left as found: a hash that is not one fails its receipt read, so the run stops at this window.
       const transactionHash = log.transactionHash as Hash
-      if (event?.eventName === 'GiftBought') {
-        const { giftId, payer, amountIn, received } = event.args
-        bought.push({ giftId, payer, amountIn, received, transactionHash, blockNumber })
-      } else if (event?.eventName === 'GiftCreated') {
+      if (event?.eventName === 'GiftCreated') {
         const { giftId, token, sender, claimKey, slots, opensAt, expiry, gateToken, gateMin } = event.args
         created.push({ giftId, token, sender, claimKey, slots, opensAt, expiry, gateToken, gateMin, transactionHash })
       }
     }
-    const times = new Map<bigint, bigint>()
-    const blocks = [...new Set(bought.map((purchase) => purchase.blockNumber))]
-    for (let i = 0; i < blocks.length; i += BLOCK_READS_AT_ONCE) {
-      await Promise.all(
-        blocks.slice(i, i + BLOCK_READS_AT_ONCE).map(async (blockNumber) => {
-          const block = await client.getBlock({ blockNumber })
-          if (block.number !== blockNumber || typeof block.timestamp !== 'bigint') throw new Error('The logs node answered for another block.')
-          times.set(blockNumber, block.timestamp)
-        }),
-      )
+    return { created }
+  }
+
+  let receiptsOnChain = false
+  const times = new Map<bigint, bigint>()
+  const timeOf = async (blockNumber: bigint): Promise<bigint> => {
+    const known = times.get(blockNumber)
+    if (known !== undefined) return known
+    const block = await receipts.getBlock({ blockNumber })
+    if (block.number !== blockNumber || typeof block.timestamp !== 'bigint') throw new Error('The BSC node answered for another block.')
+    times.set(blockNumber, block.timestamp)
+    return block.timestamp
+  }
+  const readReceipt = async (transactionHash: Hash): Promise<ReceiptEvents> => {
+    if (!receiptsOnChain) {
+      if ((await receipts.getChainId()) !== 56) throw new Error('The BSC node is not on BNB Chain.')
+      receiptsOnChain = true
     }
-    return {
-      bought: bought.map((purchase) => ({ ...purchase, blockTimestamp: times.get(purchase.blockNumber) as bigint })),
-      created,
+    if (typeof transactionHash !== 'string' || !HASH.test(transactionHash)) throw new Error('A GiftCreated names no transaction.')
+    const raw: unknown = await receipts.request({ method: 'eth_getTransactionReceipt', params: [transactionHash] })
+    if (typeof raw !== 'object' || raw === null) throw new Error('The BSC node does not have this receipt.')
+    const receipt = raw as RawReceipt
+    if (receipt.status !== '0x1') throw new Error('The transaction did not succeed.')
+    if (typeof receipt.transactionHash !== 'string' || receipt.transactionHash.toLowerCase() !== transactionHash.toLowerCase()) {
+      throw new Error('The BSC node answered for another transaction.')
     }
+    if (typeof receipt.blockNumber !== 'string' || !QUANTITY.test(receipt.blockNumber) || !Array.isArray(receipt.logs)) throw new Error('The receipt is malformed.')
+    const blockNumber = BigInt(receipt.blockNumber)
+    const createdIds: bigint[] = []
+    const bought: GiftBoughtEvent[] = []
+    for (const log of receipt.logs as RawLog[]) {
+      if (!Array.isArray(log?.topics) || typeof log.data !== 'string' || !isHex(log.data)) throw new Error('A receipt log is malformed.')
+      const event = reader.decodeEvent({ address: String(log.address), topics: log.topics as Hex[], data: log.data, removed: log.removed === true })
+      if (event?.eventName === 'GiftCreated') createdIds.push(event.args.giftId)
+      else if (event?.eventName === 'GiftBought') {
+        const { giftId, payer, amountIn, received } = event.args
+        bought.push({ giftId, payer, amountIn, received, transactionHash, blockNumber, blockTimestamp: await timeOf(blockNumber) })
+      }
+    }
+    return { createdIds, bought }
   }
 
   const latestBlock = async (): Promise<bigint> => {
@@ -133,7 +161,7 @@ export function bnbAlarmReads(
     return latest > ALARM_CONFIRMATIONS ? latest - ALARM_CONFIRMATIONS : 0n
   }
 
-  return { readEvents, latestBlock, nextGiftIdAt }
+  return { readEvents, readReceipt, latestBlock, nextGiftIdAt }
 }
 
 /**
@@ -163,7 +191,7 @@ export async function handleBnbKeeper(deps: BnbKeeperDeps, _context: RouteContex
     alarm = await runPurchaseAlarm({
       chainId: 56,
       vault: deps.vault,
-      ...bnbAlarmReads(deps.logs, deps.history, deps.vault),
+      ...bnbAlarmReads(deps.logs, deps.history, deps.client, deps.vault),
       windowBlocks: BNB_ALARM_WINDOW_BLOCKS,
       store: deps.store,
       signatureLog: deps.signatureLog,

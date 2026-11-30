@@ -1,15 +1,16 @@
-// Not covered here: a real BNB logs endpoint, history node and store. A fake logs node answers eth_getLogs for exactly
-// the blocks it is asked about, with logs encoded from the vault's own ABI, or with the empty list publicnode gives for
-// blocks it no longer serves (measured 30 November 2026, scratchpad/s12a/bnb/probe-publicnode-age.mjs); a fake history
-// node answers the vault's gift counter; a fake store runs a copy of the cursor and signature log scripts. So this
-// proves which blocks the alarm reads, that a purchase it reads is held to the log, and that an answer missing a gift
-// stops the run; boot-live.mjs reads the real nodes.
+// Not covered here: a real BNB logs endpoint, history node, BSC node and store. A fake logs node answers eth_getLogs
+// for exactly the blocks it is asked about, with logs encoded from the vault's own ABI, or with the empty list
+// publicnode gives for blocks it no longer serves (measured 30 November 2026, scratchpad/s12a/bnb/probe-publicnode-age.mjs),
+// or with a purchase's GiftCreated but not its GiftBought; a fake history node answers the vault's gift counter; a fake
+// BSC node answers each transaction's receipt; a fake store runs a copy of the cursor and signature log scripts. So
+// this proves which blocks the alarm reads, that a purchase found in a receipt is held to the log, and that an answer
+// missing a gift or a receipt stops the run; boot-live.mjs reads the real nodes.
 import { encodeAbiParameters, encodeEventTopics, getAddress, keccak256, toHex, zeroAddress, type AbiParameter, type Address, type Hex } from 'viem'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SCRIPTS, type Store, type StoreRedis } from '@moi/base/store'
 import { bStockGiftVaultAbi } from '@moi/bnb/escrow/abi'
 import { currentVault } from '@moi/escrow/registry'
-import { ALARM_CONFIRMATIONS, BNB_ALARM_WINDOW_BLOCKS, bnbAlarmReads, type AlarmCounterReader, type AlarmLogReader } from '../src/server/escrow/bnbAlarm.ts'
+import { ALARM_CONFIRMATIONS, BNB_ALARM_WINDOW_BLOCKS, bnbAlarmReads, type AlarmCounterReader, type AlarmLogReader, type AlarmReceiptReader } from '../src/server/escrow/bnbAlarm.ts'
 import { alarmCursorKey, alarmKey, runPurchaseAlarm } from '../src/server/escrow/purchaseAlarm.ts'
 import { SIGNATURE_LOG_SCRIPTS, signatureLog } from '../src/server/escrow/signatureLog.ts'
 
@@ -75,25 +76,40 @@ function purchase(giftId: bigint, blockNumber: bigint) {
   ]
 }
 
-// Gift 41 is made at LATEST - 50 and gift 42 at LATEST - 10. `logsNode` answers eth_getLogs honestly, or, with
-// `dropsOld`, the way publicnode answers blocks it no longer serves: an empty list. The history node's counter is honest.
-function nodes(over: Partial<{ dropsOld: boolean }> = {}) {
+// Gift 41 is made at LATEST - 50 and gift 42 at LATEST - 10. The logs node answers eth_getLogs honestly, or, with
+// `dropsOld`, the way publicnode answers blocks it no longer serves: an empty list, or, with `dropsBought`, with every
+// GiftCreated but no GiftBought. The history node's counter is honest. The BSC node answers each transaction's receipt
+// with all its logs, or, with `receiptsDown`, refuses.
+function nodes(over: Partial<{ dropsOld: boolean; dropsBought: boolean; receiptsDown: boolean }> = {}) {
   const logs = [...purchase(41n, LATEST - 50n), ...purchase(42n, LATEST - 10n)]
+  const bought = encodeEventTopics({ abi: bStockGiftVaultAbi, eventName: 'GiftBought' })[0]
   const asked: Array<{ from: bigint; to: bigint }> = []
   const counterAt: bigint[] = []
+  const receiptsAsked: Hex[] = []
   const client = {
     chain: { id: 56 },
     getChainId: async () => 56,
     getBlockNumber: async () => LATEST,
-    getBlock: async ({ blockNumber }: { blockNumber: bigint }) => ({ number: blockNumber, timestamp: 1_796_000_000n + blockNumber - LATEST }),
     request: async ({ params }: { params: [{ fromBlock: Hex; toBlock: Hex }] }) => {
       const from = BigInt(params[0].fromBlock)
       const to = BigInt(params[0].toBlock)
       asked.push({ from, to })
       if (over.dropsOld === true) return []
-      return logs.filter((log) => BigInt(log.blockNumber) >= from && BigInt(log.blockNumber) <= to)
+      const inRange = logs.filter((log) => BigInt(log.blockNumber) >= from && BigInt(log.blockNumber) <= to)
+      return over.dropsBought === true ? inRange.filter((log) => log.topics[0] !== bought) : inRange
     },
   } as unknown as AlarmLogReader
+  const receipts = {
+    getChainId: async () => 56,
+    getBlock: async ({ blockNumber }: { blockNumber: bigint }) => ({ number: blockNumber, timestamp: 1_796_000_000n + blockNumber - LATEST }),
+    request: async ({ method, params }: { method: string; params: [Hex] }) => {
+      if (method !== 'eth_getTransactionReceipt') throw new Error(`unexpected ${method}`)
+      receiptsAsked.push(params[0])
+      if (over.receiptsDown === true) throw new Error('rate limited')
+      const inTx = logs.filter((log) => log.transactionHash === params[0])
+      return inTx.length === 0 ? null : { status: '0x1', transactionHash: params[0], blockNumber: inTx[0]?.blockNumber, logs: inTx }
+    },
+  } as unknown as AlarmReceiptReader
   const history = {
     getChainId: async () => 56,
     readContract: async ({ functionName, blockNumber }: { functionName: string; blockNumber: bigint }) => {
@@ -105,16 +121,17 @@ function nodes(over: Partial<{ dropsOld: boolean }> = {}) {
   const redis = new FakeRedis()
   const store: Store = { redis: redis as unknown as StoreRedis, prefix: 'moi:test:' }
   redis.strings.set(alarmCursorKey(store, 56, VAULT), String(LATEST - 100n))
-  const run = () => runPurchaseAlarm({ chainId: 56, vault: VAULT, ...bnbAlarmReads(client, history, VAULT), windowBlocks: BNB_ALARM_WINDOW_BLOCKS, store, signatureLog: signatureLog(store) })
-  return { client, history, redis, store, asked, counterAt, run }
+  const run = () =>
+    runPurchaseAlarm({ chainId: 56, vault: VAULT, ...bnbAlarmReads(client, history, receipts, VAULT), windowBlocks: BNB_ALARM_WINDOW_BLOCKS, store, signatureLog: signatureLog(store) })
+  return { client, history, receipts, redis, store, asked, counterAt, receiptsAsked, run }
 }
 
 describe('the BNB purchase alarm', () => {
   it('the alarm reads only up to fifteen blocks behind the latest', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined)
     vi.spyOn(console, 'log').mockImplementation(() => undefined)
-    const { client, history, redis, store, asked, counterAt, run } = nodes()
-    expect(await bnbAlarmReads(client, history, VAULT).latestBlock()).toBe(LATEST - ALARM_CONFIRMATIONS)
+    const { client, history, receipts, redis, store, asked, counterAt, run } = nodes()
+    expect(await bnbAlarmReads(client, history, receipts, VAULT).latestBlock()).toBe(LATEST - ALARM_CONFIRMATIONS)
     const result = await run()
 
     expect(asked).toEqual([{ from: LATEST - 100n, to: LATEST - 15n }])
@@ -139,5 +156,32 @@ describe('the BNB purchase alarm', () => {
     ;(silent.history as { readContract: unknown }).readContract = async () => Promise.reject(new Error('rate limited'))
     expect(await silent.run()).toMatchObject({ kind: 'failed', step: 'gift_count', nextBlock: LATEST - 100n })
     expect(silent.redis.strings.get(alarmCursorKey(silent.store, 56, VAULT))).toBe(String(LATEST - 100n))
+  })
+
+  it('the alarm finds a purchase whose GiftBought the logs node dropped', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    vi.spyOn(console, 'log').mockImplementation(() => undefined)
+    const { redis, store, receiptsAsked, run } = nodes({ dropsBought: true })
+    const result = await run()
+
+    expect(result).toMatchObject({ kind: 'scanned', purchases: 1, unlogged: [{ giftId: 41n, payer: PAYER, reason: 'not_logged' }] })
+    expect(receiptsAsked).toEqual([keccak256(toHex('purchase 41'))])
+    expect(redis.strings.has(alarmKey(store, 56, VAULT))).toBe(true)
+    expect(JSON.parse(String(errors.mock.calls[0]?.[0]))).toMatchObject({ event: 'alarm_unlogged_purchase', giftId: '41' })
+  })
+
+  it('an unreadable receipt fails the alarm', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    vi.spyOn(console, 'log').mockImplementation(() => undefined)
+    const { redis, store, run } = nodes({ receiptsDown: true })
+    expect(await run()).toEqual({ kind: 'failed', step: 'receipt', nextBlock: LATEST - 100n, unlogged: [] })
+    // The window is read again next time: the cursor stays, and nothing was cleared or reported.
+    expect(redis.strings.get(alarmCursorKey(store, 56, VAULT))).toBe(String(LATEST - 100n))
+    expect(redis.strings.has(alarmKey(store, 56, VAULT))).toBe(false)
+
+    // A node that does not know the transaction is no receipt either, never a purchase-free one.
+    const unknown = nodes()
+    ;(unknown.receipts as { request: unknown }).request = async () => null
+    expect(await unknown.run()).toMatchObject({ kind: 'failed', step: 'receipt', nextBlock: LATEST - 100n })
   })
 })

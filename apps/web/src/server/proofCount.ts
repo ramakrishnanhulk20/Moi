@@ -37,9 +37,11 @@ import { VAULTS, currentVaultOn, vaultOn } from '../lib/vaults.ts'
 // distinct recipients in the vault's own GiftClaimed events, less the published team wallet list, kept up to date
 // by an incremental scan whose cursor lives in the store. Two vaults on one chain id keep apart by their address
 // in every key and lock, while a person who claimed from both is still one person. Recipients come from the
-// event, never from who sent the transaction, so a relayer is never a user. Not covered: a reorganisation deeper
-// than a chain's confirmations, an endpoint that hides a log it was asked for (a missing event is not counted),
-// and wallets the team holds but has not listed.
+// event, never from who sent the transaction, so a relayer is never a user. An endpoint can hide a log it was asked
+// for by answering an empty list, so each finished scan is held to the vault's own gifts: the line is complete only
+// when the claims stored equal the claims those gifts hold at the block the scan reached. Not covered: a
+// reorganisation deeper than a chain's confirmations, a hidden claim matched by a forged one so the totals still
+// agree, and wallets the team holds but has not listed.
 
 /** How long one call may scan, for every chain together, before it answers from the store. */
 export const PROOF_BUDGET_MS = 5_000
@@ -49,6 +51,14 @@ const LOCK_MARGIN_MS = 60_000
 export const MAX_LOGS_PER_CHUNK = 1_000
 // Claims per store script, so one request stays far under the store's request size limit.
 const STORE_BATCH = 200
+// getGift calls per multicall. A gift's reply is at most about 1,100 bytes (a 512-byte note is the contracts' cap),
+// so 200 stay well under the 1 MB reply cap boundedFetch sets, and use about 10 million gas, under the 50 million
+// eth_call cap nodes set by default.
+const GIFTS_PER_READ = 200
+// The most gifts one vault's tally reads, 25 multicalls. A vault with more reads as 'chain_unavailable', never complete.
+const MAX_TALLY_GIFTS = 5_000
+// State.Claimed in chains/bnb/contracts/src/GiftVault.sol (None, Open, Claimed, Refunded).
+const CLAIMED_STATE = 2
 // The answer script names one key per team wallet per chain, so the list is capped.
 const MAX_TEAM_WALLETS = 64
 
@@ -83,6 +93,11 @@ export type ChainCount = {
   peopleFromTeamGifts: number
   /** GiftClaimed events counted, team recipients included. */
   claims: number
+  /**
+   * The claims the vault's own gifts hold at the block this call's scan reached, read from the vault; absent when
+   * the scan stopped before that read or the read failed.
+   */
+  vaultClaims?: number
   /** Every event up to this block is counted. A decimal string. */
   scannedTo: string
   /** The newest block the chain reported. A decimal string. */
@@ -183,6 +198,16 @@ export type ReserveReader = Readonly<{
   tokens: (tokens: readonly Address[], blockNumber: bigint) => Promise<readonly unknown[]>
 }>
 
+/** The raw reads behind a vault's own claim tally, through the same endpoint as the chain's `reserves`. */
+export type ClaimTally = Readonly<{
+  /** 'state': single-slot gifts, one claim when the state is Claimed (the first BNB vault); 'claimed': the gift's claimed field. */
+  kind: 'state' | 'claimed'
+  /** The vault's nextGiftId at a block. */
+  nextGiftId: (blockNumber: bigint) => Promise<unknown>
+  /** The vault's getGift for each id, in the order asked, all at one block. */
+  gifts: (giftIds: readonly bigint[], blockNumber: bigint) => Promise<readonly unknown[]>
+}>
+
 /** Claims rebuilt once for a stretch no endpoint serves logs for: every gift up to throughGiftId, one claim each. */
 export type ClaimsHistory = Readonly<{ throughGiftId: bigint; scannedThroughBlock: bigint; claims: readonly Claim[] }>
 
@@ -205,6 +230,8 @@ export type ProofChain = Readonly<{
   confirm?: ReceiptReader
   /** Absent: the chain's reserves are reported as not read. */
   reserves?: ReserveReader
+  /** What the vault's gifts hold in claims, which a finished scan must match to be complete. */
+  tally: ClaimTally
 }>
 
 export type ProofDeps = Readonly<{
@@ -293,6 +320,9 @@ local out = { redis.call('ZCARD', KEYS[1]) }
 local newest = redis.call('ZREVRANGE', KEYS[1], 0, tonumber(ARGV[1]) - 1, 'WITHSCORES')
 for i = 1, #newest do out[#out + 1] = newest[i] end
 return out`,
+  // KEYS[1] is a chain's claims, history included: how many are stored, the figure the vault's tally must match.
+  counted: `#!lua flags=no-writes,allow-key-locking
+return redis.call('ZCARD', KEYS[1])`,
 } as const
 
 const HASH = /^0x[0-9a-fA-F]{64}$/
@@ -605,7 +635,68 @@ async function noGiftSince(chain: ProofChain, history: ClaimsHistory, block: big
   }
 }
 
-type Advance = Readonly<{ reason?: IncompleteReason }>
+type Advance = Readonly<{ reason?: IncompleteReason; vaultClaims?: number }>
+
+// One gift's claims as the vault records them, or undefined for a reply out of shape. A gift below nextGiftId is
+// never None, so a first-vault state outside Open, Claimed and Refunded is out of shape too.
+function claimsIn(kind: ClaimTally['kind'], raw: unknown): number | undefined {
+  if (typeof raw !== 'object' || raw === null) return undefined
+  const gift = raw as { state?: unknown; claimed?: unknown }
+  if (kind === 'state') {
+    if (gift.state !== 1 && gift.state !== CLAIMED_STATE && gift.state !== 3) return undefined
+    return gift.state === CLAIMED_STATE ? 1 : 0
+  }
+  const claimed = gift.claimed
+  return typeof claimed === 'number' && Number.isSafeInteger(claimed) && claimed >= 0 && claimed <= 0xffff_ffff ? claimed : undefined
+}
+
+// The claims every gift of the vault holds at `block`, all read at that one block; undefined when any read fails
+// or answers out of shape, or the vault has more gifts than one tally reads.
+async function vaultClaimsAt(chain: ProofChain, block: bigint): Promise<number | undefined> {
+  // The vault did not exist yet, so its gifts held nothing.
+  if (block < chain.deployBlock) return 0
+  try {
+    const next = await chain.tally.nextGiftId(block)
+    if (typeof next !== 'bigint' || next < 1n || next - 1n > BigInt(MAX_TALLY_GIFTS)) return undefined
+    let held = 0
+    for (let first = 1n; first < next; first += BigInt(GIFTS_PER_READ)) {
+      const ids: bigint[] = []
+      for (let id = first; id < next && id < first + BigInt(GIFTS_PER_READ); id += 1n) ids.push(id)
+      const gifts = await chain.tally.gifts(ids, block)
+      if (!Array.isArray(gifts) || gifts.length !== ids.length) return undefined
+      for (const gift of gifts) {
+        const claims = claimsIn(chain.tally.kind, gift)
+        if (claims === undefined) return undefined
+        held += claims
+      }
+    }
+    return Number.isSafeInteger(held) ? held : undefined
+  } catch {
+    return undefined
+  }
+}
+
+// C33: the claims stored for the vault, history included, against what its own gifts hold at the block the scan
+// reached. Any difference either way leaves the line incomplete, so a logs endpoint that answered an empty list for
+// blocks it no longer serves shows as a gap rather than a lower count.
+async function checkTally(deps: ProofDeps, chain: ProofChain, keys: ChainKeys, block: bigint, stillHeld: () => Promise<boolean>): Promise<Advance> {
+  if (!(await stillHeld())) return { reason: 'lock_lost' }
+  let reply: unknown
+  try {
+    reply = await deps.store.redis.eval(PROOF_SCRIPTS.counted, [keys.claims], [])
+  } catch {
+    return { reason: 'store_unavailable' }
+  }
+  const counted = countOf(reply)
+  if (counted === undefined) return { reason: 'store_unavailable' }
+  const vaultClaims = await vaultClaimsAt(chain, block)
+  if (vaultClaims === undefined) return { reason: 'chain_unavailable' }
+  if (counted !== vaultClaims) {
+    deps.log?.({ event: 'proof_claims_missing', chainId: chain.chainId, vault: chain.vault, block: block.toString(), counted, held: vaultClaims })
+    return { reason: 'history_gap', vaultClaims }
+  }
+  return { vaultClaims }
+}
 
 async function advance(deps: ProofDeps, chain: ProofChain, latest: bigint, deadline: number, stillHeld: () => Promise<boolean>): Promise<Advance> {
   const now = deps.now ?? Date.now
@@ -654,10 +745,11 @@ async function advance(deps: ProofDeps, chain: ProofChain, latest: bigint, deadl
     if (!(await moveCursor(deps.store, keys.cursor, end))) return { reason: 'store_unavailable' }
     start = end + 1n
   }
-  return {}
+  // start - 1 is the cursor now: the last block whose claims are all stored.
+  return checkTally(deps, chain, keys, start - 1n, stillHeld)
 }
 
-type Scan = Readonly<{ latest?: bigint; reason?: IncompleteReason }>
+type Scan = Readonly<{ latest?: bigint; reason?: IncompleteReason; vaultClaims?: number }>
 
 // One vault, under its own lock, so two requests never scan the same range at once. The lock names the vault as
 // well as the chain, since two vaults on one chain id keep separate cursors and must not wait on each other.
@@ -705,7 +797,10 @@ const sharedCounts = new WeakMap<ProofDeps, SharedCount>()
  * advances each chain's scan from its stored cursor (all chains at once, within `budgetMs`, default
  * PROOF_BUDGET_MS), then answers from the store, so one chain failing never hides another: its entry keeps the
  * numbers last stored, with complete false and a reason. A chunk's claims are stored before the cursor moves past
- * it, and a failed chunk leaves the cursor where it was.
+ * it, and a failed chunk leaves the cursor where it was. A vault whose scan finished is complete only when its
+ * stored claims, history included, equal what its gifts hold at the block reached (`vaultClaims`, read through
+ * `tally`); a difference either way is 'history_gap' and logs proof_claims_missing, and a failed read is
+ * 'chain_unavailable'.
  * Team wallets are compared by checksummed address, the form every recipient is stored in.
  * Rejects with ProofUnavailable('store_unavailable') when the store does not answer, ProofUnavailable('chain_unavailable')
  * when no chain answered and no chain has anything stored, and TypeError for a budget outside 1 ms to 10 minutes.
@@ -781,6 +876,7 @@ async function countNow(deps: ProofDeps): Promise<ProofCount> {
       people: stored.people,
       peopleFromTeamGifts: stored.fromTeam,
       claims: stored.claims,
+      ...(scan.vaultClaims === undefined ? {} : { vaultClaims: scan.vaultClaims }),
       scannedTo: scannedTo.toString(),
       latest: (scan.latest ?? stored.seen ?? scannedTo).toString(),
       complete: scan.reason === undefined,
@@ -795,6 +891,36 @@ async function countNow(deps: ProofDeps): Promise<ProofCount> {
 /** The last block a chain's scan has fully stored; null before its first chunk. */
 export async function readScanCursor(store: Store, chain: ProofChain): Promise<bigint | null | 'store_unavailable'> {
   return readCursorAt(store, keysFor(store, chain).cursor)
+}
+
+export type CursorReset = Readonly<{ before: bigint | null; after: bigint | null }>
+
+/**
+ * Moves a vault's scan cursor back so the next count reads its events again: to the end of its claims history when
+ * it has one, else to the block before its deploy block, so the deploy block itself is read. A cursor already at or
+ * behind that point, or none yet, is left as it is, so a history not yet stored is still stored by the next scan.
+ * Runs under the vault's scan lock and never deletes a stored claim: reading a claim again writes the same set and
+ * hash entries. Answers 'busy' while a scan holds the lock, and 'store_unavailable' when the store does not answer
+ * or the lock was lost before the write.
+ */
+export async function resetScanCursor(store: Store, chain: ProofChain): Promise<CursorReset | 'busy' | 'store_unavailable'> {
+  const key = keysFor(store, chain).cursor
+  const target = chain.history?.scannedThroughBlock ?? chain.deployBlock - 1n
+  const ran = await withLock(store, `proof:${chain.chainId}:${chain.vault.toLowerCase()}`, LOCK_MARGIN_MS, async (stillHeld): Promise<CursorReset | 'store_unavailable'> => {
+    const before = await readCursorAt(store, key)
+    if (before === 'store_unavailable') return before
+    if (before === null || before <= target) return { before, after: before }
+    if (!(await stillHeld())) return 'store_unavailable'
+    try {
+      if ((await store.redis.set(key, target.toString())) !== 'OK') return 'store_unavailable'
+    } catch {
+      return 'store_unavailable'
+    }
+    const after = await readCursorAt(store, key)
+    return after === 'store_unavailable' ? after : { before, after }
+  })
+  if (!ran.ran) return ran.reason
+  return ran.value
 }
 
 /** The newest `limit` claims stored for a chain, newest first. */
@@ -1018,6 +1144,22 @@ async function tokenState(client: Pick<PublicClient, 'multicall'>, vault: Addres
   return tokens.map((_token, i) => results.slice(4 * i, 4 * i + 4))
 }
 
+// The tally's reads on the reserves' client. Each gifts() call is one multicall (batchSize 0 turns off viem's own
+// splitting, which would send GIFTS_PER_READ ids as several calls at once), and one failing call fails the tally.
+function tallyOn(client: Pick<PublicClient, 'multicall' | 'readContract'>, vault: Address, vaultAbi: Abi, kind: ClaimTally['kind']): ClaimTally {
+  return {
+    kind,
+    nextGiftId: (blockNumber) => client.readContract({ address: vault, abi: vaultAbi, functionName: 'nextGiftId', blockNumber }),
+    gifts: (giftIds, blockNumber) =>
+      client.multicall({
+        contracts: giftIds.map((giftId): ContractFunctionParameters => ({ address: vault, abi: vaultAbi, functionName: 'getGift', args: [giftId] })),
+        allowFailure: false,
+        blockNumber,
+        batchSize: 0,
+      }),
+  }
+}
+
 const baseClaimEvent = getAbiItem({ abi: baseVaultAbi, name: 'GiftClaimed' }) as AbiEvent
 const b20ClaimEvent = getAbiItem({ abi: b20GiftVaultAbi, name: 'GiftClaimed' }) as AbiEvent
 const bnbClaimEvent = getAbiItem({ abi: bnbVaultAbi, name: 'GiftClaimed' }) as AbiEvent
@@ -1062,6 +1204,8 @@ function baseChain(network: BaseNetwork, vault: Address, deployBlock: bigint, va
       listedTokens: (blockNumber) => client.readContract({ address: vault, abi: vaultAbi, functionName: 'listedTokens', blockNumber }),
       tokens: (tokens, blockNumber) => tokenState(client, vault, vaultAbi, tokens, blockNumber),
     },
+    // Both Base vaults record each gift's claims in its claimed field.
+    tally: tallyOn(client, vault, vaultAbi, 'claimed'),
   }
 }
 
@@ -1105,7 +1249,7 @@ function bnbNetwork(source: Record<string, string | undefined>) {
 
 type BnbNetwork = ReturnType<typeof bnbNetwork>
 
-function bnbChain(network: BnbNetwork, vault: Address, deployBlock: bigint, vaultAbi: Abi, claimEvent: AbiEvent): ProofChain {
+function bnbChain(network: BnbNetwork, vault: Address, deployBlock: bigint, vaultAbi: Abi, claimEvent: AbiEvent, tallyKind: ClaimTally['kind']): ProofChain {
   const { client } = network
   return {
     chainId: BNB_CHAIN_ID,
@@ -1130,6 +1274,7 @@ function bnbChain(network: BnbNetwork, vault: Address, deployBlock: bigint, vaul
       listedTokens: (blockNumber) => client.readContract({ address: vault, abi: vaultAbi, functionName: 'listedTokens', blockNumber }),
       tokens: (tokens, blockNumber) => tokenState(client, vault, vaultAbi, tokens, blockNumber),
     },
+    tally: tallyOn(client, vault, vaultAbi, tallyKind),
   }
 }
 
@@ -1144,7 +1289,8 @@ function bnbChains(source: Record<string, string | undefined>): ProofChain[] {
   const deployBlock = BigInt(record.deployBlock)
   const { archive } = network
   const first: ProofChain = {
-    ...bnbChain(network, vault, deployBlock, bnbVaultAbi, bnbClaimEvent),
+    // Its gifts are single-slot, so a gift's state says whether its one claim happened.
+    ...bnbChain(network, vault, deployBlock, bnbVaultAbi, bnbClaimEvent, 'state'),
     history: parseClaimsHistory(historyFile, { chainId: BNB_CHAIN_ID, address: vault, deployBlock }),
     archive: {
       chainId: network.archiveChainId,
@@ -1153,7 +1299,7 @@ function bnbChains(source: Record<string, string | undefined>): ProofChain[] {
   }
   const current = currentVaultOn(BNB_CHAIN_ID)
   if (current === null || current.chainId !== BNB_CHAIN_ID) throw new Error('No BNB Chain vault for new gifts is listed.')
-  return [first, bnbChain(network, getAddress(current.address), BigInt(current.deployBlock), bStockGiftVaultAbi, bStockClaimEvent)]
+  return [first, bnbChain(network, getAddress(current.address), BigInt(current.deployBlock), bStockGiftVaultAbi, bStockClaimEvent, 'claimed')]
 }
 
 function log(line: Readonly<Record<string, string | number>>): void {

@@ -1,7 +1,8 @@
 // Not covered here: the Lua scripts themselves (the fake store below runs a copy of each in TypeScript; the live
 // run of `npm run prove:count` runs the real ones on Upstash), the live endpoints and their measured limits, the
-// viem wiring in proofDeps (the reserve multicall included), and the two routes. These tests hold the scan, the
-// count and the details read to their rules.
+// viem wiring in proofDeps (the reserve and tally multicalls included), and the two routes. These tests hold the
+// scan, the count, the tally against the vault's own gifts, the cursor reset and the details read to their rules.
+// Each fake vault's gifts hold the claims its own logs show unless a test says otherwise.
 import { encodeAbiParameters, encodeEventTopics, getAbiItem, getAddress, numberToHex, zeroAddress, type AbiEvent, type Address, type Hash, type Hex } from 'viem'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { giftVaultAbi as baseVaultAbi } from '@moi/base/abi/giftVault'
@@ -23,6 +24,9 @@ import {
   readProofCount,
   readProofDetails,
   readRecentClaims,
+  readScanCursor,
+  resetScanCursor,
+  type ClaimTally,
   type DetailsDeps,
   type ProofChain,
   type ProofDeps,
@@ -121,6 +125,7 @@ class FakeRedis {
       const claims = [...(this.zsets.get(keys[0] as string) ?? new Map<string, number>()).entries()].sort((a, b) => b[1] - a[1])
       return [claims.length, ...claims.slice(0, Number(args[0])).flatMap(([member, score]) => [member, String(score)])]
     }
+    if (script === PROOF_SCRIPTS.counted) return this.zsets.get(keys[0] as string)?.size ?? 0
     if (script === PROOF_SCRIPTS.answer) {
       const chains = Number(args[0])
       const size = Number(args[1])
@@ -190,12 +195,39 @@ type FakeChain = {
   failWhen?: (from: bigint, to: bigint) => boolean
   tooLargeWhen?: (from: bigint, to: bigint) => boolean
   msPerChunk: number
+  /** The claims the vault's gifts really hold, when they differ from what its logs show. */
+  held?: Array<{ giftId: bigint; block: bigint }>
+  /** The blocks the vault's tally was read at. */
+  tallyAt: bigint[]
+  tallyDown: boolean
 }
 
 const clock = { t: 0 }
 
 function fakeChain(latest: bigint): FakeChain {
-  return { latest, logs: [], senders: new Map(), requests: [], giftReads: [], down: false, msPerChunk: 0 }
+  return { latest, logs: [], senders: new Map(), requests: [], giftReads: [], down: false, msPerChunk: 0, tallyAt: [], tallyDown: false }
+}
+
+// The vault's own gifts at a block: every gift its logs or `held` name exists, and each holds the claims `held`
+// gives it, else the claims its logs from this vault show. Answers both shapes, a first-vault state and a claimed
+// field, so one fake serves every vault.
+function tallyOf(fake: FakeChain, vault: Address, kind: ClaimTally['kind']): ClaimTally {
+  const logged = (block: bigint) =>
+    fake.logs.filter((log) => log.address === vault && BigInt(log.blockNumber) <= block).map((log) => ({ giftId: BigInt(log.topics[1] as Hex), block: BigInt(log.blockNumber) }))
+  const heldAt = (block: bigint) => (fake.held ?? logged(block)).filter((claim) => claim.block <= block)
+  return {
+    kind,
+    nextGiftId: async (block) => {
+      fake.tallyAt.push(block)
+      if (fake.tallyDown) throw new Error('tally down')
+      return [...logged(block), ...heldAt(block)].reduce((next, claim) => (claim.giftId >= next ? claim.giftId + 1n : next), 1n)
+    },
+    gifts: async (giftIds, block) =>
+      giftIds.map((giftId) => {
+        const claimed = heldAt(block).filter((claim) => claim.giftId === giftId).length
+        return { state: claimed > 0 ? 2 : 1, claimed }
+      }),
+  }
 }
 
 function readerOf(fake: FakeChain, chainId: number, maxRange: bigint): ProofChain['reader'] {
@@ -222,11 +254,14 @@ function readerOf(fake: FakeChain, chainId: number, maxRange: bigint): ProofChai
 }
 
 function baseChain(fake: FakeChain, extra: Partial<ProofChain> = {}): ProofChain {
-  return { chainId: 8453, chain: 'Base', vault: BASE_VAULT, deployBlock: 1_000n, confirmations: 10n, maxRange: 100n, claimEvent: baseEvent, reader: readerOf(fake, 8453, 100n), ...extra }
+  const tally = tallyOf(fake, extra.vault ?? BASE_VAULT, 'claimed')
+  return { chainId: 8453, chain: 'Base', vault: BASE_VAULT, deployBlock: 1_000n, confirmations: 10n, maxRange: 100n, claimEvent: baseEvent, reader: readerOf(fake, 8453, 100n), tally, ...extra }
 }
 
+// The first BNB vault, whose single-slot gifts say by their state whether they were claimed.
 function bnbChain(fake: FakeChain, extra: Partial<ProofChain> = {}): ProofChain {
-  return { chainId: 56, chain: 'BNB Chain', vault: BNB_VAULT, deployBlock: 1_000n, confirmations: 15n, maxRange: 100n, claimEvent: bnbEvent, reader: readerOf(fake, 56, 100n), ...extra }
+  const tally = tallyOf(fake, extra.vault ?? BNB_VAULT, 'state')
+  return { chainId: 56, chain: 'BNB Chain', vault: BNB_VAULT, deployBlock: 1_000n, confirmations: 15n, maxRange: 100n, claimEvent: bnbEvent, reader: readerOf(fake, 56, 100n), tally, ...extra }
 }
 
 let redis: FakeRedis
@@ -462,9 +497,10 @@ describe('readProofCount', () => {
       ],
     }
     fake.logs.push(claimLog('bnb', { giftId: 3n, recipient: OUTSIDER, block: 2_050n, tx: 'c3' }))
+    fake.held = [...history.claims, { giftId: 3n, block: 2_050n }]
     const count = await readProofCount(deps([bnbChain(fake, { history })]))
     expect(fake.requests).toEqual([[2_001n, 2_085n]])
-    expect(count.chains[0]).toMatchObject({ claims: 3, people: 3, peopleFromTeamGifts: 1, scannedTo: '2085', complete: true })
+    expect(count.chains[0]).toMatchObject({ claims: 3, vaultClaims: 3, people: 3, peopleFromTeamGifts: 1, scannedTo: '2085', complete: true })
   })
 
   it('bridges the history to the logs window only when no gift was made after it', async () => {
@@ -472,6 +508,7 @@ describe('readProofCount', () => {
     const archive = (next: bigint) => ({ chainId: async () => 56, nextGiftId: async () => next })
 
     const bridged = fakeChain(10_000n)
+    bridged.held = [...history.claims]
     const ok = await readProofCount(deps([bnbChain(bridged, { history, logsWindow: 1_000n, archive: archive(2n) })]))
     expect(bridged.requests[0]).toEqual([9_000n, 9_099n])
     expect(ok.chains[0]).toMatchObject({ claims: 1, scannedTo: '9985', complete: true })
@@ -499,16 +536,80 @@ describe('readProofCount', () => {
       [real.transactionHash, { status: '0x1', blockNumber: real.blockNumber, logs: [real] }],
       [forged.transactionHash, { status: '0x1', blockNumber: forged.blockNumber, logs: [claimLog('bnb', { giftId: 2n, recipient: OUTSIDER, block: 1_020n, tx: 'b2' })] }],
     ])
+    // On the chain, gift 2 went to OUTSIDER: the logs endpoint changed its recipient.
+    fake.held = [{ giftId: 1n, block: 1_010n }, { giftId: 2n, block: 1_020n }]
     const lines: unknown[] = []
     const confirm = { chainId: async () => 56, receipt: async (hash: Hash) => receipts.get(hash) ?? null }
     const count = await readProofCount(deps([bnbChain(fake, { confirm })], { log: (line) => lines.push(line) }))
-    expect(count.chains[0]).toMatchObject({ claims: 1, people: 1, complete: true })
+    // The forged claim is never counted, and the real one it hid leaves the line short of what the vault holds.
+    expect(count.chains[0]).toMatchObject({ claims: 1, people: 1, vaultClaims: 2, complete: false, reason: 'history_gap' })
     expect(lines).toContainEqual({ event: 'proof_claim_unconfirmed', chainId: 56, txHash: forged.transactionHash })
 
     fake.latest = 1_300n
     fake.logs.push(claimLog('bnb', { giftId: 3n, recipient: BOB, block: 1_250n, tx: 'c3' }))
     const unknown = await readProofCount(deps([bnbChain(fake, { confirm })]))
     expect(unknown.chains[0]).toMatchObject({ claims: 1, scannedTo: '1185', complete: false, reason: 'chain_unavailable' })
+  })
+
+  it('a vault whose counted claims fall short of what its gifts hold is incomplete', async () => {
+    // The endpoint answers gift 1's claim and an empty list where gift 2's was, as publicnode does for old blocks.
+    const fake = fakeChain(1_200n)
+    fake.logs.push(claimLog('base', { giftId: 1n, recipient: ALICE, block: 1_010n, tx: 'a1' }))
+    fake.held = [{ giftId: 1n, block: 1_010n }, { giftId: 2n, block: 1_020n }]
+    const lines: unknown[] = []
+    const count = await readProofCount(deps([baseChain(fake)], { log: (line) => lines.push(line) }))
+    expect(count.chains[0]).toMatchObject({ claims: 1, vaultClaims: 2, scannedTo: '1190', complete: false, reason: 'history_gap' })
+    expect(fake.tallyAt).toEqual([1_190n])
+    expect(lines).toContainEqual({ event: 'proof_claims_missing', chainId: 8453, vault: BASE_VAULT, block: '1190', counted: 1, held: 2 })
+
+    // More counted than the vault's gifts hold is a gap as well, never a number above what the chain shows.
+    const ahead = fakeChain(1_200n)
+    ahead.logs.push(claimLog('bnb', { giftId: 1n, recipient: BOB, block: 1_010n, tx: 'b1' }))
+    ahead.held = []
+    const over = await readProofCount(deps([bnbChain(ahead)]))
+    expect(over.chains[0]).toMatchObject({ claims: 1, vaultClaims: 0, complete: false, reason: 'history_gap' })
+  })
+
+  it('a vault whose counted claims match is complete', async () => {
+    // The first BNB vault: gifts 1 and 3 are Claimed, gift 2 is still Open, so its gifts hold two claims.
+    const fake = fakeChain(1_200n)
+    fake.logs.push(claimLog('bnb', { giftId: 1n, recipient: ALICE, block: 1_010n, tx: 'a1' }), claimLog('bnb', { giftId: 3n, recipient: BOB, block: 1_030n, tx: 'b3' }))
+    const count = await readProofCount(deps([bnbChain(fake)]))
+    expect(count.chains[0]).toMatchObject({ claims: 2, vaultClaims: 2, scannedTo: '1185', complete: true })
+    expect(count.chains[0]?.reason).toBeUndefined()
+    expect(fake.tallyAt).toEqual([1_185n])
+
+    // A tally the endpoint does not answer is no check, so the line is never complete without one.
+    fake.tallyDown = true
+    const unread = await readProofCount(deps([bnbChain(fake)]))
+    expect(unread.chains[0]).toMatchObject({ claims: 2, complete: false, reason: 'chain_unavailable' })
+    expect(unread.chains[0]?.vaultClaims).toBeUndefined()
+  })
+
+  it('a rescan moves the cursor back to the deploy block or the history end and keeps every stored claim', async () => {
+    const fake = fakeChain(1_200n)
+    fake.logs.push(claimLog('base', { giftId: 1n, recipient: ALICE, block: 1_010n, tx: 'a1' }))
+    const chain = baseChain(fake)
+    expect(await resetScanCursor(store, chain)).toEqual({ before: null, after: null })
+    await readProofCount(deps([chain]))
+    expect(await resetScanCursor(store, chain)).toEqual({ before: 1_190n, after: 999n })
+    expect(await readRecentClaims(store, chain, 5)).toHaveLength(1)
+
+    fake.requests.length = 0
+    const again = await readProofCount(deps([chain]))
+    expect(fake.requests[0]).toEqual([1_000n, 1_099n])
+    expect(again.chains[0]).toMatchObject({ claims: 1, people: 1, scannedTo: '1190', complete: true })
+
+    const bnb = fakeChain(2_100n)
+    const history = { throughGiftId: 1n, scannedThroughBlock: 2_000n, claims: [{ giftId: 1n, recipient: BOB, txHash: `0x${'1'.repeat(64)}` as Hash, block: 1_100n }] }
+    bnb.held = [...history.claims]
+    const first = bnbChain(bnb, { history })
+    await readProofCount(deps([first]))
+    expect(await resetScanCursor(store, first)).toEqual({ before: 2_085n, after: 2_000n })
+    expect(await readScanCursor(store, first)).toBe(2_000n)
+
+    await redis.set(`moi:test:lock:proof:56:${BNB_VAULT.toLowerCase()}`, 'another-scanner', { nx: true, px: 60_000 })
+    expect(await resetScanCursor(store, first)).toBe('busy')
   })
 
   it('gives a second caller the running call, so two callers make one scan, and reuses the answer for 15 seconds', async () => {
