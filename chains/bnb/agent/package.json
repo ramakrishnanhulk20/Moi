@@ -12,6 +12,7 @@
     "moi": "tsx src/cli.ts"
   },
   "dependencies": {
+    "@moi/base": "0.1.0",
     "@moi/bnb": "*",
     "@moi/escrow": "0.1.0",
     "viem": "2.57.20",

@@ -1,9 +1,47 @@
 // Shared stand-ins for the tests. Reply shapes are copied from the binance-agentic-wallet skill's
 // reference files (wallet-view.md, wallet-setting.md, market-order.md, external-sign.md,
-// x402-payment.md), which are the only record of what baw 1.10.0 prints.
+// x402-payment.md), which are the only record of what baw 1.10.0 prints. The version 3 vault's
+// gift follows getGift in @moi/bnb/escrow/abi.
+import { zeroAddress, type Address, type Hex } from "viem";
 import { BawError, type BawRunner } from "../src/baw.ts";
 
 export const WALLET = "0x2222222222222222222222222222222222222222";
+
+/** A gift as the version 3 vault's getGift answers it. `state` is GiftEscrow.State's number: 0 None, 1 Open. */
+export type EscrowGift = {
+  sender: Address;
+  token: Address;
+  claimKey: Address;
+  gateToken: Address;
+  amountPerSlot: bigint;
+  gateMin: bigint;
+  opensAt: bigint;
+  expiry: bigint;
+  slots: number;
+  claimed: number;
+  state: number;
+  note: Hex;
+};
+
+/** An open one-slot gift; with no fields given, what getGift answers for an id the vault never used. */
+export function escrowGift(fields: Partial<EscrowGift> = {}): EscrowGift {
+  const unused = Object.keys(fields).length === 0;
+  return {
+    sender: zeroAddress,
+    token: zeroAddress,
+    claimKey: zeroAddress,
+    gateToken: zeroAddress,
+    amountPerSlot: 0n,
+    gateMin: 0n,
+    opensAt: 0n,
+    expiry: 0n,
+    slots: unused ? 0 : 1,
+    claimed: 0,
+    state: unused ? 0 : 1,
+    note: "0x",
+    ...fields,
+  };
+}
 
 type Reply = unknown | ((args: string[]) => unknown);
 
