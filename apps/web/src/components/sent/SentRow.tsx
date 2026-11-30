@@ -15,9 +15,10 @@ import { linkFor } from '@/lib/sendPorts.ts'
 import { dollarsText } from '@/lib/sendTerms.ts'
 import { dropSent, type SentGift } from '@/lib/sentGifts.ts'
 import type { ChainReading, SentReading } from '@/lib/sentRead.ts'
-import { BACK_LOST_TOUCH, BNB_SENT_WORDS, BNB_TAKE_BACK_WORDS, bnbFactsLine, bnbSentChip, bnbSentStanding, sentChip, TAKE_BACK_WORDS, type SentChip } from '@/lib/sentWords.ts'
+import { BACK_LOST_TOUCH, BNB_SENT_WORDS, BNB_TAKE_BACK_WORDS, bnbFactsLine, bnbSentChip, bnbSentStanding, giftLabel, sentChip, TAKE_BACK_WORDS, type SentChip } from '@/lib/sentWords.ts'
 import { bnbRefundCall, bnbTakeBackWay, closeCall, declineCall, refundCall, takeBackWay, type WalletCall } from '@/lib/takeBack.ts'
-import { VAULTS } from '@/lib/vaults.ts'
+import { vaultByAddress, VAULTS } from '@/lib/vaults.ts'
+import { NOT_FROM_THIS_WALLET, VaultSentRow } from './VaultSentRow.tsx'
 
 // The wallet part is a large download, and most visits to this page only read and copy.
 const SentWallet = dynamic(() => import('./SentWallet.tsx').then((module) => module.SentWallet), {
@@ -33,8 +34,7 @@ const DAY = { day: 'numeric', month: 'long', year: 'numeric' } as const
 const UNCHECKED: SentChip = { text: 'Could not check', tone: 'over' }
 const nothingToWatch = () => () => undefined
 
-/** Said of a row whose chain answered, and holds no gift with this number from the wallet that made it. */
-export const NOT_FROM_THIS_WALLET = 'The chain shows no gift with this number from this wallet. If you sent it from another browser or wallet, look there.'
+export { NOT_FROM_THIS_WALLET }
 /** Said of a gift the first BNB Chain site made, once it has been opened or taken back: this site never edits those. */
 export const OLD_SITE_ENDED = 'Made on the old Moi site. It has ended, so there is nothing left to do here.'
 
@@ -50,9 +50,13 @@ type Back =
 /**
  * One gift this browser sent, as its chain's vault holds it now: what it is, where it stands, its link while it
  * can still be opened, and the way to take it back while that is still possible. BNB Chain's vault has its own
- * states and its own single door back, so its gifts get their own row.
+ * states and its own single door back, so its gifts get their own row, and a gift in a version 3 vault has the
+ * row of VaultSentRow, on both chains.
  */
 export function SentRow({ sent, chainRead, fromOldSite, onChanged }: { sent: SentGift; chainRead: ChainReading | undefined; fromOldSite: boolean; onChanged: () => void }) {
+  if (sent.vault !== undefined && vaultByAddress(sent.chainId, sent.vault)?.generation === 'v3') {
+    return <VaultSentRow sent={sent} readings={chainRead?.chain === 'v3' ? chainRead.readings : undefined} onChanged={onChanged} />
+  }
   if (sent.chainId === BNB_CHAIN_ID) {
     return <BnbSentRow sent={sent} readings={chainRead?.chain === 'bnb' ? chainRead.readings : undefined} fromOldSite={fromOldSite} onChanged={onChanged} />
   }
@@ -140,7 +144,7 @@ function BaseSentRow({ sent, reading, chainNow, vault, onChanged }: { sent: Sent
       </span>
       <div className="sent-main">
         <p className="sent-name">
-          {sent.name === '' ? 'A stock' : sent.name}
+          {giftLabel(sent)}
           <span className="sent-chip" data-tone={chip.tone}>
             {chip.text}
           </span>
@@ -173,7 +177,7 @@ function BaseSentRow({ sent, reading, chainNow, vault, onChanged }: { sent: Sent
             </button>
           ) : null}
           {sent.final !== null || notOurs ? (
-            <button type="button" className="sent-link" onClick={() => void dropSent(sent.chainId, sent.giftId)}>
+            <button type="button" className="sent-link" onClick={() => void dropSent(sent.chainId, sent.giftId, sent.vault)}>
               Remove from this list
             </button>
           ) : null}
@@ -299,7 +303,7 @@ function BnbSentRow({ sent, readings, fromOldSite, onChanged }: { sent: SentGift
       </span>
       <div className="sent-main">
         <p className="sent-name">
-          {sent.name === '' ? 'A stock' : sent.name}
+          {giftLabel(sent)}
           <span className="sent-chip" data-tone={chip.tone}>
             {chip.text}
           </span>
@@ -330,7 +334,7 @@ function BnbSentRow({ sent, readings, fromOldSite, onChanged }: { sent: SentGift
             </button>
           ) : null}
           {(sent.final !== null || notOurs) && !fromOldSite ? (
-            <button type="button" className="sent-link" onClick={() => void dropSent(sent.chainId, sent.giftId)}>
+            <button type="button" className="sent-link" onClick={() => void dropSent(sent.chainId, sent.giftId, sent.vault)}>
               Remove from this list
             </button>
           ) : null}

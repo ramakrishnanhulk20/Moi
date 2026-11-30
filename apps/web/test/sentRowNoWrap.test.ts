@@ -1,6 +1,9 @@
-// Not covered here: a click, the wallet that takes a gift back, or how the row looks. These tests draw a BNB Chain
-// row with a static render, from a record stored the way the old pages wrote it, and prove that no gift wrap is
-// mentioned or offered on it, while the lines that stay (the facts, the wait, the take-back) still show.
+// Not covered here: a click, the wallet that takes a gift back, or how the row looks in a browser. These tests draw a
+// BNB Chain row with a static render, from a record stored the way the old pages wrote it, and prove that no gift wrap
+// is mentioned or offered on it, while the lines that stay (the facts, the wait, the take-back) still show. They also
+// prove that the gift's label sits in the row's name line, as visible text, with a style rule that lets a long one
+// break instead of pushing the row's buttons sideways.
+import { readFileSync } from 'node:fs'
 import type { Gift as BnbGift } from '@moi/bnb/vault'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -115,5 +118,32 @@ describe('a BNB Chain row that carries the old wrap field', () => {
     const html = draw(stored(), false, null)
     expect(html).toContain('The chain did not answer for this one.')
     expect(html).not.toMatch(WRAP_TEXT)
+  })
+})
+
+describe('the gift label on a row', () => {
+  it('is visible text in the name line, ahead of the chip and the buttons, on a row from the old site too', () => {
+    for (const html of [draw(stored(), false), draw(stored({ usdcIn: '0' }), true)]) {
+      expect(html).toMatch(/<p class="sent-name">Gift 14 · NVIDIA \(NVDAB\)<span class="sent-chip" data-tone="waiting">Waiting to be opened<\/span><\/p>/)
+      expect(html.indexOf('Gift 14 · NVIDIA (NVDAB)')).toBeLessThan(html.indexOf('sent-chip'))
+      expect(html.indexOf('sent-chip')).toBeLessThan(html.indexOf('sent-actions'))
+      expect(html).not.toMatch(/aria-hidden="true">[^<]*Gift 14/)
+    }
+  })
+
+  it('keeps a long label and a very large gift number in the one name line, so the buttons stay where they are', () => {
+    const long = 'International Business Machines Corporation Holding Company Inc'
+    const html = draw(stored({ name: long, giftId: '9'.repeat(40) }), false, { chain: 'bnb', readings: { vault: BNB_VAULT, chainNow: EXPIRY + 5n, byId: new Map([['9'.repeat(40), open]]) } })
+    expect(html).toContain(`Gift ${'9'.repeat(40)} · ${long} (NVDAB)`)
+    expect(html.match(/<p class="sent-name">/g)).toHaveLength(1)
+    expect(html.indexOf(long)).toBeLessThan(html.indexOf('sent-actions'))
+    expect(html).toContain('Take it back')
+  })
+
+  it('has a style rule that breaks a long unbroken run, and a row whose text column may shrink', () => {
+    const css = readFileSync(new URL('../src/components/sent/sent.css', import.meta.url), 'utf8')
+    expect(css).toMatch(/\.sent-name \{[^}]*overflow-wrap: anywhere;/)
+    expect(css).toMatch(/\.sent-row \{[^}]*grid-template-columns: 76px minmax\(0, 1fr\);/)
+    expect(css).toMatch(/@media \(max-width: 599px\) \{[^@]*\.sent-row \{[^}]*grid-template-columns: minmax\(0, 1fr\);/)
   })
 })

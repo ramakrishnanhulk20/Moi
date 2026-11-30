@@ -6,8 +6,8 @@ import { VMark } from '@/components/gift/VMark.tsx'
 import { BNB_CHAIN_ID } from '@/lib/bnbChain.ts'
 import { CHAIN_CARDS, type StockChain } from '@/lib/chainChoice.ts'
 import { oldBnbGifts } from '@/lib/oldBnbGifts.ts'
-import { listMaking, listSent, sealEnded, sentGiftsVersion, watchSentGifts, type FinalState, type MakingGift } from '@/lib/sentGifts.ts'
-import { endedAccordingTo, mergeSentSources, readSentGiftsOn, type ChainReading } from '@/lib/sentRead.ts'
+import { listMaking, listSent, sealEnded, sentGiftKey, sentGiftsVersion, watchSentGifts, type MakingGift } from '@/lib/sentGifts.ts'
+import { mergeSentSources, readingFor, readSentVaults, sentFinals, type ChainReading } from '@/lib/sentRead.ts'
 import { SentRow } from './SentRow.tsx'
 import './sent.css'
 
@@ -55,28 +55,23 @@ export function SentPage() {
   const gifts = useMemo(() => (list === null ? null : list.gifts.slice(0, MOST_ROWS)), [list])
   const total = list === null ? 0 : list.gifts.length
   const unfinished = useMemo(() => (list === null ? [] : unfinishedChains(list.unfinished)), [list])
-  const [readings, setReadings] = useState<ReadonlyMap<number, ChainReading | 'silent'>>(new Map())
+  const [readings, setReadings] = useState<ReadonlyMap<string, ChainReading | 'silent'>>(new Map())
   // Bumped to make the page ask the chain again, after a gift is taken back or on the sender's say.
   const [looks, setLooks] = useState(0)
-  const wanted = gifts === null ? '' : gifts.map(({ sent }) => `${sent.chainId}:${sent.giftId}`).join(',')
+  const wanted = gifts === null ? '' : gifts.map(({ sent }) => sentGiftKey(sent)).join(',')
 
   useEffect(() => {
     if (wanted === '') return undefined
     let alive = true
-    const byChain = new Map<number, bigint[]>()
-    for (const entry of wanted.split(',')) {
-      const [chain = '', id = ''] = entry.split(':')
-      byChain.set(Number(chain), [...(byChain.get(Number(chain)) ?? []), BigInt(id)])
-    }
-    void Promise.all([...byChain].map(async ([chainId, ids]) => [chainId, (await readSentGiftsOn(chainId, ids)) ?? 'silent'] as const)).then((read) => {
+    // Each name is `<chainId>:<vault>:<giftId>`; a gift that names no vault of Moi's has an empty vault and is never read.
+    const named = wanted.split(',').map((entry) => {
+      const [chain = '', vault = '', giftId = ''] = entry.split(':')
+      return { chainId: Number(chain), vault, giftId }
+    })
+    void readSentVaults(named).then((read) => {
       if (!alive) return
-      setReadings(new Map(read))
-      const finals: Record<string, FinalState> = {}
-      for (const gift of listSent()) {
-        const final = endedAccordingTo(gift, read.find(([chainId]) => chainId === gift.chainId)?.[1])
-        if (final !== null) finals[`${gift.chainId}:${gift.giftId}`] = final
-      }
-      sealEnded(finals)
+      setReadings(read)
+      sealEnded(sentFinals(listSent(), read))
     })
     return () => {
       alive = false
@@ -122,10 +117,10 @@ export function SentPage() {
       {gifts !== null && gifts.length > 0 ? (
         <ul className="sent-list">
           {gifts.map(({ sent, fromOldSite }) => {
-            const read = readings.get(sent.chainId)
+            const read = readingFor(sent, readings)
             return (
               <SentRow
-                key={`${sent.chainId}:${sent.giftId}`}
+                key={sentGiftKey(sent)}
                 sent={sent}
                 chainRead={read === undefined || read === 'silent' ? undefined : read}
                 fromOldSite={fromOldSite}

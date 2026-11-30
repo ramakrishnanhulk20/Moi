@@ -9,11 +9,14 @@ import { BNB_CHAIN_ID } from '@/lib/bnbChain.ts'
 import { bnbRevertName, waitBnbMined } from '@/lib/bnbSentRead.ts'
 import { bnbSigner } from '@/lib/bnbSigner.ts'
 import { revertName, waitMined } from '@/lib/sendChain.ts'
-import { backFaultWords, backRevertWords } from '@/lib/sentWords.ts'
+import { backFaultWords, backRevertWords, VAULT_SENT_WORDS, vaultBackRevertWords } from '@/lib/sentWords.ts'
 import type { WalletCall } from '@/lib/takeBack.ts'
 import { shortAddress } from '@/lib/vaults.ts'
 import { walletFault } from '@/lib/walletFault.ts'
 import { openWallet } from '@/lib/walletPort.ts'
+
+/** Names the vault's own error for a call it undid, from the wallet that sent it and the block it failed in. */
+export type RevertNamer = (from: Address, call: WalletCall, blockNumber: bigint) => Promise<string | undefined>
 
 type Props = Readonly<{
   chainId: number
@@ -23,11 +26,16 @@ type Props = Readonly<{
   must: Address | null
   coin: string
   yes: string
-  onDone: () => void
+  /** Called with the transaction's hash once the chain says it was mined without being undone. */
+  onDone: (hash: Hex) => void
   onCancel: () => void
+  /** For a call to a version 3 vault: names a revert, and words it, with that vault's own errors. Without it the first vaults' errors are used. */
+  revertNamer?: RevertNamer
+  /** True when the call takes back a gift for one person, so a wrong wallet is told which wallet sent it. */
+  personal?: boolean
 }>
 
-function Sender({ chainId, chain, call, must, coin, yes, onDone, onCancel }: Props) {
+function Sender({ chainId, chain, call, must, coin, yes, onDone, onCancel, revertNamer, personal }: Props) {
   const { ready } = usePrivy()
   const { wallet, ready: walletsReady, connect } = usePayingWallet({ must })
   const [busy, setBusy] = useState<'no' | 'wallet' | 'chain'>('no')
@@ -62,7 +70,9 @@ function Sender({ chainId, chain, call, must, coin, yes, onDone, onCancel }: Pro
     return (
       <div className="sent-ask">
         <p>
-          This drop was sent from {shortAddress(must)}, and only that wallet can close it. The one connected is {shortAddress(wallet.address)}.
+          {personal === true
+            ? VAULT_SENT_WORDS.wrongWallet(must)
+            : `This drop was sent from ${shortAddress(must)}, and only that wallet can close it. The one connected is ${shortAddress(wallet.address)}.`}
         </p>
         <button type="button" className="btn btn-small btn-dark-line" onClick={() => connect({ walletChainType: 'ethereum-only' })}>
           Use another wallet
@@ -92,12 +102,17 @@ function Sender({ chainId, chain, call, must, coin, yes, onDone, onCancel }: Pro
     setBusy('chain')
     const mined = chainId === BNB_CHAIN_ID ? await waitBnbMined(hash) : await waitMined(chainId, hash)
     if (mined.status === 'success') {
-      onDone()
+      onDone(hash)
       return
     }
     if (mined.status === 'reverted') {
-      const name = chainId === BNB_CHAIN_ID ? await bnbRevertName(getAddress(wallet.address), call, mined.blockNumber) : await revertName(chainId, getAddress(wallet.address), call, mined.blockNumber)
-      setSaid(backRevertWords(name))
+      const from = getAddress(wallet.address)
+      if (revertNamer !== undefined) {
+        setSaid(vaultBackRevertWords(await revertNamer(from, call, mined.blockNumber)))
+      } else {
+        const name = chainId === BNB_CHAIN_ID ? await bnbRevertName(from, call, mined.blockNumber) : await revertName(chainId, from, call, mined.blockNumber)
+        setSaid(backRevertWords(name))
+      }
     } else {
       setSaid('Your wallet sent it, but the chain has not confirmed it after two minutes. Look again in a little while.')
     }

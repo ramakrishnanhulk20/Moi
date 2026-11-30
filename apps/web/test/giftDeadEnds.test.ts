@@ -17,7 +17,7 @@ import { bnbKeyFor, bnbKeyIsCutShort, forgetBnbKey, readBnbFragment, takeBnbKeyI
 import { readPastedLink } from '../src/lib/giftLink.ts'
 import { listSent, type SentGift } from '../src/lib/sentGifts.ts'
 import type { ChainReading } from '../src/lib/sentRead.ts'
-import { VAULTS } from '../src/lib/vaults.ts'
+import { currentVaultOn, VAULTS } from '../src/lib/vaults.ts'
 
 // Vitest here has no "@/" alias, so each module a component imports that way is handed the real file by its own path.
 vi.mock('@/lib/bnbChain.ts', () => import('../src/lib/bnbChain.ts'))
@@ -351,6 +351,56 @@ describe('a Base row whose chain answered with no gift from this wallet', () => 
   it('says nothing of it for the sender’s own gift', () => {
     const html = draw(baseRecord, false, read(SENDER))
     expect(html).not.toContain(NOT_FROM_THIS_WALLET)
+  })
+})
+
+describe('a version 3 row whose chain answered with no gift from this wallet', () => {
+  const V3 = currentVaultOn(56)?.address ?? OTHER
+  const v3Record = stored({ vault: V3 })
+  const read = (sender: string): ChainReading => ({
+    chain: 'v3',
+    readings: {
+      chainId: 56,
+      vault: V3,
+      blockNumber: 777n,
+      chainNow: NOW,
+      byId: new Map([
+        [
+          '14',
+          {
+            blockNumber: 777n,
+            chainNow: NOW,
+            gift: { token: STOCK, sender: sender as `0x${string}`, claimKey: SENDER, gateToken: OTHER, amountPerSlot: 1n, gateMin: 0n, opensAt: 0n, expiry: EXPIRY, slots: 1, claimed: 0, state: 'Open', note: '0x' },
+            slotsLeft: 1,
+            approverStopped: false,
+            approvalEpoch: 0n,
+            token: { name: 'NVIDIA', symbol: 'NVDAB', decimals: 18 },
+            sharesPerSlot: null,
+          },
+        ],
+      ]),
+    },
+  })
+
+  it('says so, names the gift, offers to remove the row and offers no take-back', () => {
+    const html = draw(v3Record, false, read(OTHER))
+    expect(html).toContain('Gift 14 · NVIDIA (NVDAB)')
+    expect(html).toContain('Could not check')
+    expect(html).toContain(NOT_FROM_THIS_WALLET)
+    expect(html).toContain('Remove from this list')
+    expect(html).not.toContain('Take it back')
+  })
+
+  it('says nothing of it for the sender’s own gift, and offers the way back', () => {
+    const html = draw(v3Record, false, read(SENDER))
+    expect(html).not.toContain(NOT_FROM_THIS_WALLET)
+    expect(html).toContain('Take it back')
+  })
+
+  it('never reads a first-vault reading as its own, so a gift of the new vault with a first-vault answer is "did not answer"', () => {
+    const html = draw(v3Record, false, bnbReading(bnbGift()))
+    expect(html).toContain('The chain did not answer for this one.')
+    expect(html).not.toContain('Take it back')
   })
 })
 
