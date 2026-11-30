@@ -288,7 +288,7 @@ describe('the chain cards', () => {
   it('lists Base first and BNB Chain second, in the words the pages show', () => {
     expect(CHAIN_CARDS).toEqual([
       { chain: 'base', name: 'Base', pay: 'Pay in USDC', who: 'One friend or a group', said: 'You pay in USDC. A gift can go to one friend or a group.' },
-      { chain: 'bnb', name: 'BNB Chain', pay: 'Pay in USDT', who: 'One friend', said: 'You pay in USDT. A gift goes to one friend.' },
+      { chain: 'bnb', name: 'BNB Chain', pay: 'Pay in USDT', who: 'One friend or a group', said: 'You pay in USDT. A gift can go to one friend or a group.' },
     ])
   })
 

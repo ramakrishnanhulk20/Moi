@@ -1,3 +1,4 @@
+import type { BuyRowId } from './buyRun.ts'
 import type { RefusalWords } from './claimWords.ts'
 import type { Holding, RowId, RowState, SendStopped, StopReason } from './sendRun.ts'
 import type { TermsProblem } from './sendTerms.ts'
@@ -69,6 +70,24 @@ export const TERMS_WORDS: Readonly<Record<TermsProblem, string>> = {
 /** What the note box says while its text is more than the vault takes for this kind of gift. */
 export const NOTE_TOO_LONG = 'This note is too long. Letters such as Tamil, accented letters and emoji take more room than plain ones, so shorten it a little.'
 
+/** What the page says when the note holds characters the sealing refuses. */
+export const NOTE_UNSTORABLE = 'The note has characters that cannot be stored. Remove any unusual symbols.'
+
+/** Shown while a Base gift is priced and the wallet's USDC is read. Neither asks the wallet for anything. */
+export const BASE_CHECKING_WORDS = 'Moi is getting the price for this gift and checking your wallet holds enough USDC. Nothing is spent by checking.'
+
+/** Shown when the connected wallet holds less USDC on Base than the gift costs. */
+export const BASE_SHORT_WORDS = 'This wallet holds less USDC on Base than the gift. Add USDC on Base and check again.'
+
+/** Shown when the wallet's USDC on Base could not be read. Nothing has been asked of the wallet. */
+export const BASE_NO_BALANCE_WORDS = 'Moi could not read your USDC on Base just now. Try again in a minute.'
+
+/** Shown while the registry names no vault on Base that takes new gifts. */
+export const BASE_NOT_OPEN_WORDS = 'Sending on Base is not open right now.'
+
+/** What the page says when the chain would not count the shares a gift holds. Nothing has been spent. */
+export const NO_COUNT: RefusalWords = { text: 'The chain did not answer, so the shares in this gift could not be counted. Nothing was spent. Try again in a minute.', again: true }
+
 /**
  * What the wait choices say when none of them ends by the vault's service end, the last second it takes as an
  * expiry (Unix seconds), shown as that day in UTC. With no service end known, no wait is offered either.
@@ -100,6 +119,30 @@ export function rowLabel(id: RowId, name: string, dollars: string): string {
       return 'Let the vault hold the stock'
     case 'seal':
       return 'Seal the gift'
+    case 'read':
+      return 'Read the gift back and make its link'
+  }
+}
+
+/**
+ * What each line of a purchase into the version 3 vault on Base is called. `name` is the stock, `dollars` what is
+ * being spent, as the page shows it ("$25").
+ */
+export function buyRowLabel(id: BuyRowId, name: string, dollars: string): string {
+  switch (id) {
+    case 'prove':
+      return 'Prove this wallet is yours (a free signature)'
+    case 'price':
+      return "Get Moi's price and check it"
+    case 'batch':
+    case 'buy':
+      return `Buy ${name} and seal the gift`
+    case 'sign':
+      return `Sign the ${dollars} USDC payment (free)`
+    case 'relay':
+      return 'Moi sends the purchase and pays its fee'
+    case 'allow':
+      return `Allow ${dollars} of USDC for the purchase`
     case 'read':
       return 'Read the gift back and make its link'
   }

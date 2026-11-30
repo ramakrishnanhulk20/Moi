@@ -27,7 +27,7 @@ import { BNB_LIMITS, BASE_LIMITS, WAITS, checkBnbTerms, checkTerms, waitsWithin 
 import { TERMS_WORDS } from '../src/lib/sendWords.ts'
 import { BNB_CHAIN, STOCK_SOURCES, pricePerShare8, readStockReply, sortStocks, type StockChoice, type StockSource } from '../src/lib/stockFeed.ts'
 
-const bnbSource: StockSource = { chain: 'BNB Chain', chainId: BNB_CHAIN, path: '/api/stocks' }
+const bnbSource: StockSource = { chain: 'BNB Chain', chainId: BNB_CHAIN, path: '/api/bnb/stocks' }
 const baseSource: StockSource = { chain: 'Base', chainId: 8453, path: '/api/base/stocks' }
 const EM_DASH = String.fromCodePoint(8212)
 
@@ -40,6 +40,7 @@ const nvda = {
   priceUsd: '148.92000000',
   market: { open: true, reasonCode: 'TRADING', reasonMsg: null, nextOpenTime: null },
   logoUrl: null,
+  offeredForPurchase: true,
 }
 const list = (stocks: unknown) => ({ stocks, asOf: 1_795_676_116 })
 
@@ -109,6 +110,15 @@ describe('the BNB Chain stock list', () => {
     expect(read.map((stock) => [stock.ticker, stock.name])).toEqual([['TSLAB', 'Tesla, Inc.']])
   })
 
+  it('leaves out SPYB and QQQB, which Moi does not buy, and any entry that does not say plainly it is offered', () => {
+    const spyb = { ...nvda, symbol: 'SPYB', name: 'SPY', address: '0x7138b48df7D98D7e3cc221BfE7192D0a178182D8', offeredForPurchase: false }
+    const qqqb = { ...nvda, symbol: 'QQQB', name: 'QQQ', address: '0x205812CdBed920aFf76C6580abD681a46D11efc7', offeredForPurchase: false }
+    const unsaid = { ...nvda, symbol: 'TSLAB', offeredForPurchase: undefined }
+    const loose = [1, 'true', null, {}].map((offeredForPurchase) => ({ ...nvda, symbol: 'MSFTB', offeredForPurchase }))
+    const read = readStockReply(list([spyb, nvda, qqqb, unsaid, ...loose]), bnbSource) ?? []
+    expect(read.map((stock) => stock.ticker)).toEqual(['NVDAB'])
+  })
+
   it.each([
     ['the server being down', { ok: false, error: 'upstream_unavailable' }],
     ['a list with no array', { stocks: 'NVDAB' }],
@@ -129,7 +139,7 @@ describe('the BNB Chain stock list', () => {
   it('reads both chains into one list, named Base and BNB Chain, with no id shared', () => {
     expect(STOCK_SOURCES.map((source) => [source.chain, source.chainId, source.path])).toEqual([
       ['Base', 8453, '/api/base/stocks'],
-      ['BNB Chain', 56, '/api/stocks'],
+      ['BNB Chain', 56, '/api/bnb/stocks'],
     ])
     const ids = [
       ...(readStockReply(list([nvda, { ...nvda, symbol: 'TSLAB' }]), bnbSource) ?? []),
@@ -196,7 +206,9 @@ describe('the sentences the page adds for BNB Chain', () => {
       else if (typeof value === 'object' && value !== null) Object.values(value).forEach(collect)
     }
     collect(words)
-    for (const text of strings) expect(text).not.toMatch(/wrap|5 cents|permit2/i)
+    for (const text of strings) expect(text).not.toMatch(/wrap|5 cents/i)
+    // The new vault's Permit2 payment is named in one sentence before Send; the old wrap fee's Permit2 step is gone.
+    expect(strings.filter((text) => /permit2/i.test(text))).toEqual([words.BNB_PERMIT2_WORDS])
   })
 
   it('numbers the guide in three lines', () => {

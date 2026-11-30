@@ -1,10 +1,11 @@
 import type { Hex } from 'viem'
 import type { AskAmount } from './approvalAsk.ts'
 import type { BnbAffordance } from './bnbAfford.ts'
+import type { BnbBuyRow } from './bnbBuyRun.ts'
 import type { BnbRecovery, BnbStep, BnbStop } from './bnbSendRun.ts'
 import type { RowState } from './sendRun.ts'
 import type { TermsProblem } from './sendTerms.ts'
-import { TERMS_WORDS } from './sendWords.ts'
+import { TERMS_WORDS, buyRowLabel } from './sendWords.ts'
 
 // The words and the progress list of a gift sent on BNB Chain. The BNB core answers in fixed codes and sentences
 // of its own; this file holds the sentences the send page adds around them, and the list of steps a sender
@@ -52,11 +53,41 @@ export const BNB_UPGRADE_WORDS = 'Your wallet may first ask to upgrade this acco
 /** The button on a checked BNB Chain gift. It starts the run. */
 export const BNB_SEND_WORDS = 'Send it'
 
-/** The line shown while the page reads the wallet of a BNB Chain gift. Reading asks the wallet for nothing. */
-export const BNB_CHECKING_WORDS = 'Moi is checking your wallet holds enough USDT and BNB for this gift. Nothing is spent by checking.'
+/** The line shown while a BNB Chain gift is priced and the wallet's USDT is read. Neither asks the wallet for anything. */
+export const BNB_CHECKING_WORDS = 'Moi is getting the price for this gift and checking your wallet holds enough USDT. Nothing is spent by checking.'
 
 /** The sender's own words for the dollars they pay, in the checked gift and the preview: `$25 in USDT`. */
 export const usdtText = (dollars: string): string => `${dollars} in USDT`
+
+/** Said before Send on BNB Chain: what a wallet that cannot pay in one step is asked first, and what it costs. */
+export const BNB_PERMIT2_WORDS =
+  'If your wallet cannot pay in one step, it first asks you to let Permit2, a payment contract many apps use, spend exactly this gift\'s USDT. That costs a little BNB. Then the payment is a free signature, and Moi sends the purchase for you.'
+
+/** Said under the BNB Chain stock list, for the two stocks the list leaves out. */
+export const BNB_NOT_SOLD_WORDS = 'SPYB and QQQB are not on this list yet: Moi buys a stock only when it has a second price to check Binance against.'
+
+/**
+ * What each line of a purchase into BNB Chain's version 3 vault is called. The lines both chains share read as on
+ * Base, from buyRowLabel.
+ */
+export function bnbBuyRowLabel(id: BnbBuyRow, naming: Readonly<{ name: string; dollars: string }>): string {
+  switch (id) {
+    case 'allow_permit2':
+      return `Let Permit2 spend exactly ${naming.dollars} of USDT`
+    case 'prove':
+    case 'price':
+    case 'relay':
+    case 'read':
+      return buyRowLabel(id, naming.name, naming.dollars)
+    case 'together':
+    case 'buy':
+      return `Buy ${naming.name} and seal the gift`
+    case 'sign_payment':
+      return `Sign the ${naming.dollars} USDT payment (free)`
+    case 'allow_vault':
+      return `Allow ${naming.dollars} of USDT for the purchase`
+  }
+}
 
 /**
  * What each line of the progress list is called, and in which order the steps of a BNB Chain gift come. 'together' and

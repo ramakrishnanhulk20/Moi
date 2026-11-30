@@ -43,6 +43,6 @@ describe('when the page checks a gift by itself', () => {
 
 describe('the line shown while a BNB Chain gift is being checked', () => {
   it('says what is read and that nothing is spent', () => {
-    expect(BNB_CHECKING_WORDS).toBe('Moi is checking your wallet holds enough USDT and BNB for this gift. Nothing is spent by checking.')
+    expect(BNB_CHECKING_WORDS).toBe('Moi is getting the price for this gift and checking your wallet holds enough USDT. Nothing is spent by checking.')
   })
 })

@@ -18,7 +18,7 @@ export type StockSource = Readonly<{ chain: string; chainId: StockChainId; path:
 /** Where each chain's list is read from. Adding a chain adds a line here. */
 export const STOCK_SOURCES: readonly StockSource[] = Object.freeze([
   { chain: 'Base', chainId: 8453, path: '/api/base/stocks' },
-  { chain: 'BNB Chain', chainId: BNB_CHAIN, path: '/api/stocks' },
+  { chain: 'BNB Chain', chainId: BNB_CHAIN, path: '/api/bnb/stocks' },
 ])
 
 type StockFields = Readonly<{
@@ -104,7 +104,10 @@ function readBnbStocks(reply: unknown, chain: string): StockChoice[] | undefined
   const choices: StockChoice[] = []
   for (const entry of stocks as unknown[]) {
     if (typeof entry !== 'object' || entry === null) continue
-    const { address, symbol, name, uiMultiplier, priceUsd } = entry as Record<string, unknown>
+    const { address, symbol, name, uiMultiplier, priceUsd, offeredForPurchase } = entry as Record<string, unknown>
+    // Moi buys a stock only when it has a second price to check Binance against (SPYB and QQQB have none), and an
+    // entry that does not say so plainly is read as not offered, so no stock reaches the page that a send would refuse.
+    if (offeredForPurchase !== true) continue
     // BNB Chain's token symbols (NVDAB) are the tickers people see, so one string serves as both.
     if (typeof symbol !== 'string' || !TICKER.test(symbol)) continue
     if (typeof name !== 'string' || !NAME.test(name) || name.trim() === '') continue
@@ -127,7 +130,7 @@ function readBnbStocks(reply: unknown, chain: string): StockChoice[] | undefined
  * The stocks in one chain's reply, or undefined when the reply is not a stock list. An entry that is not well
  * formed is left out, and a price that is not above zero becomes null, so a page shows a stock with no price
  * rather than a wrong one. Base's reply already holds a price per share. BNB Chain's holds Binance's price for
- * one token, which pricePerShare8 turns into a price per share.
+ * one token, which pricePerShare8 turns into a price per share, and only the stocks it marks offeredForPurchase.
  */
 export function readStockReply(reply: unknown, source: StockSource): StockChoice[] | undefined {
   const chainId = source.chainId
