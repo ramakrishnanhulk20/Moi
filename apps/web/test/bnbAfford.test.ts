@@ -1,10 +1,12 @@
-// Not covered here: a live node. These tests prove the sum the page does before a BNB Chain gift starts: each of
-// the three answers at its edge, that no answer asks for anything beyond USDT and BNB, that USDT counts in its
-// own 18 places, and that the balances are read from chain 56 with one USDT read and one BNB read.
+// Not covered here: a live node, or the gas price a wallet really picks. These tests prove the sum the page does
+// before a BNB Chain gift starts: each of the three answers at its edge, that no answer asks for anything beyond USDT
+// and BNB, that USDT counts in its own 18 places, the BNB floor of each way a new-vault purchase is paid, and that the
+// balances are read from chain 56 with one USDT read and one BNB read.
 import { USDT } from '@moi/bnb/chain'
 import { getAddress, type Address, type PublicClient } from 'viem'
 import { describe, expect, it } from 'vitest'
-import { LEAST_GAS_BNB, bnbAfford, readBnbBalances, usdtForDollars, type BnbBalances } from '../src/lib/bnbAfford.ts'
+import { APPROVE_GAS, FLOOR_GAS_PRICE_WEI, LEAST_GAS_BNB, bnbAfford, bnbBuyAfford, bnbGasFloor, readBnbBalances, usdtForDollars, type BnbBalances } from '../src/lib/bnbAfford.ts'
+import { BUY_GAS_MOST } from '../src/lib/bnbBuyCheck.ts'
 
 const E18 = 10n ** 18n
 const GIFT = 5n * E18
@@ -43,6 +45,39 @@ describe('bnbAfford', () => {
   it('turns millionths of a dollar into USDT units at one dollar each', () => {
     expect(usdtForDollars(12_500_000n)).toBe(12_500_000_000_000_000_000n)
     expect(usdtForDollars(1_000_000n)).toBe(E18)
+  })
+})
+
+describe('bnbBuyAfford by path', () => {
+  const PURCHASE_FLOOR = (APPROVE_GAS + BUY_GAS_MOST) * FLOOR_GAS_PRICE_WEI
+
+  it('the allowance batch needs BNB for the approval and the purchase at the most gas Moi gives it', () => {
+    expect(bnbGasFloor('allowance')).toBe(166_000_000_000_000n)
+    expect(bnbBuyAfford(held({ bnb: PURCHASE_FLOOR - 1n }), GIFT, 'allowance')).toBe('short_gas')
+    expect(bnbBuyAfford(held({ bnb: PURCHASE_FLOOR }), GIFT, 'allowance')).toBe('ok')
+  })
+
+  it('Permit2 with an approval to send needs BNB for that approval only', () => {
+    expect(bnbGasFloor('permit2_approve')).toBe(APPROVE_GAS * FLOOR_GAS_PRICE_WEI)
+    expect(bnbBuyAfford(held({ bnb: APPROVE_GAS * FLOOR_GAS_PRICE_WEI - 1n }), GIFT, 'permit2_approve')).toBe('short_gas')
+    expect(bnbBuyAfford(held({ bnb: APPROVE_GAS * FLOOR_GAS_PRICE_WEI }), GIFT, 'permit2_approve')).toBe('ok')
+  })
+
+  it('Permit2 with the allowance already there needs no BNB at all: Moi pays', () => {
+    expect(bnbGasFloor('permit2')).toBe(0n)
+    expect(bnbBuyAfford(held({ bnb: 0n }), GIFT, 'permit2')).toBe('ok')
+  })
+
+  it('two transactions need the same BNB as the batch', () => {
+    expect(bnbGasFloor('two_transactions')).toBe(PURCHASE_FLOOR)
+    expect(bnbBuyAfford(held({ bnb: PURCHASE_FLOOR - 1n }), GIFT, 'two_transactions')).toBe('short_gas')
+  })
+
+  it('on every path the BSC-USD is checked first, and a gift of nothing is refused', () => {
+    for (const path of ['allowance', 'permit2_approve', 'permit2', 'two_transactions'] as const) {
+      expect(bnbBuyAfford({ usdt: GIFT - 1n, bnb: 0n }, GIFT, path)).toBe('short_money')
+      expect(() => bnbBuyAfford(held(), 0n, path)).toThrow(RangeError)
+    }
   })
 })
 

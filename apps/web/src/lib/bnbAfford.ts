@@ -1,5 +1,6 @@
 import { assertChain, USDT } from '@moi/bnb/chain'
 import { erc20Abi, getAddress, type Address, type PublicClient } from 'viem'
+import { BUY_GAS_MOST } from './bnbBuyCheck.ts'
 
 // Whether a wallet can pay for a whole BNB Chain gift before it is asked to sign anything: the USDT for the gift
 // and BNB for the network fees. Moi pays the fee to open a gift, so nothing else is asked of the sender.
@@ -36,6 +37,50 @@ export function bnbAfford(read: BnbBalances, totalUsdt: bigint): BnbAffordance {
   if (totalUsdt <= 0n) throw new RangeError('A gift costs more than nothing.')
   if (read.usdt < totalUsdt) return 'short_money'
   if (read.bnb < LEAST_GAS_BNB) return 'short_gas'
+  return 'ok'
+}
+
+/**
+ * How a purchase into the version 3 vault is paid, as far as the sender's BNB is concerned. 'allowance': one batch
+ * from the sender, the approval and the purchase. 'permit2_approve': Moi sends the purchase, but the sender first
+ * approves Permit2 in a transaction of their own. 'permit2': Moi sends the purchase and pays its fee. 'two_transactions':
+ * the approval and the purchase, sent one after the other by the sender.
+ */
+export type BnbPayPath = 'allowance' | 'permit2_approve' | 'permit2' | 'two_transactions'
+
+/**
+ * The gas price the floor assumes: 0.1 gwei, twice BNB Chain's 0.05 gwei minimum that Moi's purchases were measured at
+ * (30 November 2026). A wallet that asks for more says so itself, and the run stops with no fee.
+ */
+export const FLOOR_GAS_PRICE_WEI = 100_000_000n
+/** A BSC-USD approval, with room over the 46,000 or so it uses. */
+export const APPROVE_GAS = 60_000n
+
+/**
+ * The least BNB, in wei, a wallet needs for the fees it pays itself on `path`: the gas each of its own transactions may
+ * use at FLOOR_GAS_PRICE_WEI. The purchase is counted at BUY_GAS_MOST, the most Moi ever gives it, because a wallet
+ * checks its balance against the whole gas limit before it sends. Moi pays the fee on 'permit2', so that floor is zero.
+ */
+export function bnbGasFloor(path: BnbPayPath): bigint {
+  switch (path) {
+    case 'allowance':
+    case 'two_transactions':
+      return (APPROVE_GAS + BUY_GAS_MOST) * FLOOR_GAS_PRICE_WEI
+    case 'permit2_approve':
+      return APPROVE_GAS * FLOOR_GAS_PRICE_WEI
+    case 'permit2':
+      return 0n
+  }
+}
+
+/**
+ * Whether `read` covers a purchase of `totalUsdt` BSC-USD units paid on `path`: the BSC-USD first, then the BNB floor
+ * for that path. Throws RangeError for a total that is not above zero.
+ */
+export function bnbBuyAfford(read: BnbBalances, totalUsdt: bigint, path: BnbPayPath): BnbAffordance {
+  if (totalUsdt <= 0n) throw new RangeError('A gift costs more than nothing.')
+  if (read.usdt < totalUsdt) return 'short_money'
+  if (read.bnb < bnbGasFloor(path)) return 'short_gas'
   return 'ok'
 }
 
