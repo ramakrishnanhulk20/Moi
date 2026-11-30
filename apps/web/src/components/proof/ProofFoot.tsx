@@ -1,30 +1,38 @@
 import { Fragment } from 'react'
-import { VAULTS } from '@/lib/vaults.ts'
+import { currentVaultOn, firstVaultOn } from '@/lib/vaults.ts'
 import { Rise } from './Rise.tsx'
 
-// The two vaults whose verified source the foot links to, by chain id.
-const SOURCES = [
-  { label: 'Base vault', chainId: 8453 },
-  { label: 'BNB Chain vault', chainId: 56 },
-] as const
+// Grouped by chain, because a list of "Chain, which vault" names joined by commas cannot be read.
+const CHAINS = [
+  { chain: 'BNB Chain', vaults: [firstVaultOn(56), currentVaultOn(56)] },
+  { chain: 'Base', vaults: [firstVaultOn(8453), currentVaultOn(8453)] },
+]
 
 /** The page's last line: how fresh it is, and where each vault's source can be read. */
 export function ProofFoot() {
-  const links = SOURCES.flatMap((entry) => {
-    const vault = VAULTS.find((record) => record.chainId === entry.chainId)
-    return vault === undefined ? [] : [{ label: entry.label, href: vault.source }]
+  const groups = CHAINS.flatMap(({ chain, vaults }) => {
+    const links = vaults.flatMap((record) =>
+      record === null ? [] : [{ label: record.generation === 'v3' ? 'the new vault' : 'the first vault', href: record.source }],
+    )
+    return links.length === 0 ? [] : [{ chain, links }]
   })
 
   return (
     <Rise className="proof-end">
       <p className="proof-foot">
-        Read live from the chain each time this page opens, at most a minute old. Both vaults&rsquo; source code is verified:{' '}
-        {links.map((link, index) => (
-          <Fragment key={link.href}>
-            {index > 0 ? ' and ' : null}
-            <a href={link.href} target="_blank" rel="noreferrer">
-              {link.label}
-            </a>
+        Read live from the chain each time this page opens, at most a minute old. Every vault&rsquo;s source code is verified:{' '}
+        {groups.map((group, groupIndex) => (
+          <Fragment key={group.chain}>
+            {groupIndex > 0 ? '; ' : null}
+            on {group.chain},{' '}
+            {group.links.map((link, index) => (
+              <Fragment key={link.href}>
+                {index > 0 ? ' and ' : null}
+                <a href={link.href} target="_blank" rel="noreferrer">
+                  {link.label}
+                </a>
+              </Fragment>
+            ))}
           </Fragment>
         ))}
         .

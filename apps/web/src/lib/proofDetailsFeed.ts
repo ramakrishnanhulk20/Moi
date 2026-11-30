@@ -2,6 +2,8 @@
 // the list of every opening with each vault's holdings and the team's wallets. Every reply is read strictly. A
 // reply with anything out of shape is an error as a whole, so the page never shows a guessed or half-read value.
 
+import { vaultByAddress } from './vaults.ts'
+
 const MOST_PEOPLE = 10_000_000
 const MOST_CLAIMS = 100_000_000
 const MOST_CHAINS = 8
@@ -51,8 +53,17 @@ export type ProofChainCount = Readonly<{
   reason?: string
 }>
 
-/** The count: the total, and a line per chain. */
-export type ProofCount = Readonly<{ people: number; teamWallets: number; asOf: number; chains: readonly ProofChainCount[] }>
+/**
+ * The count: the total, and a line per vault. A chain with two vaults has two lines. `peopleFromTeamGifts` is
+ * counted across every vault at once, so a person reached in two vaults is one, and it is never above `people`.
+ */
+export type ProofCount = Readonly<{
+  people: number
+  peopleFromTeamGifts: number
+  teamWallets: number
+  asOf: number
+  chains: readonly ProofChainCount[]
+}>
 
 /** The count's reply: ready, or not readable. */
 export type ProofCountRead = ({ state: 'ready' } & ProofCount) | { state: 'error' }
@@ -134,11 +145,17 @@ function timeOf(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
 }
 
+// A vault is named by its chain and its address together, because two vaults share a chain id.
+function vaultKey(line: { chainId: number; vault: string }): string {
+  return `${line.chainId}:${line.vault.toLowerCase()}`
+}
+
 function chainCount(entry: unknown): ProofChainCount | undefined {
   const fields = fieldsOf(entry)
   if (fields === undefined) return undefined
   const { chainId, chain, vault, people, peopleFromTeamGifts, claims, scannedTo, latest, complete, reason } = fields
   if (!chainIdOf(chainId) || !plain(chain, 40) || !address(vault)) return undefined
+  if (vaultByAddress(chainId, vault) === null) return undefined
   if (!whole(people, MOST_PEOPLE) || !whole(peopleFromTeamGifts, MOST_PEOPLE) || peopleFromTeamGifts > people) return undefined
   if (!whole(claims, MOST_CLAIMS) || !counter(scannedTo) || !counter(latest) || typeof complete !== 'boolean') return undefined
   if (reason !== undefined && (typeof reason !== 'string' || !REASON.test(reason))) return undefined
@@ -147,23 +164,25 @@ function chainCount(entry: unknown): ProofChainCount | undefined {
 
 /**
  * The count in the server's reply, or an error when the reply is not a count. Every number must be a whole
- * number in range, every address 0x and 40 hex digits, every block number decimal text, and a chain's team-gift
- * people may never exceed its people. Anything else makes the whole reply an error.
+ * number in range, every address 0x and 40 hex digits, every block number decimal text, every line a vault Moi
+ * lists, no vault on two lines, and team-gift people, in a line or in the total, never above the people they are
+ * part of. Anything else makes the whole reply an error.
  */
 export function readProofCountReply(reply: unknown): ProofCountRead {
   const fields = fieldsOf(reply)
   if (fields === undefined) return COUNT_ERROR
-  const { chains, people, teamWallets, asOf } = fields
+  const { chains, people, peopleFromTeamGifts, teamWallets, asOf } = fields
   if (!Array.isArray(chains) || chains.length > MOST_CHAINS) return COUNT_ERROR
   if (!whole(people, MOST_PEOPLE) || !whole(teamWallets, MOST_TEAM_WALLETS) || !timeOf(asOf)) return COUNT_ERROR
+  if (!whole(peopleFromTeamGifts, MOST_PEOPLE) || peopleFromTeamGifts > people) return COUNT_ERROR
   const read: ProofChainCount[] = []
   for (const entry of chains as unknown[]) {
     const line = chainCount(entry)
     if (line === undefined) return COUNT_ERROR
     read.push(line)
   }
-  if (new Set(read.map((line) => line.chainId)).size !== read.length) return COUNT_ERROR
-  return { state: 'ready', people, teamWallets, asOf, chains: read }
+  if (new Set(read.map(vaultKey)).size !== read.length) return COUNT_ERROR
+  return { state: 'ready', people, peopleFromTeamGifts, teamWallets, asOf, chains: read }
 }
 
 function claimRow(entry: unknown): ProofClaim | undefined {
@@ -203,6 +222,7 @@ function chainDetails(entry: unknown): ProofChainDetails | undefined {
   if (fields === undefined) return undefined
   const { chainId, chain, vault, explorer, claims, claimsTotal, reserves, reservesBlock, reservesError } = fields
   if (!chainIdOf(chainId) || !plain(chain, 40) || !address(vault)) return undefined
+  if (vaultByAddress(chainId, vault) === null) return undefined
   if (typeof explorer !== 'string' || !EXPLORER.test(explorer)) return undefined
   if (!whole(claimsTotal, MOST_CLAIMS) || typeof reservesError !== 'boolean') return undefined
   const rows = listOf(claims, MOST_CLAIM_ROWS, claimRow)
@@ -234,9 +254,9 @@ function teamWallet(entry: unknown): ProofTeamWallet | undefined {
 
 /**
  * The details in the server's reply, or an error when the reply is not the details. Addresses must be 0x and 40
- * hex digits, hashes 0x and 64 hex digits, counts whole numbers in range, text capped and free of control
- * characters, and each holding's "covered" must agree with its two amounts. Anything else makes the whole reply
- * an error.
+ * hex digits, every line a vault Moi lists and no vault on two lines, hashes 0x and 64 hex digits, counts whole
+ * numbers in range, text capped and free of control characters, and each holding's "covered" must agree with its
+ * two amounts. Anything else makes the whole reply an error.
  */
 export function readProofDetailsReply(reply: unknown): ProofDetailsRead {
   const fields = fieldsOf(reply)
@@ -246,9 +266,16 @@ export function readProofDetailsReply(reply: unknown): ProofDetailsRead {
   const read = listOf(chains, MOST_CHAINS, chainDetails)
   const team = listOf(teamWallets, MOST_TEAM_WALLETS, teamWallet)
   if (read === undefined || team === undefined) return DETAILS_ERROR
-  if (new Set(read.map((line) => line.chainId)).size !== read.length) return DETAILS_ERROR
+  if (new Set(read.map(vaultKey)).size !== read.length) return DETAILS_ERROR
   if (new Set(team.map((wallet) => wallet.address.toLowerCase())).size !== team.length) return DETAILS_ERROR
   return { state: 'ready', chains: read, teamWallets: team, asOf }
+}
+
+/** How a page names a vault: the chain, then "new vault" for a version 3 vault or "first vault" for any other Moi vault. */
+export function vaultName(chainId: number, vault: string): string {
+  const record = vaultByAddress(chainId, vault)
+  if (record === null) return 'A vault Moi does not list'
+  return `${record.chain}, ${record.generation === 'v3' ? 'new vault' : 'first vault'}`
 }
 
 // One route's reply as JSON, or null for any failure: a refusal, a body that is not JSON, a network error.

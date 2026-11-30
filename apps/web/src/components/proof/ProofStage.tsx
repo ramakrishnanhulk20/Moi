@@ -1,7 +1,7 @@
 'use client'
 
 import { useLayoutEffect, useRef } from 'react'
-import type { ProofCount } from '@/lib/proofDetailsFeed.ts'
+import { type ProofCount, vaultName } from '@/lib/proofDetailsFeed.ts'
 import { useRise } from './useRise.ts'
 
 const COUNT_MS = 1100
@@ -29,14 +29,14 @@ const giftsText = (value: number) => `${format(value)} ${value === 1 ? 'gift' : 
 
 /**
  * The number, in a wine card: how many people hold a stock because someone sent it to them, counted up once as
- * the card arrives, with each chain's part and the people the team's own gifts reached.
+ * the card arrives, with each vault's part and the people the team's own gifts reached.
  */
 export function ProofStage({ count }: { count: ProofCount }) {
   const [card, seen] = useRise<HTMLDivElement>()
   const figure = useRef<HTMLSpanElement>(null)
-  const { people, chains } = count
-  const fromTeam = chains.reduce((sum, line) => sum + line.peopleFromTeamGifts, 0)
-  const fromOthers = chains.reduce((sum, line) => sum + line.people - line.peopleFromTeamGifts, 0)
+  const { people, peopleFromTeamGifts, chains } = count
+  // The two parts come from the total, not from adding the vault lines: one person reached in two vaults is one.
+  const fromOthers = people - peopleFromTeamGifts
   const behind = chains.filter((line) => !line.complete)
   const sentence = people === 0 ? 'Nobody yet.' : `${people === 1 ? 'person holds' : 'people hold'} a stock because someone sent them one through Moi.`
 
@@ -73,8 +73,8 @@ export function ProofStage({ count }: { count: ProofCount }) {
 
       <dl className="proof-facts">
         {chains.map((line) => (
-          <div key={line.chainId}>
-            <dt>{line.chain}</dt>
+          <div key={`${line.chainId}:${line.vault}`}>
+            <dt>{vaultName(line.chainId, line.vault)}</dt>
             <dd>
               {peopleText(line.people)}, {giftsText(line.claims)}
             </dd>
@@ -82,7 +82,7 @@ export function ProofStage({ count }: { count: ProofCount }) {
         ))}
         <div>
           <dt>From the team&rsquo;s gifts</dt>
-          <dd>{peopleText(fromTeam)}</dd>
+          <dd>{peopleText(peopleFromTeamGifts)}</dd>
         </div>
         <div>
           <dt>From other senders</dt>
@@ -91,8 +91,8 @@ export function ProofStage({ count }: { count: ProofCount }) {
       </dl>
 
       {behind.map((line) => (
-        <p className="proof-counting" key={line.chainId}>
-          Still counting on {line.chain}: read up to block {line.scannedTo} of {line.latest}.
+        <p className="proof-counting" key={`${line.chainId}:${line.vault}`}>
+          Still counting on {vaultName(line.chainId, line.vault)}: read up to block {line.scannedTo} of {line.latest}.
         </p>
       ))}
     </div>

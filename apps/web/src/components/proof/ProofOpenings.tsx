@@ -1,4 +1,4 @@
-import type { ProofChainDetails } from '@/lib/proofDetailsFeed.ts'
+import { type ProofChainDetails, vaultName } from '@/lib/proofDetailsFeed.ts'
 import { shortAddress } from '@/lib/vaults.ts'
 import { Rise } from './Rise.tsx'
 
@@ -12,9 +12,9 @@ export function ProofOpenings({ chains }: { chains: readonly ProofChainDetails[]
         Every opening
       </h2>
       {chains.map((chain) => (
-        <div className="proof-chain" key={chain.chainId}>
+        <div className="proof-chain" key={`${chain.chainId}:${chain.vault}`}>
           <div className="proof-chain-head">
-            <h3 className="proof-h3">{chain.chain}</h3>
+            <h3 className="proof-h3">{vaultName(chain.chainId, chain.vault)}</h3>
             <p className="proof-note">{format(chain.claimsTotal)} opened</p>
           </div>
 

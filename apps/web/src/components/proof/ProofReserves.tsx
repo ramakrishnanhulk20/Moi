@@ -1,5 +1,5 @@
 import { sharesText } from '@/lib/giftView.ts'
-import type { ProofChainDetails } from '@/lib/proofDetailsFeed.ts'
+import { type ProofChainDetails, vaultName } from '@/lib/proofDetailsFeed.ts'
 import { Rise } from './Rise.tsx'
 
 /** What each vault holds of every stock against what its unopened gifts owe. */
@@ -14,9 +14,9 @@ export function ProofReserves({ chains }: { chains: readonly ProofChainDetails[]
         What the vaults hold
       </h2>
       {chains.map((chain) => (
-        <div className="proof-chain" key={chain.chainId}>
+        <div className="proof-chain" key={`${chain.chainId}:${chain.vault}`}>
           <div className="proof-chain-head">
-            <h3 className="proof-h3">{chain.chain}</h3>
+            <h3 className="proof-h3">{vaultName(chain.chainId, chain.vault)}</h3>
             {chain.reservesError ? null : <p className="proof-note">read at block {chain.reservesBlock}</p>}
           </div>
 

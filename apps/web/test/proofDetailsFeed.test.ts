@@ -2,12 +2,22 @@
 // what it reads (checked by eye in a browser). These tests hold what the page accepts from the server: a reply
 // that is exactly the shape it expects, or an error for the whole reply, never a guessed value.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fetchProofPage, readProofCountReply, readProofDetailsReply } from '../src/lib/proofDetailsFeed.ts'
+import { fetchProofPage, readProofCountReply, readProofDetailsReply, vaultName } from '../src/lib/proofDetailsFeed.ts'
+import { currentVaultOn, firstVaultOn, type VaultRecord } from '../src/lib/vaults.ts'
+
+const need = (record: VaultRecord | null): VaultRecord => {
+  if (record === null) throw new Error('A vault this test needs is missing from vaults.ts.')
+  return record
+}
+const BNB_FIRST = need(firstVaultOn(56)).address
+const BNB_NEW = need(currentVaultOn(56)).address
+const BASE_FIRST = need(firstVaultOn(8453)).address
+const BASE_NEW = need(currentVaultOn(8453)).address
 
 const countLine = {
   chainId: 56,
   chain: 'BNB Chain',
-  vault: '0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C',
+  vault: BNB_FIRST,
   people: 9,
   peopleFromTeamGifts: 9,
   claims: 13,
@@ -18,7 +28,7 @@ const countLine = {
 const baseLine = {
   chainId: 8453,
   chain: 'Base',
-  vault: '0xf97e6c5e16233092a566a619c5e74F2303139C74',
+  vault: BASE_FIRST,
   people: 0,
   peopleFromTeamGifts: 0,
   claims: 1,
@@ -27,7 +37,9 @@ const baseLine = {
   complete: false,
   reason: 'catching_up',
 }
-const countReply = (over: Record<string, unknown> = {}) => ({ chains: [countLine, baseLine], people: 9, teamWallets: 9, asOf: 1795609744890, ...over })
+const bnbNewLine = { ...countLine, vault: BNB_NEW, people: 2, peopleFromTeamGifts: 1, claims: 2 }
+const baseNewLine = { chainId: 8453, chain: 'Base', vault: BASE_NEW, people: 1, peopleFromTeamGifts: 0, claims: 1, scannedTo: '62096830', latest: '62096836', complete: true }
+const countReply = (over: Record<string, unknown> = {}) => ({ chains: [countLine, baseLine], people: 9, peopleFromTeamGifts: 9, teamWallets: 9, asOf: 1795609744890, ...over })
 
 const claim = {
   giftId: '10',
@@ -49,7 +61,7 @@ const reserve = {
 const detailsLine = {
   chainId: 56,
   chain: 'BNB Chain',
-  vault: '0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C',
+  vault: BNB_FIRST,
   explorer: 'https://bscscan.com/tx/',
   claims: [claim],
   claimsTotal: 13,
@@ -57,7 +69,9 @@ const detailsLine = {
   reservesBlock: '135654917',
   reservesError: false,
 }
-const unreadLine = { ...detailsLine, chainId: 8453, chain: 'Base', explorer: 'https://basescan.org/tx/', claims: [], claimsTotal: 0, reserves: [], reservesBlock: '', reservesError: true }
+const unreadLine = { ...detailsLine, chainId: 8453, chain: 'Base', vault: BASE_FIRST, explorer: 'https://basescan.org/tx/', claims: [], claimsTotal: 0, reserves: [], reservesBlock: '', reservesError: true }
+const bnbNewDetails = { ...detailsLine, vault: BNB_NEW, claims: [], claimsTotal: 0, reserves: [] }
+const baseNewDetails = { ...unreadLine, vault: BASE_NEW, reservesBlock: '62096830', reservesError: false }
 const wallet = { address: '0x96E854aBDdc5C618ca843956d1303017b586aB75', role: 'founder and vault owner', chains: ['base', 'bnb'] }
 const detailsReply = (over: Record<string, unknown> = {}) => ({ chains: [detailsLine, unreadLine], teamWallets: [wallet], asOf: 1795609760566, ...over })
 const lineOf = (over: Record<string, unknown>) => detailsReply({ chains: [{ ...detailsLine, ...over }] })
@@ -77,6 +91,7 @@ describe('readProofCountReply', () => {
     expect(readProofCountReply(countReply())).toEqual({
       state: 'ready',
       people: 9,
+      peopleFromTeamGifts: 9,
       teamWallets: 9,
       asOf: 1795609744890,
       chains: [countLine, baseLine],
@@ -84,8 +99,50 @@ describe('readProofCountReply', () => {
   })
 
   it('reads an empty chain list and the top of the range', () => {
-    expect(readProofCountReply(countReply({ chains: [], people: 0 }))).toMatchObject({ state: 'ready', people: 0, chains: [] })
+    expect(readProofCountReply(countReply({ chains: [], people: 0, peopleFromTeamGifts: 0 }))).toMatchObject({ state: 'ready', people: 0, chains: [] })
     expect(readProofCountReply(countReply({ people: 10_000_000 }))).toMatchObject({ state: 'ready', people: 10_000_000 })
+  })
+
+  it('reads two vaults on one chain', () => {
+    // One person reached in two vaults is one person, so the total is below the lines added up.
+    const reply = countReply({ chains: [countLine, bnbNewLine, baseLine, baseNewLine], people: 10, peopleFromTeamGifts: 9 })
+    expect(readProofCountReply(reply)).toEqual({
+      state: 'ready',
+      people: 10,
+      peopleFromTeamGifts: 9,
+      teamWallets: 9,
+      asOf: 1795609744890,
+      chains: [countLine, bnbNewLine, baseLine, baseNewLine],
+    })
+  })
+
+  it('refuses two lines for the same vault', () => {
+    const twice = [countLine, { ...countLine, vault: countLine.vault.toLowerCase() }]
+    expect(readProofCountReply(countReply({ chains: [countLine, bnbNewLine, countLine] }))).toEqual(error)
+    expect(readProofCountReply(countReply({ chains: twice }))).toEqual(error)
+    expect(readProofDetailsReply(detailsReply({ chains: [detailsLine, bnbNewDetails, detailsLine] }))).toEqual(error)
+    expect(readProofDetailsReply(detailsReply({ chains: [detailsLine, { ...detailsLine, vault: detailsLine.vault.toLowerCase() }] }))).toEqual(error)
+  })
+
+  it('refuses a vault Moi does not list', () => {
+    const stranger = `0x${'1'.repeat(40)}`
+    expect(readProofCountReply(countReply({ chains: [{ ...countLine, vault: stranger }] }))).toEqual(error)
+    expect(readProofDetailsReply(detailsReply({ chains: [{ ...detailsLine, vault: stranger }] }))).toEqual(error)
+    // A real vault named under the other chain's id is not a vault Moi has there.
+    expect(readProofCountReply(countReply({ chains: [{ ...countLine, vault: BASE_FIRST }] }))).toEqual(error)
+    expect(readProofDetailsReply(detailsReply({ chains: [{ ...detailsLine, vault: BASE_NEW }] }))).toEqual(error)
+  })
+
+  it('refuses a team figure above people', () => {
+    expect(readProofCountReply(countReply({ people: 9, peopleFromTeamGifts: 10 }))).toEqual(error)
+    expect(readProofCountReply(countReply({ people: 0, peopleFromTeamGifts: 1 }))).toEqual(error)
+    expect(readProofCountReply(countReply({ peopleFromTeamGifts: -1 }))).toEqual(error)
+    expect(readProofCountReply(countReply({ peopleFromTeamGifts: 1.5 }))).toEqual(error)
+    expect(readProofCountReply(countReply({ peopleFromTeamGifts: '9' }))).toEqual(error)
+  })
+
+  it('refuses a count with no team figure', () => {
+    expect(readProofCountReply(without(countReply(), 'peopleFromTeamGifts'))).toEqual(error)
   })
 
   it.each([
@@ -103,7 +160,7 @@ describe('readProofCountReply', () => {
     ['complete that is not a boolean', countReply({ chains: [{ ...countLine, complete: 'yes' }] })],
     ['a reason that is not a word', countReply({ chains: [{ ...baseLine, reason: 'catching up!' }] })],
     ['a chain name with a control character', countReply({ chains: [{ ...countLine, chain: 'BNB\u0000Chain' }] })],
-    ['the same chain twice', countReply({ chains: [countLine, countLine] })],
+    ['the same chain and vault twice', countReply({ chains: [countLine, countLine] })],
     ['a missing chain field', countReply({ chains: [without(countLine, 'scannedTo')] })],
     ['a missing total', without(countReply(), 'people')],
     ['a missing chain list', without(countReply(), 'chains')],
@@ -129,6 +186,17 @@ describe('readProofDetailsReply', () => {
       teamWallets: [{ address: wallet.address, role: 'founder and vault owner', chains: ['Base', 'BNB Chain'] }],
       asOf: 1795609760566,
     })
+  })
+
+  it('reads two vaults on one chain', () => {
+    const read = readProofDetailsReply(detailsReply({ chains: [detailsLine, bnbNewDetails, unreadLine, baseNewDetails] }))
+    expect(read).toMatchObject({ state: 'ready' })
+    expect(read.state === 'ready' ? read.chains.map((line) => `${line.chainId}:${line.vault}`) : []).toEqual([
+      `56:${BNB_FIRST}`,
+      `56:${BNB_NEW}`,
+      `8453:${BASE_FIRST}`,
+      `8453:${BASE_NEW}`,
+    ])
   })
 
   it('reads a vault that is short as a real reading', () => {
@@ -193,6 +261,16 @@ describe('readProofDetailsReply', () => {
     ['a number', 9],
   ])('reads %s as an error', (_name, reply) => {
     expect(readProofDetailsReply(reply)).toEqual(error)
+  })
+})
+
+describe('vaultName', () => {
+  it('names each vault plainly', () => {
+    expect(vaultName(56, BNB_FIRST)).toBe('BNB Chain, first vault')
+    expect(vaultName(56, BNB_NEW)).toBe('BNB Chain, new vault')
+    expect(vaultName(8453, BASE_FIRST)).toBe('Base, first vault')
+    expect(vaultName(8453, BASE_NEW)).toBe('Base, new vault')
+    expect(vaultName(56, `0x${'1'.repeat(40)}`)).toBe('A vault Moi does not list')
   })
 })
 
