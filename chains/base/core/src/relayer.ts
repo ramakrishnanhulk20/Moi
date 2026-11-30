@@ -4,6 +4,7 @@ import {
   createWalletClient,
   decodeErrorResult,
   encodeFunctionData,
+  getAddress,
   http,
   isAddress,
   isAddressEqual,
@@ -22,11 +23,14 @@ import {
 } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { estimateL1Fee } from 'viem/op-stack'
+import { vaultByAddress } from '@moi/escrow/registry'
+import type { GiftTerms } from '@moi/escrow/typedData'
 import { b20ErrorsAbi } from './abi/b20.ts'
 import { giftVaultAbi } from './abi/giftVault.ts'
 import { DATA_SUFFIX, withBuilderCode } from './builderCode.ts'
 import { chainFor, type Network } from './chain.ts'
 import type { Env } from './env.ts'
+import { b20GiftVaultAbi } from './escrow/abi.ts'
 import { boundedFetch } from './http.ts'
 import {
   addDaySpend,
@@ -96,6 +100,46 @@ export const NODE_CATCH_UP_POLL_MS = 250
  */
 export const CLAIM_AND_DECLINE_CAP_PERCENT = 80n
 
+/**
+ * The share of the day's cap all relayed purchases together may spend, in percent, counted on their own counter
+ * (V3-C27, Q9). A purchase costs five to seven times a claim, so without its own share a busy day of purchases
+ * would leave claims nothing. Purchases also count on the day's shared counter under the 80 percent claims and
+ * declines use, so the keeper's 20 percent stays out of their reach.
+ */
+export const PURCHASE_CAP_PERCENT = 50n
+/** One payer may spend at most this fraction of the purchases' share in a day, so one wallet cannot take it all. */
+export const PAYER_SHARE_DIVISOR = 10n
+
+/**
+ * How a gas limit is set from eth_estimateGas: the estimate times `padTenths` over ten, rounded up, and refused
+ * above `cap`. An estimate is the least gas that lets the call pass, floors included, so the pad covers state that
+ * moves between the estimate and the block (V3-C27, V3-C75).
+ */
+export type GasRule = Readonly<{ padTenths: bigint; cap?: bigint }>
+
+/**
+ * Every call kind's rule. The old vault keeps exactly today's 1.2 times the estimate with no cap. On the version 3
+ * vault claims, declines and refunds take 1.3 times and purchases 1.5 times, because Aero's fee hook can cost about
+ * 100,000 gas more in a fresh block than in the block the estimate saw (quote.ts). Each cap sits well above what
+ * the deployed vault needed on 30 November 2026 at block 64,135,818 (scratchpad/s9/measure.mjs): a purchase
+ * estimated 793,199 (1,189,799 padded), and the least limit that passed was 242,097 for a claim, 199,186 for a
+ * decline and 191,548 for a refund. The headroom is for recipients with code and pools that cross more ticks; a
+ * cap only bounds what one call may cost, and every limit still comes from its own estimate.
+ */
+export const GAS_RULES = Object.freeze({
+  'v2-base': Object.freeze({
+    claim: Object.freeze({ padTenths: 12n }),
+    decline: Object.freeze({ padTenths: 12n }),
+    refund: Object.freeze({ padTenths: 12n }),
+  }),
+  v3: Object.freeze({
+    claim: Object.freeze({ padTenths: 13n, cap: 800_000n }),
+    decline: Object.freeze({ padTenths: 13n, cap: 600_000n }),
+    refund: Object.freeze({ padTenths: 13n, cap: 600_000n }),
+    buyAndGift: Object.freeze({ padTenths: 15n, cap: 3_000_000n }),
+  }),
+} satisfies Record<'v2-base', Record<'claim' | 'decline' | 'refund', GasRule>> & Record<'v3', Record<EscrowVaultCall['functionName'], GasRule>>)
+
 /** The two C27 limits, from RELAYER_MAX_FEE_PER_GAS_WEI and RELAYER_DAILY_CAP_WEI. */
 export type RelayerLimits = Readonly<{ maxFeePerGasWei: bigint; dailyCapWei: bigint }>
 
@@ -136,10 +180,17 @@ export type RelayerLogLine = Readonly<{
     | 'relayer_stuck_cancel_refused'
     | 'relayer_stuck_cancel_sent'
     | 'relayer_stuck_cancelled'
+    | 'relayer_purchase_record_kept'
+    | 'relayer_purchase_outcome_not_recorded'
   chainId: number
   relayer: Address
   call?: VaultCall['functionName']
+  /** Named on version 3 calls, which share the chain's relayer with the old vault. */
+  vault?: Address
   giftId?: string
+  payer?: Address
+  /** The purchase counter a 'relayer_spend_not_counted' line is about, when it is not the day's own. */
+  share?: 'purchases' | 'payer'
   nonce?: string
   txHash?: string
   stuckHash?: string
@@ -217,23 +268,79 @@ export type DeclineToRelay = Readonly<{ giftId: bigint; keySignature: Hex; sende
 
 export type RefundToRelay = Readonly<{ giftId: bigint; sender: Address }>
 
-/** One vault call and the event that proves it worked: the gift id and the party that event must name. */
-export type VaultCall =
+/**
+ * One call to the old vault (GiftVault, generation 'v2-base', which a call with no generation means) and the event
+ * that proves it worked: the gift id and the party that event must name. Its claim takes the deadline before the
+ * approval.
+ */
+export type GiftVaultCall =
   | Readonly<{
+      generation?: 'v2-base'
       functionName: 'claim'
       args: readonly [bigint, Address, Hex, bigint, Hex]
       expect: Readonly<{ event: 'GiftClaimed'; giftId: bigint; recipient: Address }>
     }>
   | Readonly<{
+      generation?: 'v2-base'
       functionName: 'decline'
       args: readonly [bigint, Hex]
       expect: Readonly<{ event: 'GiftDeclined'; giftId: bigint; sender: Address }>
     }>
   | Readonly<{
+      generation?: 'v2-base'
       functionName: 'refund'
       args: readonly [bigint]
       expect: Readonly<{ event: 'GiftRefunded'; giftId: bigint; sender: Address }>
     }>
+
+/** B20GiftVault's Buy: who pays, how much USDC, the least stock accepted and the purchase's last second. */
+export type Buy = Readonly<{ payer: Address; amountIn: bigint; minStockOut: bigint; deadline: bigint }>
+
+/**
+ * One call to a version 3 vault (B20GiftVault) and the event that proves it worked. Its claim takes the approver's
+ * signature before the deadline (brief F2). A purchase has no gift id until it is mined, so it is proved by the
+ * GiftBought for its payer and the GiftCreated of that gift for its claim key and token.
+ */
+export type EscrowVaultCall =
+  | Readonly<{
+      generation: 'v3'
+      functionName: 'claim'
+      args: readonly [bigint, Address, Hex, Hex, bigint]
+      expect: Readonly<{ event: 'GiftClaimed'; giftId: bigint; recipient: Address }>
+    }>
+  | Readonly<{
+      generation: 'v3'
+      functionName: 'decline'
+      args: readonly [bigint, Hex]
+      expect: Readonly<{ event: 'GiftDeclined'; giftId: bigint; sender: Address }>
+    }>
+  | Readonly<{
+      generation: 'v3'
+      functionName: 'refund'
+      args: readonly [bigint]
+      expect: Readonly<{ event: 'GiftRefunded'; giftId: bigint; sender: Address }>
+    }>
+  | Readonly<{
+      generation: 'v3'
+      functionName: 'buyAndGift'
+      args: readonly [GiftTerms, Hex, Hex, Buy, Hex, Hex]
+      expect: Readonly<{ event: 'GiftBought'; payer: Address; claimKey: Address; token: Address }>
+    }>
+
+/** Every call the relayer sends. Its generation picks the ABI, so each vault gets its own argument order. */
+export type VaultCall = GiftVaultCall | EscrowVaultCall
+
+/** A day counter in wei that only relayVaultCall moves: what it holds, and an add (negative to give back). */
+export type SpendCounter = Readonly<{
+  read: () => Promise<bigint | 'store_unavailable'>
+  move: (wei: bigint) => Promise<bigint | 'store_unavailable'>
+}>
+
+/**
+ * The two counters a relayed purchase is also held to on `day` (V3-C27): every purchase, and the purchases `payer`
+ * paid for. escrow/relay.ts keeps them; relayVaultCall decides what each may reach.
+ */
+export type PurchaseCounters = (day: string, payer: Address) => Readonly<{ purchases: SpendCounter; payer: SpendCounter }>
 
 export type RelayRefusalCode =
   | 'lock_lost'
@@ -273,7 +380,7 @@ export function refusedBeforeSend(code: unknown): boolean {
   return typeof code === 'string' && Object.hasOwn(REFUSED_BEFORE_SEND, code) && REFUSED_BEFORE_SEND[code as RelayRefusalCode]
 }
 
-type Sent = { kind: 'sent'; hash: Hash; blockNumber: bigint; costWei: bigint }
+export type Sent = { kind: 'sent'; hash: Hash; blockNumber: bigint; costWei: bigint }
 
 export type VaultCallResult = (Sent & { event: { giftId: bigint; party: Address; amount: bigint } }) | RelayRefused
 export type RelayResult = (Sent & { claimed: { giftId: bigint; recipient: Address; amount: bigint } }) | RelayRefused
@@ -311,15 +418,18 @@ export function makeRelayerWalletClient(network: Network, rpcUrl: string, relaye
  *    and the first call 10 minutes of chain time later resets the store nonce to the chain's and goes on. A
  *    store nonce at or below the chain's means the chain's pending nonce is used;
  * 3. the call, with DATA_SUFFIX after it exactly as it will be sent (C43), is simulated at the latest block and
- *    its gas estimated ('simulation_failed', with the revert);
+ *    its gas estimated ('simulation_failed', with the revert); the gas limit is that estimate under the call
+ *    kind's GAS_RULES (gasLimitFor), and a limit over the kind's cap is refused ('simulation_failed', 'gas_cap');
  * 4. maxFeePerGas from estimateFeesPerGas, refused above limits.maxFeePerGasWei ('gas_price_ceiling'), with
  *    the priority fee at RELAYER_PRIORITY_FEE_WEI;
  * 5. the day, the UTC date of the latest block's time, may not pass its cap once this call's worst case (gas
  *    limit times maxFeePerGas plus the estimated L1 fee) is added to its spend ('daily_cap'): a refund may use
- *    all of limits.dailyCapWei, a claim or a decline only CLAIM_AND_DECLINE_CAP_PERCENT of it (dayCapFor). The
- *    worst case is then added to the day's spend, still under the lock and before the send, so sends waiting
- *    on their receipts are all counted when the next one is tested; a total over the cap once added is given
- *    back and refused the same way.
+ *    all of limits.dailyCapWei, a claim, a decline or a purchase only CLAIM_AND_DECLINE_CAP_PERCENT of it
+ *    (dayCapFor). A purchase is also held to `counters`: all purchases to PURCHASE_CAP_PERCENT of the day's
+ *    cap and its payer to a PAYER_SHARE_DIVISOR-th of that (purchaseCapsFor). Each worst case is then added to
+ *    its counter, still under the lock and before the send, so sends waiting on their receipts are all counted
+ *    when the next one is tested; a total over its cap once added is given back, with every other counter this
+ *    call added to, and refused the same way.
  * After the node takes the transaction the store's nonce becomes nonce + 1, the nonce and hash are stored as
  * the last send and as the send at that nonce (writeRelayerSentAt), and the lock is given up (lock.release),
  * so the next sender never waits on this receipt. After
@@ -331,16 +441,29 @@ export function makeRelayerWalletClient(network: Network, rpcUrl: string, relaye
  * Refused also with 'store_unavailable' or 'rpc_unavailable' when a read it needs fails, 'reverted' or
  * 'no_event' after a mined receipt, and 'timeout' when the outcome is unknown: the transaction may still land,
  * so the caller checks the chain before treating it as failed. The hash is in `detail` whenever one exists.
- * Throws TypeError, before anything is read, when a client is on another chain or `expect` names another
- * gift or recipient than `args`.
+ * A purchase's event is its GiftBought for `expect.payer`, whose gift's GiftCreated names that payer as sender,
+ * `expect.claimKey` and `expect.token`; its `amount` is the USDC the purchase spent.
+ * Throws TypeError, before anything is read, when a client is on another chain, deps.vault is not the Moi vault
+ * the registry lists on deps.chainId for the call's generation (so nothing is ever sent to any other address and
+ * no vault is sent the other generation's argument order), `expect` names another gift, recipient, payer, claim
+ * key or token than `args`, or a purchase comes without `counters`.
  */
-export async function relayVaultCall(deps: RelayerDeps, lock: RelayerLock, call: VaultCall): Promise<VaultCallResult> {
-  checkCall(deps, call)
-  const { client, walletClient, vault, store, chainId, limits } = deps
+export async function relayVaultCall(
+  deps: RelayerDeps,
+  lock: RelayerLock,
+  call: VaultCall,
+  counters?: PurchaseCounters,
+): Promise<VaultCallResult> {
+  const vault = checkCall(deps, call, counters)
+  const { client, walletClient, store, chainId, limits } = deps
   const account = walletClient.account
   const relayer = account.address
-  const note = (line: Omit<RelayerLogLine, 'chainId' | 'relayer' | 'call' | 'giftId'>) =>
-    deps.log({ chainId, relayer, call: call.functionName, giftId: call.expect.giftId.toString(), ...line })
+  const about =
+    call.functionName === 'buyAndGift'
+      ? { vault, payer: getAddress(call.expect.payer) }
+      : { ...(call.generation === 'v3' ? { vault } : {}), giftId: call.expect.giftId.toString() }
+  const note = (line: Omit<RelayerLogLine, 'chainId' | 'relayer' | 'call' | 'giftId' | 'vault' | 'payer'>) =>
+    deps.log({ chainId, relayer, call: call.functionName, ...about, ...line })
 
   // C27: every send goes through the one relayer lock, so two instances never pick the same nonce.
   if (lock?.[RELAYER_LOCK] !== chainId) return refused('lock_lost', 'not the relayer lock for this chain')
@@ -367,15 +490,19 @@ export async function relayVaultCall(deps: RelayerDeps, lock: RelayerLock, call:
   }
   const nonce = nonceState.kind === 'settled' ? nonceState.next : nonceState.chainNonce
 
-  // C27: simulate at the latest block first, and set our own gas limit from the estimate plus 20 percent.
-  const ops = contractOps(deps, call)
-  let gas: bigint
+  // C27, V3-C75: simulate at the latest block first, and set our own gas limit from the estimate and its rule.
+  const ops = contractOps(deps, vault, call)
+  let limit: GasLimit
   try {
     await ops.simulate()
-    gas = ((await ops.estimateGas()) * 6n + 4n) / 5n
+    limit = gasLimitFor(call, await ops.estimateGas())
   } catch (error) {
     return refused('simulation_failed', revertName(error))
   }
+  if (!limit.withinCap) {
+    return refused('simulation_failed', `gas_cap: ${limit.estimate} estimated, ${limit.gas} padded, cap ${limit.cap}`)
+  }
+  const gas = limit.gas
 
   // C27: a fee spike above our ceiling waits rather than paying it.
   let maxFeePerGas: bigint
@@ -414,6 +541,16 @@ export async function relayVaultCall(deps: RelayerDeps, lock: RelayerLock, call:
     refused('daily_cap', `${day}: ${total - worstCase} spent + ${worstCase} worst case over ${cap} for a ${call.functionName}`)
   if (spent + worstCase > cap) return overCap(spent + worstCase)
 
+  // V3-C27: a purchase is also held to the purchases' own share of the day and to its payer's share of that.
+  const shares = call.functionName === 'buyAndGift' && counters !== undefined ? purchaseShares(call, counters, day, limits) : []
+  const overShare = (share: Share, total: bigint) =>
+    refused('daily_cap', `${day}: ${total - worstCase} spent + ${worstCase} worst case over ${share.cap} for ${share.label}`)
+  for (const share of shares) {
+    const already = await share.counter.read()
+    if (already === 'store_unavailable') return refused('store_unavailable', `${share.name}_spend`)
+    if (already + worstCase > share.cap) return overShare(share, already + worstCase)
+  }
+
   // C27: the worst case is counted before the send, under the lock, so sends still waiting for their receipts
   // are in the spend the next sender tests. The total INCRBY answers with is tested again, so a holder whose
   // lock expired between the read and the add can never pass the cap together with the next holder.
@@ -424,14 +561,34 @@ export async function relayVaultCall(deps: RelayerDeps, lock: RelayerLock, call:
     return refused('store_unavailable', 'day_spend')
   }
   note({ event: 'relayer_spend_reserved', day, costWei: worstCase.toString(), dayTotalWei: reserved.toString() })
+  const taken: Share[] = []
   const giveBack = async () => {
     const total = await giveBackDaySpend(store, chainId, day, worstCase)
     if (total === 'store_unavailable') note({ event: 'relayer_spend_not_counted', day, costWei: (-worstCase).toString() })
     else note({ event: 'relayer_spend_returned', day, costWei: worstCase.toString(), dayTotalWei: total.toString() })
+    for (const share of taken) {
+      if ((await share.counter.move(-worstCase)) === 'store_unavailable') {
+        note({ event: 'relayer_spend_not_counted', day, costWei: (-worstCase).toString(), share: share.name })
+      }
+    }
   }
   if (reserved > cap) {
     await giveBack()
     return overCap(reserved)
+  }
+  for (const share of shares) {
+    const total = await share.counter.move(worstCase)
+    if (total === 'store_unavailable') {
+      // As with the day's own counter, this add may have landed and stays counted; the others are given back.
+      note({ event: 'relayer_spend_not_counted', day, costWei: worstCase.toString(), share: share.name })
+      await giveBack()
+      return refused('store_unavailable', `${share.name}_spend`)
+    }
+    taken.push(share)
+    if (total > share.cap) {
+      await giveBack()
+      return overShare(share, total)
+    }
   }
 
   // C27: a lock that expired since step 1 may already belong to another sender with this same nonce.
@@ -446,6 +603,11 @@ export async function relayVaultCall(deps: RelayerDeps, lock: RelayerLock, call:
     const total = change > 0n ? await addDaySpend(store, chainId, day, change) : await giveBackDaySpend(store, chainId, day, -change)
     if (total === 'store_unavailable') note({ event: 'relayer_spend_not_counted', day, costWei: change.toString() })
     else note({ event: 'relayer_spent', day, costWei: costWei.toString(), dayTotalWei: total.toString() })
+    for (const share of taken) {
+      if ((await share.counter.move(change)) === 'store_unavailable') {
+        note({ event: 'relayer_spend_not_counted', day, costWei: change.toString(), share: share.name })
+      }
+    }
   }
   const recordNonce = async () => {
     if ((await writeRelayerNonce(store, chainId, relayer, nonce + 1n)) !== 'written') {
@@ -493,7 +655,7 @@ export async function relayVaultCall(deps: RelayerDeps, lock: RelayerLock, call:
   await settleSpend(costWei)
   if (receipt.status !== 'success') return refused('reverted', hash)
 
-  // C28: success only from the vault's own event in the mined receipt, never from the transaction status alone.
+  // C28: success only from the vault's own events in the mined receipt, never from the transaction status alone.
   const event = expectedEvent(vault, call, receipt.logs)
   if (event === undefined) return refused('no_event', hash)
   return { kind: 'sent', hash, blockNumber: receipt.blockNumber, costWei, event }
@@ -864,12 +1026,58 @@ function feesOf(tx: Record<string, unknown> | undefined): { maxFeePerGas: bigint
 
 /**
  * The most the day's spend may reach once a call of this kind is counted: all of `dailyCapWei` for a refund,
- * CLAIM_AND_DECLINE_CAP_PERCENT of it, rounded down, for a claim or a decline. Both share one day counter, so
- * claims and declines can never use the share kept for refunds (C30).
+ * CLAIM_AND_DECLINE_CAP_PERCENT of it, rounded down, for a claim, a decline or a purchase. All share one day
+ * counter, on every vault of the chain, so nothing but refunds can use the share kept for them (C30).
  */
 export function dayCapFor(functionName: VaultCall['functionName'], dailyCapWei: bigint): bigint {
   if (functionName === 'refund') return dailyCapWei
   return (dailyCapWei * CLAIM_AND_DECLINE_CAP_PERCENT) / 100n
+}
+
+/**
+ * What the purchase counters may reach in one day (V3-C27): all purchases PURCHASE_CAP_PERCENT of `dailyCapWei`,
+ * and one payer a PAYER_SHARE_DIVISOR-th of that, both rounded down.
+ */
+export function purchaseCapsFor(dailyCapWei: bigint): Readonly<{ purchases: bigint; payer: bigint }> {
+  const purchases = (dailyCapWei * PURCHASE_CAP_PERCENT) / 100n
+  return Object.freeze({ purchases, payer: purchases / PAYER_SHARE_DIVISOR })
+}
+
+type Share = Readonly<{ name: 'purchases' | 'payer'; label: string; counter: SpendCounter; cap: bigint }>
+
+// The payer counted is the call's own Buy.payer, the account the vault takes the USDC from, so a request can never
+// charge its purchase to another payer's share.
+function purchaseShares(
+  call: Extract<VaultCall, { functionName: 'buyAndGift' }>,
+  counters: PurchaseCounters,
+  day: string,
+  limits: RelayerLimits,
+): readonly Share[] {
+  const payer = getAddress(call.args[3].payer)
+  const caps = purchaseCapsFor(limits.dailyCapWei)
+  const { purchases, payer: payerCounter } = counters(day, payer)
+  return [
+    { name: 'purchases', label: 'purchases', counter: purchases, cap: caps.purchases },
+    { name: 'payer', label: `payer ${payer}`, counter: payerCounter, cap: caps.payer },
+  ]
+}
+
+/** A gas limit and how it was set: the estimate, the limit its rule gives, and the cap it must stay within. */
+export type GasLimit = Readonly<{ estimate: bigint; gas: bigint; cap: bigint | undefined; withinCap: boolean }>
+
+/**
+ * The gas limit relayVaultCall sends `call` with, from `estimate`, eth_estimateGas's answer at the latest block:
+ * the estimate times its GAS_RULES pad, rounded up. `withinCap` is false when that is over the kind's cap, or the
+ * estimate is not a positive gas amount on a kind that has a cap; the old vault's kinds have none, as before.
+ */
+export function gasLimitFor(
+  call: Pick<GiftVaultCall, 'generation' | 'functionName'> | Pick<EscrowVaultCall, 'generation' | 'functionName'>,
+  estimate: bigint,
+): GasLimit {
+  const rule: GasRule = call.generation === 'v3' ? GAS_RULES.v3[call.functionName] : GAS_RULES['v2-base'][call.functionName]
+  const gas = (estimate * rule.padTenths + 9n) / 10n
+  const withinCap = rule.cap === undefined || (estimate > 0n && gas <= rule.cap)
+  return Object.freeze({ estimate, gas, cap: rule.cap, withinCap })
 }
 
 const LAST_DAY_SECONDS = 253_402_300_799n
@@ -886,14 +1094,35 @@ function refused(code: RelayRefusalCode, detail?: string): RelayRefused {
   return detail === undefined ? { kind: 'refused', code } : { kind: 'refused', code, detail }
 }
 
-function checkCall(deps: RelayerDeps, call: VaultCall): void {
+// Answers the vault every request of this call then goes to: for a version 3 call, the address exactly as the
+// registry writes it.
+function checkCall(deps: RelayerDeps, call: VaultCall, counters: PurchaseCounters | undefined): Address {
   if (deps.walletClient.chain?.id !== deps.chainId || deps.client.chain?.id !== deps.chainId) {
     throw new TypeError('The relayer clients must be on deps.chainId.')
+  }
+  // V3-C27: one predicate, the registry's own lookup, rather than a list kept here. A version 3 call goes only to
+  // a vault the registry lists on this chain as version 3, and an old call never to a vault it lists under another
+  // generation, so neither vault is ever sent the other's argument order (F2). An address the registry does not
+  // list on this chain is no Moi vault, and the relayer key signs nothing for it.
+  const record = vaultByAddress(deps.chainId, deps.vault)
+  if (call.generation === 'v3' ? record?.generation !== 'v3' : record?.generation !== 'v2-base') {
+    throw new TypeError('deps.vault must be the Moi vault on deps.chainId that this call is written for.')
+  }
+  const vault = call.generation === 'v3' && record !== null ? record.address : deps.vault
+  if (call.functionName === 'buyAndGift') {
+    const [terms, , , buy] = call.args
+    const { payer, claimKey, token } = call.expect
+    if (!isAddressEqual(buy.payer, payer) || !isAddressEqual(terms.claimKey, claimKey) || !isAddressEqual(terms.token, token)) {
+      throw new TypeError('expect must name the payer, claim key and token the purchase carries.')
+    }
+    if (typeof counters !== 'function') throw new TypeError('A purchase needs its purchase counters.')
+    return vault
   }
   if (call.args[0] !== call.expect.giftId) throw new TypeError('expect must name the gift the call acts on.')
   if (call.functionName === 'claim' && !isAddressEqual(call.args[1], call.expect.recipient)) {
     throw new TypeError('expect must name the recipient the claim pays.')
   }
+  return vault
 }
 
 type SendFields = Readonly<{ gas: bigint; maxFeePerGas: bigint; maxPriorityFeePerGas: bigint; nonce: number }>
@@ -910,8 +1139,9 @@ type ContractOps = Readonly<{
 // The Builder Code is passed on every simulate, estimate and send, not left to the wallet client, so a wallet
 // built anywhere else still sends it and what was simulated is byte for byte what is sent (C43). A per-call
 // suffix replaces the client's own, so it is never added twice.
-function contractOps(deps: RelayerDeps, call: VaultCall): ContractOps {
-  const { client, walletClient, vault } = deps
+function contractOps(deps: RelayerDeps, vault: Address, call: VaultCall): ContractOps {
+  if (call.generation === 'v3') return escrowOps(deps, vault, call)
+  const { client, walletClient } = deps
   const account = walletClient.account
   const chain = walletClient.chain
   const dataSuffix = DATA_SUFFIX
@@ -946,8 +1176,81 @@ function contractOps(deps: RelayerDeps, call: VaultCall): ContractOps {
   }
 }
 
+// The version 3 vault's calls, with B20GiftVault's ABI. Unlike the old vault's, the simulation and the estimate name
+// the latest block outright, where V3-C27 and V3-C75 put them, rather than leaving the block to the node's default.
+function escrowOps(deps: RelayerDeps, vault: Address, call: EscrowVaultCall): ContractOps {
+  const { client, walletClient } = deps
+  const account = walletClient.account
+  const chain = walletClient.chain
+  const dataSuffix = DATA_SUFFIX
+  const blockTag = 'latest'
+  switch (call.functionName) {
+    case 'claim': {
+      const request = { address: vault, abi: b20GiftVaultAbi, functionName: 'claim', args: call.args, account } as const
+      return {
+        data: withBuilderCode(encodeFunctionData(request)),
+        simulate: () => client.simulateContract({ ...request, dataSuffix, blockTag }),
+        estimateGas: () => client.estimateContractGas({ ...request, dataSuffix, blockTag }),
+        write: (fields) => walletClient.writeContract({ ...request, chain, dataSuffix, ...fields }),
+      }
+    }
+    case 'decline': {
+      const request = { address: vault, abi: b20GiftVaultAbi, functionName: 'decline', args: call.args, account } as const
+      return {
+        data: withBuilderCode(encodeFunctionData(request)),
+        simulate: () => client.simulateContract({ ...request, dataSuffix, blockTag }),
+        estimateGas: () => client.estimateContractGas({ ...request, dataSuffix, blockTag }),
+        write: (fields) => walletClient.writeContract({ ...request, chain, dataSuffix, ...fields }),
+      }
+    }
+    case 'refund': {
+      const request = { address: vault, abi: b20GiftVaultAbi, functionName: 'refund', args: call.args, account } as const
+      return {
+        data: withBuilderCode(encodeFunctionData(request)),
+        simulate: () => client.simulateContract({ ...request, dataSuffix, blockTag }),
+        estimateGas: () => client.estimateContractGas({ ...request, dataSuffix, blockTag }),
+        write: (fields) => walletClient.writeContract({ ...request, chain, dataSuffix, ...fields }),
+      }
+    }
+    case 'buyAndGift': {
+      const request = { address: vault, abi: b20GiftVaultAbi, functionName: 'buyAndGift', args: call.args, account } as const
+      return {
+        data: withBuilderCode(encodeFunctionData(request)),
+        simulate: () => client.simulateContract({ ...request, dataSuffix, blockTag }),
+        estimateGas: () => client.estimateContractGas({ ...request, dataSuffix, blockTag }),
+        write: (fields) => walletClient.writeContract({ ...request, chain, dataSuffix, ...fields }),
+      }
+    }
+  }
+}
+
+/** The call data relayVaultCall sends for `call`: its vault generation's encoding, then Moi's Builder Code (C43). */
+export function vaultCallData(call: VaultCall): Hex {
+  if (call.generation === 'v3') {
+    switch (call.functionName) {
+      case 'claim':
+        return withBuilderCode(encodeFunctionData({ abi: b20GiftVaultAbi, functionName: 'claim', args: call.args }))
+      case 'decline':
+        return withBuilderCode(encodeFunctionData({ abi: b20GiftVaultAbi, functionName: 'decline', args: call.args }))
+      case 'refund':
+        return withBuilderCode(encodeFunctionData({ abi: b20GiftVaultAbi, functionName: 'refund', args: call.args }))
+      case 'buyAndGift':
+        return withBuilderCode(encodeFunctionData({ abi: b20GiftVaultAbi, functionName: 'buyAndGift', args: call.args }))
+    }
+  }
+  switch (call.functionName) {
+    case 'claim':
+      return withBuilderCode(encodeFunctionData({ abi: giftVaultAbi, functionName: 'claim', args: call.args }))
+    case 'decline':
+      return withBuilderCode(encodeFunctionData({ abi: giftVaultAbi, functionName: 'decline', args: call.args }))
+    case 'refund':
+      return withBuilderCode(encodeFunctionData({ abi: giftVaultAbi, functionName: 'refund', args: call.args }))
+  }
+}
+
 function expectedEvent(vault: Address, call: VaultCall, logs: Log[]): { giftId: bigint; party: Address; amount: bigint } | undefined {
   const ours = logs.filter((log) => isAddressEqual(log.address, vault))
+  if (call.generation === 'v3') return escrowEvent(call, ours)
   switch (call.functionName) {
     case 'claim': {
       const found = parseEventLogs({ abi: giftVaultAbi, eventName: 'GiftClaimed', logs: ours }).find(
@@ -966,6 +1269,49 @@ function expectedEvent(vault: Address, call: VaultCall, logs: Log[]): { giftId: 
         (log) => log.args.giftId === call.expect.giftId && isAddressEqual(log.args.sender, call.expect.sender),
       )
       return found && { giftId: found.args.giftId, party: found.args.sender, amount: found.args.amount }
+    }
+  }
+}
+
+// The old and version 3 vaults share these event signatures, so only the vault filter in expectedEvent tells their
+// logs apart; each is still decoded with its own vault's ABI.
+function escrowEvent(call: EscrowVaultCall, ours: Log[]): { giftId: bigint; party: Address; amount: bigint } | undefined {
+  switch (call.functionName) {
+    case 'claim': {
+      const found = parseEventLogs({ abi: b20GiftVaultAbi, eventName: 'GiftClaimed', logs: ours }).find(
+        (log) => log.args.giftId === call.expect.giftId && isAddressEqual(log.args.recipient, call.expect.recipient),
+      )
+      return found && { giftId: found.args.giftId, party: found.args.recipient, amount: found.args.amount }
+    }
+    case 'decline': {
+      const found = parseEventLogs({ abi: b20GiftVaultAbi, eventName: 'GiftDeclined', logs: ours }).find(
+        (log) => log.args.giftId === call.expect.giftId && isAddressEqual(log.args.sender, call.expect.sender),
+      )
+      return found && { giftId: found.args.giftId, party: found.args.sender, amount: found.args.amount }
+    }
+    case 'refund': {
+      const found = parseEventLogs({ abi: b20GiftVaultAbi, eventName: 'GiftRefunded', logs: ours }).find(
+        (log) => log.args.giftId === call.expect.giftId && isAddressEqual(log.args.sender, call.expect.sender),
+      )
+      return found && { giftId: found.args.giftId, party: found.args.sender, amount: found.args.amount }
+    }
+    case 'buyAndGift': {
+      // R4: a purchase landed only when the vault bought for this payer and recorded that very gift for this
+      // payer's claim key and token; a GiftBought alone could belong to anyone's purchase in the same block.
+      const { payer, claimKey, token } = call.expect
+      const created = parseEventLogs({ abi: b20GiftVaultAbi, eventName: 'GiftCreated', logs: ours })
+      const found = parseEventLogs({ abi: b20GiftVaultAbi, eventName: 'GiftBought', logs: ours }).find(
+        (bought) =>
+          isAddressEqual(bought.args.payer, payer) &&
+          created.some(
+            (gift) =>
+              gift.args.giftId === bought.args.giftId &&
+              isAddressEqual(gift.args.sender, payer) &&
+              isAddressEqual(gift.args.claimKey, claimKey) &&
+              isAddressEqual(gift.args.token, token),
+          ),
+      )
+      return found && { giftId: found.args.giftId, party: found.args.payer, amount: found.args.amountIn }
     }
   }
 }

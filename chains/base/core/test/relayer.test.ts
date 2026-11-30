@@ -2,28 +2,41 @@
 // the relayer's wallet and the store's Redis, while the real relayer.ts and store.ts code runs over them. So
 // this file proves the order of the seven rules, every refusal code, what is written to the store and what is
 // counted, not how a node answers, how far a real node lags or how the Lua scripts run; prove-keeper and
-// prove-gate run the same code on Base Sepolia. The wait for a lagging node runs on vitest's fake clock.
+// prove-gate run the same code on Base Sepolia. The wait for a lagging node runs on vitest's fake clock. The version
+// 3 cases run against the registry's real vault addresses with fake purchase counters; escrowRelay.test.ts runs the
+// real counters and the purchase record, and scratchpad/s9/dry.mjs estimates the calls on Base mainnet.
 import {
   decodeAbiParameters,
+  decodeFunctionData,
   encodeAbiParameters,
   encodeEventTopics,
   encodeFunctionData,
   getAddress,
   parseTransaction,
   sliceHex,
+  toFunctionSelector,
+  zeroAddress,
   type Address,
   type Hash,
   type Hex,
 } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
-import { baseSepolia } from 'viem/chains'
+import { base, baseSepolia } from 'viem/chains'
 import { describe, expect, it, vi } from 'vitest'
+import { vaultsOn } from '@moi/escrow/registry'
 import { giftVaultAbi } from '../src/abi/giftVault.ts'
 import { carriesBuilderCode, DATA_SUFFIX, withBuilderCode } from '../src/builderCode.ts'
+import { b20GiftVaultAbi } from '../src/escrow/abi.ts'
 import {
   CANCEL_GAS,
   CLAIM_AND_DECLINE_CAP_PERCENT,
   dayCapFor,
+  GAS_RULES,
+  gasLimitFor,
+  PAYER_SHARE_DIVISOR,
+  PURCHASE_CAP_PERCENT,
+  purchaseCapsFor,
+  vaultCallData,
   NODE_CATCH_UP_POLL_MS,
   NODE_CATCH_UP_WAIT_MS,
   NONCE_SETTLE_WAIT_SECONDS,
@@ -39,9 +52,13 @@ import {
   settleRelayerNonce,
   utcDay,
   withRelayerLock,
+  type EscrowVaultCall,
+  type PurchaseCounters,
   type RelayerDeps,
   type RelayerLock,
   type RelayerLogLine,
+  type SpendCounter,
+  type VaultCall,
 } from '../src/relayer.ts'
 import { SCRIPTS, type StoreRedis } from '../src/store.ts'
 
@@ -154,6 +171,10 @@ type World = {
   beforeSend?: () => void
   /** Whether the relayer lock key was present at each receipt wait. */
   lockAtReceipt: boolean[]
+  /** What eth_estimateGas answers. */
+  gasEstimate: bigint
+  /** The vault, function and block each simulation, estimate and send named. */
+  requests: Array<{ step: 'simulate' | 'estimate' | 'write'; address: unknown; functionName: unknown; blockTag: unknown }>
 }
 
 function eventLog(eventName: 'GiftClaimed' | 'GiftDeclined' | 'GiftRefunded', giftId: bigint, party: Address, from = vault) {
@@ -194,9 +215,13 @@ function world(more: Partial<World> = {}): World {
     receipt: () => ({ status: 'success', logs: [eventLog('GiftClaimed', GIFT_ID, recipient)], l1Fee: RECEIPT_L1 }),
     fail: new Set(),
     lockAtReceipt: [],
+    gasEstimate: GAS_ESTIMATE,
+    requests: [],
     ...more,
   }
 }
+
+type ContractRequest = { dataSuffix?: unknown; address?: unknown; functionName?: unknown; blockTag?: unknown }
 
 function depsOf(w: World, limits = { maxFeePerGasWei: 500_000_000n, dailyCapWei: CAP }): RelayerDeps {
   const failing = (what: 'simulate' | 'nonce' | 'fees' | 'l1' | 'receipt') => {
@@ -219,16 +244,18 @@ function depsOf(w: World, limits = { maxFeePerGasWei: 500_000_000n, dailyCapWei:
       if (tx === undefined) throw new Error(`Transaction with hash "${hash}" could not be found.`)
       return tx
     },
-    simulateContract: async (p: { dataSuffix?: unknown }) => {
+    simulateContract: async (p: ContractRequest) => {
       w.calls.push('simulateContract')
       w.suffixes.simulate = p.dataSuffix
+      w.requests.push({ step: 'simulate', address: p.address, functionName: p.functionName, blockTag: p.blockTag })
       failing('simulate')
       return {}
     },
-    estimateContractGas: async (p: { dataSuffix?: unknown }) => {
+    estimateContractGas: async (p: ContractRequest) => {
       w.calls.push('estimateContractGas')
       w.suffixes.estimate = p.dataSuffix
-      return GAS_ESTIMATE
+      w.requests.push({ step: 'estimate', address: p.address, functionName: p.functionName, blockTag: p.blockTag })
+      return w.gasEstimate
     },
     estimateFeesPerGas: async () => {
       w.calls.push('estimateFeesPerGas')
@@ -253,8 +280,9 @@ function depsOf(w: World, limits = { maxFeePerGasWei: 500_000_000n, dailyCapWei:
   const walletClient = {
     account: relayerAccount,
     chain: baseSepolia,
-    writeContract: async (p: { functionName: string; args: readonly unknown[]; nonce: number; gas: bigint; maxFeePerGas: bigint; maxPriorityFeePerGas: bigint; dataSuffix?: unknown }) => {
+    writeContract: async (p: { address?: unknown; functionName: string; args: readonly unknown[]; nonce: number; gas: bigint; maxFeePerGas: bigint; maxPriorityFeePerGas: bigint; dataSuffix?: unknown }) => {
       w.calls.push('writeContract')
+      w.requests.push({ step: 'write', address: p.address, functionName: p.functionName, blockTag: undefined })
       w.beforeSend?.()
       if (w.fail.has('send')) throw new Error('fetch failed')
       w.sent.push({ functionName: p.functionName, args: p.args, nonce: p.nonce, gas: p.gas, maxFeePerGas: p.maxFeePerGas, maxPriorityFeePerGas: p.maxPriorityFeePerGas, dataSuffix: p.dataSuffix })
@@ -1031,5 +1059,354 @@ describe('utcDay', () => {
   it('throws for a time outside block seconds', () => {
     expect(() => utcDay(-1n)).toThrow(RangeError)
     expect(() => utcDay(253_402_300_800n)).toThrow(RangeError)
+  })
+})
+
+const BASE = 8453
+const ESCROW = vaultsOn(BASE).find((v) => v.generation === 'v3')
+const OLD_BASE = vaultsOn(BASE).find((v) => v.generation === 'v2-base')
+const BNB_ESCROW = vaultsOn(56).find((v) => v.generation === 'v3')
+if (ESCROW === undefined || OLD_BASE === undefined || BNB_ESCROW === undefined) throw new Error('the registry lost a vault')
+const ESCROW_VAULT = ESCROW.address
+const baseSpend = `${P}relayer:${BASE}:spent:2026-11-18`
+const NVDA = getAddress('0xb20000000000000000000078ee7ce2fE4908108C')
+const PAYER = getAddress('0x5a1e5a1e5a1e5a1e5a1e5a1e5a1e5a1e5a1e5a1e')
+const CLAIM_KEY = getAddress('0xc1a1c1a1c1a1c1a1c1a1c1a1c1a1c1a1c1a1c1a1')
+const KEY_SIG = `0x${'11'.repeat(65)}` as Hex
+const APPROVAL = `0x${'22'.repeat(65)}` as Hex
+const DEADLINE = 1_795_046_000n
+const AMOUNT_IN = 1_000_000n
+const BOUGHT_ID = 7n
+const terms = { token: NVDA, slots: 1, opensAt: 0n, expiry: 1_796_000_000n, gateToken: zeroAddress, gateMin: 0n, claimKey: CLAIM_KEY }
+const buy = { payer: PAYER, amountIn: AMOUNT_IN, minStockOut: 990n, deadline: 1_795_046_300n }
+
+type CallOf<K extends EscrowVaultCall['functionName']> = Extract<EscrowVaultCall, { functionName: K }>
+const v3Calls: { readonly [K in EscrowVaultCall['functionName']]: CallOf<K> } = {
+  claim: {
+    generation: 'v3',
+    functionName: 'claim',
+    args: [GIFT_ID, recipient, KEY_SIG, APPROVAL, DEADLINE],
+    expect: { event: 'GiftClaimed', giftId: GIFT_ID, recipient },
+  },
+  decline: { generation: 'v3', functionName: 'decline', args: [GIFT_ID, KEY_SIG], expect: { event: 'GiftDeclined', giftId: GIFT_ID, sender } },
+  refund: { generation: 'v3', functionName: 'refund', args: [GIFT_ID], expect: { event: 'GiftRefunded', giftId: GIFT_ID, sender } },
+  buyAndGift: {
+    generation: 'v3',
+    functionName: 'buyAndGift',
+    args: [terms, '0x', `0x${'44'.repeat(65)}`, buy, `0x${'55'.repeat(65)}`, `0x${'77'.repeat(65)}`],
+    expect: { event: 'GiftBought', payer: PAYER, claimKey: CLAIM_KEY, token: NVDA },
+  },
+}
+const KINDS = ['claim', 'decline', 'refund', 'buyAndGift'] as const
+const PADS = { claim: 13n, decline: 13n, refund: 13n, buyAndGift: 15n } as const
+const PURCHASE_WORST = ((GAS_ESTIMATE * 15n + 9n) / 10n) * MAX_FEE + L1_ESTIMATE
+
+function escrowLog(eventName: 'GiftClaimed' | 'GiftDeclined' | 'GiftRefunded', giftId: bigint, party: Address, from: Address = ESCROW_VAULT) {
+  const log = eventLog(eventName, giftId, party, from)
+  const args = eventName === 'GiftClaimed' ? { giftId, recipient: party } : { giftId, sender: party }
+  return { ...log, topics: encodeEventTopics({ abi: b20GiftVaultAbi, eventName, args } as Parameters<typeof encodeEventTopics>[0]) as Hex[] }
+}
+
+type Bought = { boughtPayer: Address; createdSender: Address; claimKey: Address; token: Address; createdId: bigint; from: Address; created: boolean }
+
+// GiftCreated and GiftBought as buyAndGift emits them for one gift, each field movable to build a lookalike.
+function boughtLogs(more: Partial<Bought> = {}) {
+  const b: Bought = { boughtPayer: PAYER, createdSender: PAYER, claimKey: CLAIM_KEY, token: NVDA, createdId: BOUGHT_ID, from: ESCROW_VAULT, created: true, ...more }
+  const created = {
+    address: b.from,
+    topics: encodeEventTopics({ abi: b20GiftVaultAbi, eventName: 'GiftCreated', args: { giftId: b.createdId, token: b.token, sender: b.createdSender } }) as Hex[],
+    data: encodeAbiParameters(
+      [{ type: 'address' }, { type: 'uint256' }, { type: 'uint32' }, { type: 'uint64' }, { type: 'uint64' }, { type: 'address' }, { type: 'uint256' }],
+      [b.claimKey, 990n, 1, 0n, terms.expiry, zeroAddress, 0n],
+    ),
+    logIndex: 0,
+  }
+  const bought = {
+    address: b.from,
+    topics: encodeEventTopics({ abi: b20GiftVaultAbi, eventName: 'GiftBought', args: { giftId: BOUGHT_ID, payer: b.boughtPayer } }) as Hex[],
+    data: encodeAbiParameters([{ type: 'uint256' }, { type: 'uint256' }, { type: 'uint256' }], [AMOUNT_IN, 990n, 0n]),
+    logIndex: 1,
+  }
+  return b.created ? [created, bought] : [bought]
+}
+
+function v3Receipt(call: EscrowVaultCall): Receipt['logs'] {
+  switch (call.functionName) {
+    case 'claim':
+      return [escrowLog('GiftClaimed', GIFT_ID, recipient)]
+    case 'decline':
+      return [escrowLog('GiftDeclined', GIFT_ID, sender)]
+    case 'refund':
+      return [escrowLog('GiftRefunded', GIFT_ID, sender)]
+    case 'buyAndGift':
+      return boughtLogs()
+  }
+}
+
+const v3World = (call: EscrowVaultCall, more: Partial<World> = {}) =>
+  world({ receipt: () => ({ status: 'success', logs: v3Receipt(call), l1Fee: RECEIPT_L1 }), ...more })
+
+function escrowDepsOf(w: World, vault: Address = ESCROW_VAULT): RelayerDeps {
+  const deps = depsOf(w)
+  return {
+    ...deps,
+    chainId: BASE,
+    vault,
+    client: { ...deps.client, chain: base },
+    walletClient: { ...deps.walletClient, chain: base },
+  } as unknown as RelayerDeps
+}
+
+// In-memory purchase counters; `beforeMove` lets a test play another holder adding to a counter first.
+function fakeCounters(start: Readonly<Record<string, bigint>> = {}) {
+  const values = new Map<string, bigint>(Object.entries(start))
+  const failing = new Set<string>()
+  const asked: Array<readonly [string, Address]> = []
+  const hooks: { beforeMove?: (name: string) => void } = {}
+  const counter = (name: string): SpendCounter => ({
+    read: async () => (failing.has(`read ${name}`) ? 'store_unavailable' : (values.get(name) ?? 0n)),
+    move: async (wei: bigint) => {
+      if (failing.has(`move ${name}`)) return 'store_unavailable'
+      hooks.beforeMove?.(name)
+      values.set(name, (values.get(name) ?? 0n) + wei)
+      return values.get(name) ?? 0n
+    },
+  })
+  const counters: PurchaseCounters = (day, payer) => {
+    asked.push([day, payer])
+    return { purchases: counter('purchases'), payer: counter(`payer ${payer}`) }
+  }
+  return { counters, values, failing, asked, hooks }
+}
+
+const sendV3 = (w: World, call: VaultCall, deps = escrowDepsOf(w), counters: PurchaseCounters = fakeCounters().counters) =>
+  underLock(deps, (lock) => relayVaultCall(deps, lock, call, call.functionName === 'buyAndGift' ? counters : undefined))
+
+describe('version 3 calls: only the vault the registry names, in its own argument order (F2)', () => {
+  it('a v3 claim reaches the v3 vault with the approver signature before the deadline, encoded by B20GiftVault', async () => {
+    const call = v3Calls.claim
+    const w = v3World(call)
+    expect(await sendV3(w, call)).toMatchObject({ kind: 'sent', event: { giftId: GIFT_ID, party: recipient, amount: 1_000_000n } })
+    expect(w.sent.map((s) => s.args)).toEqual([[GIFT_ID, recipient, KEY_SIG, APPROVAL, DEADLINE]])
+    expect(w.requests.map((r) => r.address)).toEqual([ESCROW_VAULT, ESCROW_VAULT, ESCROW_VAULT])
+    const sent = w.l1Data[0] as Hex
+    expect(sent).toBe(withBuilderCode(encodeFunctionData({ abi: b20GiftVaultAbi, functionName: 'claim', args: call.args })))
+    expect(sliceHex(sent, 0, 4)).toBe(toFunctionSelector('claim(uint256,address,bytes,bytes,uint64)'))
+  })
+
+  it("the old vault's claim keeps its own order and selector, with the deadline before the approval", async () => {
+    const w = world()
+    await relay(w)
+    expect(sliceHex(w.l1Data[0] as Hex, 0, 4)).toBe(toFunctionSelector('claim(uint256,address,bytes,uint64,bytes)'))
+    expect(decodeFunctionData({ abi: giftVaultAbi, data: w.l1Data[0] as Hex }).args).toEqual([GIFT_ID, recipient, claim.keySignature, claim.deadline, claim.approval])
+  })
+
+  it.each([
+    ['the old Base vault', OLD_BASE.address],
+    ['the BNB Chain v3 vault, which is not on Base', BNB_ESCROW.address],
+    ['an address where Moi has no vault', getAddress('0x000000000000000000000000000000000000dEaD')],
+  ])('nothing is sent when a v3 call names %s: it throws before any read', async (_, address) => {
+    const w = world()
+    for (const kind of KINDS) {
+      const deps = escrowDepsOf(w, address)
+      await expect(sendV3(w, v3Calls[kind], deps)).rejects.toThrow(TypeError)
+    }
+    expect(w.calls).toEqual([])
+  })
+
+  it('an old call is never sent to the v3 vault, and a v3 call never goes to the old vault on Base Sepolia', async () => {
+    const w = world()
+    const escrow = escrowDepsOf(w)
+    await expect(underLock(escrow, (lock) => relayClaim(escrow, lock, claim))).rejects.toThrow(TypeError)
+    await expect(underLock(escrow, (lock) => relayRefund(escrow, lock, { giftId: GIFT_ID, sender }))).rejects.toThrow(TypeError)
+    await expect(sendV3(w, v3Calls.claim, depsOf(w))).rejects.toThrow(TypeError)
+    expect(w.calls).toEqual([])
+  })
+
+  it('the relayer refuses an old call to an address the registry does not list', async () => {
+    const w = world()
+    const unlisted = [
+      // The Sepolia vault's address on Base mainnet, where Moi has no vault at that address.
+      escrowDepsOf(w, vault),
+      { ...depsOf(w), vault: getAddress('0x000000000000000000000000000000000000dEaD') },
+    ]
+    const keySignature = `0x${'33'.repeat(65)}` as Hex
+    for (const deps of unlisted) {
+      await expect(underLock(deps, (lock) => relayClaim(deps, lock, claim))).rejects.toThrow(TypeError)
+      await expect(underLock(deps, (lock) => relayDecline(deps, lock, { giftId: GIFT_ID, keySignature, sender }))).rejects.toThrow(TypeError)
+      await expect(underLock(deps, (lock) => relayRefund(deps, lock, { giftId: GIFT_ID, sender }))).rejects.toThrow(TypeError)
+    }
+    expect([w.calls, w.sent]).toEqual([[], []])
+  })
+
+  it("a v3 claim is proved only by the v3 vault's own GiftClaimed, never by the same event from the old vault", async () => {
+    const w = world({ receipt: () => ({ status: 'success', logs: [escrowLog('GiftClaimed', GIFT_ID, recipient, OLD_BASE.address)], l1Fee: 0n }) })
+    expect(await sendV3(w, v3Calls.claim)).toEqual({ kind: 'refused', code: 'no_event', detail: TX_HASH })
+  })
+})
+
+describe("gas: every v3 limit from an estimate at the latest block, padded, under its kind's cap (V3-C27, V3-C75)", () => {
+  it.each(KINDS)('a v3 %s is simulated and estimated at the latest block and sent with the estimate padded, rounded up', async (kind) => {
+    const call = v3Calls[kind]
+    const w = v3World(call, { gasEstimate: 200_001n })
+    expect((await sendV3(w, call)).kind).toBe('sent')
+    const gas = (200_001n * PADS[kind] + 9n) / 10n
+    expect(w.sent.map((s) => s.gas)).toEqual([gas])
+    expect(w.requests).toEqual([
+      { step: 'simulate', address: ESCROW_VAULT, functionName: kind, blockTag: 'latest' },
+      { step: 'estimate', address: ESCROW_VAULT, functionName: kind, blockTag: 'latest' },
+      { step: 'write', address: ESCROW_VAULT, functionName: kind, blockTag: undefined },
+    ])
+    expect(w.logs.find((l) => l.event === 'relayer_spend_reserved')).toMatchObject({ costWei: (gas * MAX_FEE + L1_ESTIMATE).toString() })
+  })
+
+  it.each(KINDS)('a v3 %s padded past its cap is refused before any fee is read; the largest estimate inside the cap is sent', async (kind) => {
+    const call = v3Calls[kind]
+    const cap = GAS_RULES.v3[kind].cap
+    const largest = (cap * 10n) / PADS[kind]
+    const over = v3World(call, { gasEstimate: largest + 1n })
+    expect(await sendV3(over, call)).toMatchObject({ kind: 'refused', code: 'simulation_failed', detail: expect.stringMatching(/^gas_cap: /) })
+    expect(over.calls).not.toContain('estimateFeesPerGas')
+    expect([over.sent, over.redis.strings.has(baseSpend)]).toEqual([[], false])
+    const within = v3World(call, { gasEstimate: largest })
+    expect((await sendV3(within, call)).kind).toBe('sent')
+    expect(within.sent[0]?.gas).toBeLessThanOrEqual(cap)
+  })
+
+  it('a v3 estimate of zero is refused rather than sent with no gas', async () => {
+    const w = v3World(v3Calls.claim, { gasEstimate: 0n })
+    expect(await sendV3(w, v3Calls.claim)).toMatchObject({ kind: 'refused', code: 'simulation_failed' })
+    expect(w.sent).toEqual([])
+  })
+
+  it('the old vault keeps 1.2 times its estimate, rounded up, with no cap and no block named', async () => {
+    const w = world({ gasEstimate: 5_000_001n })
+    expect((await relay(w)).kind).toBe('sent')
+    expect(w.sent[0]?.gas).toBe(6_000_002n)
+    expect(w.requests.map((r) => r.blockTag)).toEqual([undefined, undefined, undefined])
+  })
+
+  it('each cap sits above what the deployed vault needed on 30 November 2026, a fresh-block swap included', () => {
+    const measured = { claim: 242_097n, decline: 199_186n, refund: 191_548n, buyAndGift: 793_199n + 100_000n }
+    for (const kind of KINDS) expect(gasLimitFor({ generation: 'v3', functionName: kind }, measured[kind]).withinCap).toBe(true)
+    for (const kind of ['claim', 'decline', 'refund'] as const) expect(GAS_RULES['v2-base'][kind]).toEqual({ padTenths: 12n })
+  })
+})
+
+describe('relayVaultCall: the Builder Code on every v3 call (C43)', () => {
+  it.each(KINDS)('a v3 %s is simulated, estimated, priced for L1 and sent with the suffix after its encoded call', async (kind) => {
+    const call = v3Calls[kind]
+    const w = v3World(call)
+    await sendV3(w, call)
+    expect(w.suffixes).toEqual({ simulate: DATA_SUFFIX, estimate: DATA_SUFFIX })
+    expect(w.sent.map((s) => [s.functionName, s.dataSuffix])).toEqual([[kind, DATA_SUFFIX]])
+    const encoded = encodeFunctionData({ abi: b20GiftVaultAbi, functionName: kind, args: call.args } as Parameters<typeof encodeFunctionData>[0])
+    expect(w.l1Data).toEqual([withBuilderCode(encoded)])
+    expect(vaultCallData(call)).toBe(withBuilderCode(encoded))
+    expect(carriesBuilderCode(w.l1Data[0] as Hex)).toBe(true)
+  })
+})
+
+describe('relayVaultCall: relayed purchases, their proof, the 80 percent and the two shares (V3-C27, R4)', () => {
+  const purchase = v3Calls.buyAndGift
+  const caps = purchaseCapsFor(CAP)
+  const payerName = `payer ${PAYER}`
+
+  it('throws before any read for a purchase with no counters, or whose expect names another payer, claim key or token', async () => {
+    const w = world()
+    const deps = escrowDepsOf(w)
+    await expect(underLock(deps, (lock) => relayVaultCall(deps, lock, purchase))).rejects.toThrow(TypeError)
+    for (const changed of [{ payer: sender }, { claimKey: sender }, { token: sender }]) {
+      const call = { ...purchase, expect: { ...purchase.expect, ...changed } }
+      await expect(sendV3(w, call, deps)).rejects.toThrow(TypeError)
+    }
+    expect(w.calls).toEqual([])
+  })
+
+  it('sent with the gift id, the payer and the USDC spent, logged by vault and payer with no gift id yet', async () => {
+    const w = v3World(purchase)
+    expect(await sendV3(w, purchase)).toMatchObject({ kind: 'sent', event: { giftId: BOUGHT_ID, party: PAYER, amount: AMOUNT_IN } })
+    expect(w.logs[0]).toMatchObject({ call: 'buyAndGift', vault: ESCROW_VAULT, payer: PAYER })
+    expect(w.logs.every((l) => l.giftId === undefined)).toBe(true)
+  })
+
+  it.each([
+    ['a GiftBought for another payer', { boughtPayer: sender }],
+    ['a GiftCreated naming another sender', { createdSender: sender }],
+    ['a GiftCreated for another claim key', { claimKey: sender }],
+    ['a GiftCreated for another token', { token: sender }],
+    ['a GiftCreated for another gift', { createdId: BOUGHT_ID + 1n }],
+    ['a GiftBought with no GiftCreated', { created: false }],
+    ['both events from another contract', { from: OLD_BASE.address }],
+  ])('no_event: a successful receipt holding %s', async (_, more: Partial<Bought>) => {
+    const w = world({ receipt: () => ({ status: 'success', logs: boughtLogs(more), l1Fee: 0n }) })
+    expect(await sendV3(w, purchase)).toEqual({ kind: 'refused', code: 'no_event', detail: TX_HASH })
+  })
+
+  it("is held to 80 percent of the day like a claim, so the keeper's last 20 percent stays for refunds", async () => {
+    const w = v3World(purchase)
+    w.redis.strings.set(baseSpend, (CLAIM_CAP - PURCHASE_WORST + 1n).toString())
+    expect(await sendV3(w, purchase)).toMatchObject({ kind: 'refused', code: 'daily_cap', detail: expect.stringContaining('for a buyAndGift') })
+    w.receipt = () => ({ status: 'success', logs: v3Receipt(v3Calls.refund), l1Fee: 0n })
+    expect((await sendV3(w, v3Calls.refund)).kind).toBe('sent')
+    expect(w.sent.map((s) => s.functionName)).toEqual(['refund'])
+  })
+
+  it("both shares are reserved before the send, for the call's own payer, and settled to the real cost after the receipt", async () => {
+    const w = v3World(purchase)
+    const c = fakeCounters()
+    let atSend: unknown
+    w.beforeSend = () => {
+      atSend = Object.fromEntries(c.values)
+    }
+    expect((await sendV3(w, purchase, undefined, c.counters)).kind).toBe('sent')
+    expect(atSend).toEqual({ purchases: PURCHASE_WORST, [payerName]: PURCHASE_WORST })
+    expect(Object.fromEntries(c.values)).toEqual({ purchases: REAL_COST, [payerName]: REAL_COST })
+    expect(c.asked).toEqual([['2026-11-18', PAYER]])
+    expect(w.redis.strings.get(baseSpend)).toBe(REAL_COST.toString())
+  })
+
+  it.each([
+    ["the purchases' share", 'purchases', caps.purchases, 'for purchases'],
+    ["the payer's share", payerName, caps.payer, `for payer ${PAYER}`],
+  ])('over %s it is refused with nothing reserved or sent; exactly at it, it is sent', async (_, name, cap, label) => {
+    const w = v3World(purchase)
+    const c = fakeCounters({ [name]: cap - PURCHASE_WORST + 1n })
+    expect(await sendV3(w, purchase, undefined, c.counters)).toMatchObject({ kind: 'refused', code: 'daily_cap', detail: expect.stringContaining(label) })
+    expect([w.sent, w.redis.strings.has(baseSpend), c.values.get(name)]).toEqual([[], false, cap - PURCHASE_WORST + 1n])
+    const fits = fakeCounters({ [name]: cap - PURCHASE_WORST })
+    expect((await sendV3(v3World(purchase), purchase, undefined, fits.counters)).kind).toBe('sent')
+  })
+
+  it("a share passed once added, by another holder in between, gives back the day's reservation and every share added", async () => {
+    const w = v3World(purchase)
+    const c = fakeCounters()
+    c.hooks.beforeMove = (name) => {
+      if (name === payerName && (c.values.get(name) ?? 0n) === 0n) c.values.set(name, caps.payer)
+    }
+    expect(await sendV3(w, purchase, undefined, c.counters)).toMatchObject({ kind: 'refused', code: 'daily_cap', detail: expect.stringContaining(`for payer ${PAYER}`) })
+    expect(w.sent).toEqual([])
+    expect(Object.fromEntries(c.values)).toEqual({ purchases: 0n, [payerName]: caps.payer })
+    expect(w.redis.strings.get(baseSpend)).toBe('0')
+    expect(w.logs.map((l) => l.event)).toEqual(['relayer_spend_reserved', 'relayer_spend_returned'])
+  })
+
+  it('a share the store cannot read or add to sends nothing; an add that may have landed stays counted, the rest go back', async () => {
+    const w = v3World(purchase)
+    const c = fakeCounters()
+    c.failing.add('read purchases')
+    expect(await sendV3(w, purchase, undefined, c.counters)).toEqual({ kind: 'refused', code: 'store_unavailable', detail: 'purchases_spend' })
+    c.failing.clear()
+    c.failing.add(`move ${payerName}`)
+    expect(await sendV3(w, purchase, undefined, c.counters)).toEqual({ kind: 'refused', code: 'store_unavailable', detail: 'payer_spend' })
+    expect(w.sent).toEqual([])
+    expect([c.values.get('purchases'), w.redis.strings.get(baseSpend)]).toEqual([0n, '0'])
+    expect(w.logs.filter((l) => l.event === 'relayer_spend_not_counted')).toMatchObject([{ share: 'payer', costWei: PURCHASE_WORST.toString() }])
+  })
+
+  it("purchaseCapsFor: half the day's cap for purchases and a tenth of that for one payer, rounded down", () => {
+    expect([PURCHASE_CAP_PERCENT, PAYER_SHARE_DIVISOR]).toEqual([50n, 10n])
+    expect(purchaseCapsFor(1_999n)).toEqual({ purchases: 999n, payer: 99n })
+    expect(dayCapFor('buyAndGift', 1_000n)).toBe(800n)
   })
 })

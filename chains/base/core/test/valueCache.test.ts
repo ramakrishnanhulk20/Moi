@@ -9,6 +9,7 @@ import { base as baseChain } from 'viem/chains'
 import { describe, expect, it } from 'vitest'
 import { giftVaultAbi } from '../src/abi/giftVault.ts'
 import type { MainnetReader } from '../src/aero.ts'
+import { loadMainnetDeployment } from '../src/deployment.ts'
 import { SEPOLIA_TEST_TOKENS } from '../src/gateTokens.ts'
 import { runKeeper, type KeeperDeps } from '../src/keeper.ts'
 import { BASE_SEQUENCER_UPTIME_FEED } from '../src/price.ts'
@@ -20,6 +21,11 @@ import { GiftState, type Gift } from '../src/vault.ts'
 const MAINNET = 8453
 const SEPOLIA = 84532
 const vault: Address = '0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa'
+const mainnetRecord = loadMainnetDeployment()
+if (mainnetRecord === null) throw new Error('the Base mainnet vault record says the vault is not deployed')
+// The keeper's relayer signs only for a vault the registry lists on the chain it sends on, so each chain's cases
+// use that chain's own vault.
+const vaultFor = (chainId: number): Address => (chainId === MAINNET ? mainnetRecord.vault : vault)
 const GIFT_ID = 7n
 const DEPLOY = 1_000n
 const CREATED = 1_500n
@@ -29,7 +35,7 @@ const MAINNET_TIME = 1_799_999_000n
 const NVDA_USD8 = 16_000_000_000n
 const nvda = LAUNCH_STOCKS.find((s) => s.ticker === 'NVDA')?.token as Address
 const unlisted = getAddress('0x00000000000000000000000000000000000a11ce')
-const tagOf = (chainId: number) => `moi:t:{g:${chainId}:${vault.toLowerCase()}:${GIFT_ID}}`
+const tagOf = (chainId: number) => `moi:t:{g:${chainId}:${vaultFor(chainId).toLowerCase()}:${GIFT_ID}}`
 
 class FakeRedis {
   readonly strings = new Map<string, string>()
@@ -109,7 +115,7 @@ function depsOf(w: World): ValueCacheDeps {
     getContractEvents: async ({ fromBlock, toBlock }: { fromBlock: bigint; toBlock: bigint }) => {
       w.searches += 1
       return CREATED >= fromBlock && CREATED <= toBlock
-        ? [{ address: vault, args: { giftId: GIFT_ID }, blockNumber: CREATED, removed: false }]
+        ? [{ address: vaultFor(w.chainId), args: { giftId: GIFT_ID }, blockNumber: CREATED, removed: false }]
         : []
     },
   }
@@ -190,7 +196,7 @@ async function keeperRun(w: World) {
       l1Fee: 1_000n,
       logs: [
         {
-          address: vault,
+          address: vaultFor(MAINNET),
           topics: encodeEventTopics({ abi: giftVaultAbi, eventName: 'GiftRefunded', args: { giftId: GIFT_ID, sender } }),
           data: encodeAbiParameters([{ type: 'uint256' }, { type: 'uint32' }], [expired.amountPerSlot, expired.slots]),
           logIndex: 0,
@@ -210,7 +216,7 @@ async function keeperRun(w: World) {
   const deps = {
     networks: {
       [MAINNET]: {
-        vault,
+        vault: vaultFor(MAINNET),
         deployBlock: DEPLOY,
         client: giftChain,
         relayer: {
@@ -231,7 +237,7 @@ async function keeperRun(w: World) {
 
 const giftOf = (token: Address, amountPerSlot = 1_000_000n, slots = 1) => ({ token, amountPerSlot, slots })
 const value = (w: World, token: Address, amountPerSlot?: bigint) =>
-  cachedGiftValue(depsOf(w), giftOf(token, amountPerSlot), { chainId: w.chainId, vault, giftId: GIFT_ID })
+  cachedGiftValue(depsOf(w), giftOf(token, amountPerSlot), { chainId: w.chainId, vault: vaultFor(w.chainId), giftId: GIFT_ID })
 
 // The answer is dated 600 s before the creation block, so on 2 second blocks it falls in block CREATED - 300.
 const FEED_BLOCK = CREATED - 300n

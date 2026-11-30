@@ -9,6 +9,7 @@ import { base, baseSepolia } from 'viem/chains'
 import { describe, expect, it } from 'vitest'
 import { giftVaultAbi } from '../src/abi/giftVault.ts'
 import type { MainnetReader } from '../src/aero.ts'
+import { loadMainnetDeployment } from '../src/deployment.ts'
 import { SEPOLIA_TEST_TOKENS } from '../src/gateTokens.ts'
 import { KEEPER_MAX_VALUATIONS, runKeeper, type KeeperDeps, type KeeperLogLine } from '../src/keeper.ts'
 import { BASE_SEQUENCER_UPTIME_FEED } from '../src/price.ts'
@@ -19,6 +20,11 @@ import { GiftState, type Gift } from '../src/vault.ts'
 const SEPOLIA = 84532
 const MAINNET = 8453
 const vault: Address = '0x955859177B4Ef1229EB53Ad3D0398d3773eEA0fa'
+const mainnetRecord = loadMainnetDeployment()
+if (mainnetRecord === null) throw new Error('the Base mainnet vault record says the vault is not deployed')
+// The relayer signs only for a vault the registry lists on the chain it sends on, so each chain's cases use that
+// chain's own vault.
+const vaultFor = (chainId: number): Address => (chainId === MAINNET ? mainnetRecord.vault : vault)
 const sender: Address = getAddress('0x874068141B2EC5b49215ec532689fe10091DBdf2')
 const otherSender: Address = getAddress('0x000000000000000000000000000000000000beef')
 const otherVault: Address = getAddress('0x00000000000000000000000000000000000Fa017')
@@ -143,6 +149,7 @@ function world(gifts: Gift[], more: Partial<World> = {}): World {
 
 function depsOf(w: World): KeeperDeps {
   const giftAt = (id: bigint) => w.gifts[Number(id) - 1]
+  const at = vaultFor(w.chainId)
   const client = {
     chain: { id: w.chainId },
     getChainId: async () => w.rpcChainId ?? w.chainId,
@@ -157,7 +164,7 @@ function depsOf(w: World): KeeperDeps {
       w.logRanges.push([fromBlock, toBlock])
       w.valuationsByGift.set(args.giftId, (w.valuationsByGift.get(args.giftId) ?? 0) + 1)
       const block = createdAt(args.giftId)
-      return block >= fromBlock && block <= toBlock ? [{ address: vault, args: { giftId: args.giftId }, blockNumber: block, removed: false }] : []
+      return block >= fromBlock && block <= toBlock ? [{ address: at, args: { giftId: args.giftId }, blockNumber: block, removed: false }] : []
     },
     multicall: async ({ contracts }: { contracts: Array<{ args: [bigint] }> }) => {
       if (w.failMulticall === true) throw new Error('rpc down')
@@ -213,7 +220,7 @@ function depsOf(w: World): KeeperDeps {
         l1Fee: 1_000n,
         logs: [
           {
-            address: vault,
+            address: at,
             topics: encodeEventTopics({ abi: giftVaultAbi, eventName: 'GiftRefunded', args: { giftId: id, sender: refunded.sender } }),
             data: encodeAbiParameters([{ type: 'uint256' }, { type: 'uint32' }], [refunded.amountPerSlot, refunded.slots]),
             logIndex: 0,
@@ -237,7 +244,7 @@ function depsOf(w: World): KeeperDeps {
   return {
     networks: {
       [w.chainId]: {
-        vault,
+        vault: at,
         deployBlock: DEPLOY,
         client,
         relayer: {
@@ -417,7 +424,7 @@ describe('runKeeper: the floor, the below-floor set and the cursor', () => {
     expect(reports[0]?.skipped.filter((s) => s.reason === 'valuation_cap').map((s) => s.giftId)).toEqual([201n, 202n])
     for (let id = 1n; id <= 201n; id += 1n) expect(w.pricedAt.get(createdAt(id))).toBe(1)
     expect(w.sent.map((s) => s.args[0])).toEqual([202n])
-    const mainnetFloorKey = `${P}keeper:{v:${MAINNET}:${vault.toLowerCase()}}:below_floor`
+    const mainnetFloorKey = `${P}keeper:{v:${MAINNET}:${vaultFor(MAINNET).toLowerCase()}}:below_floor`
     expect(w.redis.sets.get(mainnetFloorKey)?.size).toBe(201)
     expect(w.logs.find((l) => l.event === 'keeper_skipped' && l.giftId === '1')).toMatchObject({ reason: 'price_refused', detail: 'stale' })
   })
