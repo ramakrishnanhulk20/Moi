@@ -5,6 +5,8 @@ description: A command-line tool that lets a Binance agent wallet buy a BNB Chai
 
 The sender agent is a small command-line program. It drives the Binance Agentic Wallet, a wallet that an agent can use under limits you set in the Binance app, to buy a stock on BNB Chain, lock it in Moi's vault as a gift, and save the link in a file. It works on BNB Chain only. It is `@moi/agent` in `chains/bnb/agent`, and you run it from the project's root folder as `npm run moi -- <command>`.
 
+The agent makes gifts in Moi's first BNB Chain vault; the website sends new gifts to the new vault. The agent buys the stock into its own wallet first and then locks it, the way the first vault works, so none of the new vault's purchase checks or its private send apply to it. Its gifts open, and come back, by the first vault's rules on the [BNB Chain](/docs/bnb-chain) page.
+
 ## Before you start
 
 1. Install Binance's wallet tool, called `baw`, with the exact line the agent prints when it is missing:
@@ -23,7 +25,7 @@ The sender agent is a small command-line program. It drives the Binance Agentic 
    BSC_RPC_URL=
    ```
 
-   `MOI_VAULT_ADDRESS` is the vault. `MOI_SERVER_ORIGIN` is the site the agent reads a stock's price from, for a gift of stock you already hold. `MOI_PUBLIC_ORIGIN` is the address written into gift links. Both origins must be `https`, or `http://localhost`, with no path. The agent reads only these settings from the file and does not copy them into the environment that `baw` inherits, so no key in that file ever reaches Binance's program.
+   `MOI_VAULT_ADDRESS` is the first BNB Chain vault. `MOI_SERVER_ORIGIN` is the site the agent reads a stock's price from, for a gift of stock you already hold. `MOI_PUBLIC_ORIGIN` is the address written into gift links. Both origins must be `https`, or `http://localhost`, with no path. The agent reads only these settings from the file and does not copy them into the environment that `baw` inherits, so no key in that file ever reaches Binance's program.
 
 4. Run `npm run moi -- signin`. It prints a pairing code and a link. Scan the code with the Binance app, check that the code matches, and approve. The agent waits up to 5 minutes.
 
@@ -72,7 +74,7 @@ There is no payment step. Moi charges no fee on BNB Chain, so the old `wrap` com
 
 - The link goes into `gifts/gift-<id>.txt` in the folder where you typed the command. The folder is created readable only by you, where the system allows it. A file is never overwritten: a name clash gives `gift-<id>-2.txt`, and so on.
 - While the Binance app holds the gift for your approval, the key waits in `gifts/pending-<claim key address>.txt`. After you approve the gift there, run `npm run moi -- status` and the agent checks the chain and writes the link file.
-- The link has the first form, `https://your-moi-site/g/<number>#<64 characters>`. That form keeps opening for ever, next to the newer `/g/bnb/<number>#<key>` form.
+- The link has the first form, `https://your-moi-site/g/<number>#<64 characters>`. That form keeps opening for ever, next to the newer forms that name the chain, and for the new vaults the vault too.
 
 ## What the agent will not do
 

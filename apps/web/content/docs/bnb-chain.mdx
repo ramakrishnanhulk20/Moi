@@ -1,68 +1,86 @@
 ---
 title: BNB Chain
-description: "How Moi works on BNB Chain: the vault, the nine stocks, how a purchase is protected, one confirmation or several, and how a gift comes back."
+description: "How Moi works on BNB Chain: the new vault and the first one, the stocks, how a purchase is checked and sent privately, who may open a gift, and how a gift comes back."
 ---
 
 BNB Chain is one of the two chains Moi runs on, next to [Base](/docs/base). This page covers what is true on BNB Chain only. What is true on both is in [How a gift works](/docs/how-a-gift-works).
 
-## The chain and the vault
+## The chain and the vaults
 
 - BNB Smart Chain main network, chain id 56. Network fees are paid in BNB. Transactions are listed on [bscscan.com](https://bscscan.com).
-- The vault is at `0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C`. Its source is verified on Sourcify, an open registry of contract source, as an exact match: [see it](https://repo.sourcify.dev/56/0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C).
-- The vault cannot be upgraded, and its owner cannot give up ownership. The owner can list or delist stocks, change the relayer address that is allowed to send claims, pause the vault and send out tokens held above what open gifts owe. The owner cannot move shares that a gift owes.
-- There is no gift wrap fee. Moi once asked five cents when a gift was made. That is gone: a gift opens without it, and the old address for it answers that the fee is retired.
+- New gifts go into `BStockGiftVault` at `0x550B6Daa1559D044440dCb64403047698B7fDB37`. It was deployed on 28 November 2026 at block 136219175, its source is an exact match on Sourcify, an open registry of contract source ([see it](https://repo.sourcify.dev/56/0x550B6Daa1559D044440dCb64403047698B7fDB37)), and it has held real gifts since 30 November 2026.
+- The new vault cannot be upgraded. Its owner, `0x96E854aBDdc5C618ca843956d1303017b586aB75`, can list or delist stocks, pause new gifts and purchases, stop the approver, schedule a new approver, which takes effect only 48 hours later, and send out tokens held above what open gifts owe. The owner cannot move shares that a gift owes. Ownership moves in two steps and cannot be given up.
+- Its approver, the key whose signature every purchase and every opening needs, is `0x0e07D888f6D2F7fF69c68282b3202EAfC707A39a`.
+- The vault takes no gift that would expire after 30 June 2027, 23:59:59 UTC.
+- Gifts made before 30 November 2026 stay in the first BNB Chain vault, `0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C`, also an exact match on [Sourcify](https://repo.sourcify.dev/56/0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C). It keeps serving them, and it has no end date. The [sender agent](/docs/sender-agent) makes its gifts in that first vault. The website sends new gifts to the new vault.
+- There is no gift wrap fee. Moi once asked five cents when a gift was made in the first vault. That is gone, and the old address for it answers that the fee is retired.
 
 Every address is in [Contracts and addresses](/docs/contracts).
 
 ## The stocks
 
-BNB Chain's stock tokens are called bStocks. There are nine: AAPLB, NVDAB, TSLAB, MSFTB, AMZNB, GOOGLB, METAB, SPYB and QQQB. The list is whatever the vault holds as listed, read from the chain, and a price or an API answer cannot add a stock to it.
+BNB Chain's stock tokens are called bStocks. The new vault lists nine: AAPLB, NVDAB, TSLAB, MSFTB, AMZNB, GOOGLB, METAB, SPYB and QQQB. Only a token with the bStock code, whose fingerprint is fixed in the vault at deployment, can be listed at all.
+
+Moi buys seven of them: AAPLB, NVDAB, TSLAB, MSFTB, AMZNB, GOOGLB and METAB. SPYB and QQQB are listed but not sold, because Moi has no second price to check Binance's against for them yet. The send page leaves them off its list and says "SPYB and QQQB are not on this list yet: Moi buys a stock only when it has a second price to check Binance against."
 
 A bStock counts 18 decimal places and carries a multiplier, a number that moves when the issuer records a dividend. A token can stand for slightly more than one share. The page works out the share count as the token amount times the multiplier, and shows shares, not raw tokens. The price on the send page is the price of one share: Binance's price for one token divided by that multiplier. A stock Binance has no price for shows "No price right now" and cannot be picked.
 
-The issuer can change a token's rules. It can pause a token or block an address, the vault included. The vault asks the stock's own compliance contract about the gift's original sender each time it releases a gift. If that check fails, the opening is refused, the gift stays open, and the link keeps working until the gift runs out.
+The issuer can change a token's rules. It can pause a token or block an address, the vault included. The vault asks the stock's own compliance contract about the gift's sender each time it releases a gift, and refuses to pay out if the token says no. Moi's server also watches each bStock and puts purchases and openings in it on hold when its rules change.
 
-## Sending
+## How a purchase is checked
 
-A gift on BNB Chain is for one friend and costs from $1 to $100. There are no drops. You pay in USDT, and the send page offers waits of 1, 7, 30 and 90 days, while the vault allows anything from 1 hour to 90 days. A note can be up to 481 bytes of text and is always sealed.
+The new vault buys the stock itself with the payer's USDT, in the same call that records the gift. It buys through Binance's trading contract, the only contract the vault will hand trading instructions to. That contract's source is not published, so the vault treats it as hostile: the purchase goes through only if the vault's USDT ends where it began, at least the minimum of the gift's stock arrived, and no other token that open gifts are owed went down.
 
-### How the purchase is protected
+Before Moi signs its OK, its server checks the route:
 
-Moi's server asks Binance's Web3 API for the price, a swap quote and a trial run of the swap. The swap itself is made by your wallet, on the one trading router whose address is pinned in Moi's code. A change of router fails closed until a person updates it.
+- Binance's Web3 API builds the route bytes for the vault. Moi decodes every byte, and anything it cannot name is refused.
+- A route through a Topaz CL pool is taken only when the pool comes from Topaz CL's pinned pool factory.
+- A route that relies on a trading desk's signed quote is refused.
+- Moi tries the whole purchase out before it signs.
+- Binance's price must be within 5 percent of Chainlink's price for the same stock, read on Base.
+- The purchase must deliver at least 99 percent of Moi's quote.
 
-- Approvals are for the exact amount, never unlimited.
-- The swap's minimum out is 99 percent of the expected amount.
-- A purchase with no reference price is refused, and so is one priced more than 2 percent above Binance's reference price.
-- The trial run of the swap must show your wallet paying exactly the amount in USDT, gaining at least the minimum of the stock, losing no other token, and no allowance of yours going up. Moi hands out no swap that fails it.
-- After the swap, the page reads what actually arrived. If it is below the minimum, the page stops before locking anything, and the stock stays in your wallet.
-- In separate steps, every transaction your wallet sends is read back from the chain and must match what Moi built. After a batch, the page shows the link only once the chain shows the gift, made from your wallet, in this stock, under this key, for exactly the amount the page set.
+Everything the purchase buys goes into the gift. Unspent USDT goes straight back to the payer, and on a drop a tiny remainder that does not split evenly goes back too.
 
-### One confirmation, or several
+## BNB purchases are sent privately
 
-The page asks your wallet what it can do. A wallet that reports it can send several calls as one all-or-nothing batch, which MetaMask and OKX Wallet do, gets one confirmation. The USDT approval, the swap, the vault approval and the gift go together, and the page runs the whole batch once as a trial on a BNB Chain node before your wallet opens. If the node cannot run it or the trial does not show what it should, the page uses separate steps instead.
+Every BNB Chain purchase is sent by Moi through 48 Club's privacy RPC, never through the public queue of waiting transactions. A purchase waiting in public can be seen by trading bots, which buy just before it and sell just after it at the buyer's cost. A private send gives them nothing to see. Moi checks the endpoint is 48 Club's before every send and refuses to send a purchase any other way.
 
-Your wallet may first ask to upgrade the account to a smart account. That request comes from the wallet and not from Moi.
+So your wallet never sends the purchase. It asks you up to three times:
 
-A batch gift holds the guaranteed minimum, which is the quote less 1 percent. Anything the purchase brings above that stays in your wallet. The page uses separate steps, with a confirmation for each, when your wallet does not report that it can batch, or when you already hold some of that stock. In separate steps the gift holds everything the purchase delivered.
+1. An exact approval that lets Permit2, a payment contract many apps use, spend this gift's USDT. It costs a tiny BNB fee, well under a cent, and is skipped when Permit2 already may.
+2. A free signature that proves the wallet is yours.
+3. A free signature for the payment, for exactly the gift's amount.
 
-On BNB Chain the vault approval is rounded up to 4 decimal places so that the figure your wallet shows is the whole figure. The extra is at most 0.0001 of a token, and the vault pulls only the exact gift amount.
+Moi then sends the purchase and pays its fee. Moi charges nothing for it.
 
 ## Opening
 
-The friend signs in with an email or Google through Privy, which makes the wallet, and presses **Open my gift**. The vault accepts a claim only from the relayer address its owner set, and only with a signature made by the gift's key that names the friend's wallet. Moi's relayer pays the fee. Moi's server checks the place the request comes from and that the declaration was ticked. It refuses a wallet that is a contract, though a wallet with an EIP-7702 delegation counts as plain, and it refuses a claim made within 60 seconds of the gift running out. A gift opens strictly before it runs out and can be taken back at that same second or after, so the two never overlap.
-
-Moi limits what it spends on fees. One sending wallet's gifts can use at most a tenth of the relayer's daily limit, which is about 21 openings a day at today's fees. A gift whose last three claims failed on the chain is not tried again.
+The friend signs in with an email or Google through Privy, which makes the wallet, ticks the declaration and presses **Open my gift**. Moi's server checks the place the request comes from, the declaration, the sign-in, that the wallet is the friend's own, the gift's value when it was made, and that this person has not opened this gift before. One person can open a drop once. It then signs a short approval, and Moi's relayer sends the claim and pays the fee, within a daily limit of 0.01 BNB by default.
 
 The BNB Chain declaration, ticked on the send page and on the open page, is:
 
-> I am not a resident of, or located in, the United States or its territories, Canada, the Netherlands, the United Kingdom, Japan, Iran, Cuba, North Korea, or Crimea, Sevastopol, Donetsk or Luhansk in Ukraine, and I am not claiming or sending on behalf of anyone who is.
+> I am not a resident of, or located in, the United States or its territories, the United Kingdom, Canada, Australia, Singapore, the Netherlands, Japan, Iran, Cuba, North Korea, Syria, or Crimea, Sevastopol, Donetsk or Luhansk in Ukraine, or any other place under comprehensive US sanctions, and I am not claiming or sending on behalf of anyone who is.
 
-Moi's server on BNB Chain refuses these places: the United States, Guam, the Northern Mariana Islands, Puerto Rico, the US Virgin Islands, American Samoa and the US Minor Outlying Islands, Canada, the Netherlands, Iran, Cuba, North Korea, the United Kingdom, Japan, and the Ukrainian regions of Crimea, Sevastopol, Donetsk and Luhansk. A request with no country, or Ukraine with no region, is refused too. Japan is on the list because the issuer's exemption for it needs a Binance login that Moi does not have. A VPN can get past a location rule, and the tick is not an identity check.
+Moi's server refuses the places it names: the United States, Puerto Rico, Guam, the US Virgin Islands, American Samoa, the Northern Mariana Islands and the US Minor Outlying Islands, the United Kingdom, Canada, Australia, Singapore, Cuba, Iran, North Korea, Syria, the Netherlands and Japan, and the Ukrainian regions of Crimea, Sevastopol, Donetsk and Luhansk. A request with no country, or Ukraine with no region, is refused too. Japan is on the list because the issuer's exemption for it needs a Binance login that Moi does not have. A VPN can get past a location rule, and the tick is not an identity check.
 
-## Taking a gift back
+## Taking a gift back on BNB Chain
 
-BNB Chain's vault has one way back: `refund`. It works only once the gift has run out, any wallet can send it, and the shares always go to the sender stored in the gift. There is no early cancel and no hand back, and nothing sends the shares back by itself. The send page, the link card and [Your gifts](/docs/your-gifts) say "you can take it back" and never "it comes back by itself". The vault pays a refund even while paused. If the issuer has blocked the sender, the token refuses the return until the block is lifted.
+In the new vault, a gift comes back the same ways as on Base:
+
+- The sender's wallet can take back a gift to one friend at any time before it runs out, with no key.
+- Whoever holds the link can hand a gift to one friend back to its sender. Moi sends that hand-back and pays its fee when the gift was worth at least 50 cents a person.
+- A drop's sender can close it at any time.
+- After a gift runs out, any wallet can return it to the sender, and Moi's daily job at 03:10 UTC does it on its own for gifts worth at least 50 cents a person, up to 20 a run.
+
+These calls work while the vault is paused and while the approver is stopped, and the shares always go to the sender. If the issuer has blocked the sender, the token refuses the return until the block is lifted.
+
+The first vault has one way back: `refund`. It works only once the gift has run out, any wallet can send it, and the shares always go to the sender stored in the gift. Nothing sends those shares back by itself, so [Your gifts](/docs/your-gifts) says "you can take it back" for such a gift and never "it comes back by itself".
+
+## The first vault
+
+Gifts in the first vault were made differently: the sender's wallet bought the stock on Binance's trading router and then locked it in the vault, one friend per gift, from $1 to $100. That vault accepts a claim only from the relayer address its owner set, with a signature made by the gift's key and no approval from Moi. Moi's server for it checks the place and the declaration, refuses a wallet that is a contract, and refuses a claim within 60 seconds of the gift running out. One sending wallet's gifts can use at most a tenth of that relayer's daily limit. Its own declaration leaves out Australia, Singapore and Syria.
 
 ## Links
 
-New gifts use `/g/bnb/<number>#<key>`, where the key is 43 characters. The first links Moi made on BNB Chain, `/g/<number>#<64 characters>`, keep opening for ever, and the [sender agent](/docs/sender-agent) still writes that older form.
+A new gift's link is `/g/bnb/<vault>/<number>#<key>`, where the key is 43 characters. Links to gifts in the first vault, `/g/bnb/<number>#<key>` and the first form `/g/<number>#<64 characters>`, keep opening for ever, and the [sender agent](/docs/sender-agent) still writes that first form.

@@ -1,5 +1,7 @@
 # Moi architecture
 
+This describes the first Base vault, which serves gifts made before 30 November 2026. New gifts: [chains/vault-core/ARCHITECTURE.md](../vault-core/ARCHITECTURE.md).
+
 This is how Moi is put together, and the exact interface the web app is built against. The backend described here is built, tested and live on Base mainnet and Base Sepolia, and the web app in `apps/web` is built against it. The few items not built yet are marked "to be built" or "not built yet".
 
 ## 1. What Moi is
@@ -35,7 +37,7 @@ flowchart LR
     stamp["Coinbase country stamp"]
   end
 
-  subgraph onbase["Base: Sepolia today, mainnet at launch"]
+  subgraph onbase["Base mainnet and Base Sepolia"]
     vault["GiftVault"]
     tokens["Stock tokens (B20)<br/>and Policy Registry"]
   end
@@ -463,7 +465,7 @@ Every code is lowercase words joined by `_`, with at most one `:` before a sub-c
 
 The note functions run in the browser and call no route. `sealNote` and `publicNote` answer `{ ok: true, note }` or `{ ok: false, reason: 'too_long' or 'bad_characters' }`; a sealed note holds up to 481 bytes of UTF-8 text and a public one 511. `openNote` answers `none`, `text`, `locked` (sealed, and no key given) or `unreadable`.
 
-Three codes to know. `prepareGift` answers `vault_not_deployed` on Base mainnet until the mainnet vault exists, after running every other check. `handleClaimRequest` answers `price_unavailable` for a gift id that does not exist. `gas_not_sponsored` means we do not pay gas for this gift: its slot was worth less than $0.50 when it was created, or, for a decline, it cannot be priced. The person's own wallet can still send the call.
+Three codes to know. `prepareGift` answers `vault_not_deployed` when there is no Base mainnet deploy record, after running every other check. The first mainnet vault has been deployed since 25 November 2026, so it no longer does. `handleClaimRequest` answers `price_unavailable` for a gift id that does not exist. `gas_not_sponsored` means we do not pay gas for this gift: its slot was worth less than $0.50 when it was created, or, for a decline, it cannot be priced. The person's own wallet can still send the call.
 
 ### 5.5 Reads the app makes from the chain
 
@@ -476,8 +478,8 @@ The app reads these directly over the network's RPC, with `giftVaultAbi`:
 
 ### 5.6 Writes the user's own wallet makes
 
-- Send: the four calls from `prepareGift`, in order and exactly as handed over, `to`, `data` and `gas` unchanged: USDC approve to Aero's router, the swap, the stock approval to the vault for exactly `total`, then `createGift`. A smart wallet sends all four as one atomic batch. A plain wallet sends four transactions; see the rule on re-running `prepareGift` below.
-- Wallet-path claim: `claim(giftId, recipient, keySignature, deadline, approval)` from the receiver's own wallet, with the `approval` and `deadline` that `handleClaimRequest` returned, sent at once. An approval lives 300 seconds. One left to lapse costs that person a 15-minute wait on that gift, and a second lapse ends their approvals on it. Coinbase's gas sponsor is not wired in yet, so for now this wallet pays its own gas.
+- Send: the four calls from `prepareGift`, in order and exactly as handed over, `to`, `data` and `gas` unchanged: USDC approve to Aero's router, the swap, the stock approval to the vault for exactly `total`, then `createGift`. A smart wallet sends all four as one atomic batch. A plain wallet sends four transactions; see the rule on re-running `prepareGift` below. Since 30 November 2026 the send page makes new gifts in the new vault, and sends these calls only to finish a gift a browser started in this one.
+- Wallet-path claim: `claim(giftId, recipient, keySignature, deadline, approval)` from the receiver's own wallet, with the `approval` and `deadline` that `handleClaimRequest` returned, sent at once. An approval lives 300 seconds. One left to lapse costs that person a 15-minute wait on that gift, and a second lapse ends their approvals on it. No gas sponsor pays for this path, because C26 was dropped on 23 November 2026, so this wallet pays its own gas.
 - Self-sent decline: `decline(giftId, keySignature)` from any wallet, with the claim key's signature over `Decline(giftId)`. This is the way out when the decline route answers `gas_not_sponsored`. It works while the vault is paused.
 - Close and refund: `close(giftId)` from the drop's sender; `refund(giftId)` from anyone once the gift has expired.
 - Every call the app builds itself ends with Moi's Builder Code: `withBuilderCode(data)` from `chains/base/core/src/builderCode.ts`. The calls from `prepareGift` already carry it.
@@ -500,11 +502,11 @@ The app reads these directly over the network's RPC, with `giftVaultAbi`:
 
 | Route | Method | Calls | Notes |
 |---|---|---|---|
-| `/api/base/send` | POST | `prepareGift` | Base mainnet only, until a testnet send path is added |
-| `/api/base/claim` | POST | `handleClaimRequest` | a relayed claim waits for its receipt, up to two minutes |
-| `/api/base/wallet-challenge` | POST | `handleWalletChallengeRequest` | |
-| `/api/base/decline` | POST | `handleDeclineRequest` | |
-| `/api/base/keeper` | GET | `runKeeper`, once per served network | only with `Authorization: Bearer <CRON_SECRET>`; Vercel's daily schedule in `apps/web/vercel.json` sends it, everyone else gets 401 before anything is built |
+| `/api/base/send` | POST | `prepareGift` | Base mainnet only. Since 30 November 2026 the send page calls it only to finish a gift a browser started in this vault |
+| `/api/base/claim` | POST | `handleClaimRequest` | a relayed claim waits for its receipt, up to two minutes. A body with a `vault` field goes to the new vault's gate instead |
+| `/api/base/wallet-challenge` | POST | `handleWalletChallengeRequest` | a body with a `vault` field goes to the new vault instead |
+| `/api/base/decline` | POST | `handleDeclineRequest` | a body with a `vault` field goes to the new vault instead |
+| `/api/base/keeper` | GET | `runKeeper`, once per served network, then the new vault's refund keeper and its purchase alarm | only with `Authorization: Bearer <CRON_SECRET>`; Vercel's daily schedule in `apps/web/vercel.json` sends it, everyone else gets 401 before anything is built |
 | `/api/base/stocks` | GET | `listStocks` in `chains/base/core/src/stockList.ts`, through `cachedStocks` in `apps/web/src/server/stocks.ts` | The ten launch stocks with their feed prices. One read is shared for 30 seconds, and it needs only `BASE_MAINNET_RPC` |
 | `/api/base/paymaster` | POST, GET | `answerPaymaster` and `answerSponsorStatus` in `apps/web/src/server/paymaster.ts` | Passes a Moi gift's sponsorship request to Coinbase's paymaster (rule C48), and tells the send page whether Moi will pay a passkey wallet's fee |
 
@@ -552,7 +554,7 @@ The rules are section C of [docs/security/threat-model.md](docs/security/threat-
 | C23 country stamp | stamp.ts `readCountryStamp`, `stampDecision` |
 | C24 value rules | value.ts `giftValue`, `capsDecision`; price.ts `judgeGiftPrice`, `readCreationPrice`; valueCache.ts `cachedGiftValue`; send.ts `judgeAtCreation`, `fitsWithHeadroom` |
 | C25 what an approval records | store.ts `recordApproval`, called from gate.ts |
-| C26 sponsored gas | Dropped on 23 November 2026 with the move to one sign-in. Our relayer pays for every claim and decline (C27), so no gas sponsor exists to check |
+| C26 sponsored gas | Dropped on 23 November 2026 with the move to one sign-in. Our relayer pays for every claim and decline (C27), so no claim or decline is gas-sponsored. Sender gifts from a Base passkey wallet are sponsored under C48 |
 | C27 relayer | relayer.ts `withRelayerLock`, `relayVaultCall`, `settleRelayerNonce`; gate.ts records before relaying |
 | C28 claimed from the event | relayer.ts `relayVaultCall`; gate.ts `markClaimed`; the claim page (rule 6 above) |
 | C29 rate limits | ratelimit.ts `checkLimits`, `LIMITS`; clientAddress.ts `clientAddressKeys`; the limit steps of gate.ts, decline.ts, walletChallenge.ts and send.ts |
@@ -560,14 +562,14 @@ The rules are section C of [docs/security/threat-model.md](docs/security/threat-
 | C31 the swap handed out | aero.ts pinned router, `verifyStock`, `failedPoolChecks`; quote.ts `quoteBuy`; send.ts `prepareGift`, `bundleGift` |
 | C32 upstream answers | stocks.ts `stockByToken`; chain.ts `assertChainId`; http.ts `boundedFetch` |
 | C33 proof page counts | `apps/web/src/server/proofCount.ts` `readProofCount`, `readProofDetails`; the proof page in `apps/web/src/components/proof` |
-| C34 break page | The break page (to be built) |
+| C34 break page | The break page, `apps/web/src/components/break` and `apps/web/src/lib/breakSim.ts`. Since 30 November 2026 it attacks a real open gift in each new vault rather than this one |
 | C35 to C37 and C39 the web app | `apps/web`, held to rules 1, 6, 7 and 8 above. C35: `src/proxy.ts`, `src/lib/giftPagePolicy.ts`, the headers in `next.config.ts`, `src/lib/claimKeyStore.ts`. C36: `tokenLabel` in `src/lib/giftView.ts`. C37: `bundleFault` in `src/lib/sendCheck.ts` and `runSend` in `src/lib/sendRun.ts`. C39: the terms paragraph in `src/components/claim/GiftPage.tsx` |
 | C38 sealed note | note.ts `sealNote`, `openNote`, `publicNote`, `cleanNoteText`: HKDF-SHA256 from the claim key, bound to the chain, vault and claim key address, then AES-256-GCM |
 | C40 figures | GiftVault `giftSharesPerSlot`; the app's formatters `sharesText` in `apps/web/src/lib/giftView.ts` and `sharesForUsdc` in `apps/web/src/lib/giftFigures.ts` |
 | C41 one parser per value | gate.ts `parseClaimRequest`; send.ts `parseRequest`; the request schemas in decline.ts and walletChallenge.ts; walletProof.ts parsers |
 | C42 separate keys | boot.ts `bootCheck`; env.ts loaders |
 | C43 Builder Code | builderCode.ts `withBuilderCode`; relayer.ts `makeRelayerWalletClient`; send.ts `giftCallData` |
-| C44 monitor | Not built yet: a launch item |
+| C44 monitor | Not built for this vault: the relayer float, sponsor spend, approver, store, RPC and domain are not watched yet. The new vault has a daily purchase alarm, `apps/web/src/server/escrow/purchaseAlarm.ts`, that catches purchases signed by a stolen approver key |
 | C45 after a Base upgrade | The live proofs, `npm run prove:*` in `chains/base/core` |
 | C46 token watch | tokenWatch.ts `checkToken`, `recordReview`; approver.ts `decideApproval`; send.ts `prepareGift` |
 | C47 sign-in domains | Privy app settings: at launch the app allows the production domain only; localhost is listed during the build and removed before going live |

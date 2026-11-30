@@ -3,7 +3,7 @@ title: How a gift works
 description: One gift followed from the sender's click to the friend's wallet, with what each part does and what never leaves your browser.
 ---
 
-A gift has three parts: a vault that holds the shares, a link that carries the key, and a friend who proves they hold the link. This page follows one gift through all three. It is the same on Base and BNB Chain, and it names the places where the chains differ.
+A gift has three parts: a vault that buys and holds the shares, a link that carries the key, and a friend who proves they hold the link. This page follows one gift made since 30 November 2026, when new gifts moved to Moi's new vaults. It is the same on Base and BNB Chain, and it names the places where the chains differ.
 
 ## The life of a gift
 
@@ -12,72 +12,103 @@ A gift has three parts: a vault that holds the shares, a link that carries the k
   participant S as Sender
   participant P as Moi page
   participant W as Sender wallet
-  participant C as Chain and vault
   participant M as Moi server
+  participant R as Moi relayer
+  participant V as New vault
   participant F as Friend
-  S->>P: Pick chain, stock, amount, note and wait
-  P->>P: Make a one-time gift key in the browser
+  S->>P: Pick chain, stock, amount, people, note and wait
+  P->>M: Ask the price, with no wallet
+  M-->>P: At least N shares a person
+  P->>P: Make a one-time gift key and save it in this browser
   Note over P: The private half of the key never leaves this browser
-  P->>M: Ask for a price and the purchase
-  M-->>P: A purchase that was priced and tried out
-  P->>S: Show the checked gift
-  S->>P: Press Send this gift
-  P->>W: Ask the wallet to sign the steps
-  W->>C: Buy the stock, allow the vault, lock the gift
-  C-->>P: The gift is in the vault
-  P->>S: Show the link with the key after the hash mark
+  P->>W: Ask for a free signature that proves the wallet
+  W-->>P: The wallet proof
+  P->>M: Ask for the order, with the proof
+  M->>M: Price again, check against Chainlink, sign the purchase OK
+  M-->>P: The order and the signed OK
+  P->>P: Check the order against what the sender chose
+  alt Base, the wallet pays its own fee
+    P->>W: Ask for the payment
+    W->>V: Pay and buy in one call
+  else Base or BNB Chain, Moi sends
+    P->>W: Ask for a free payment signature
+    W-->>P: The signed payment
+    P->>M: Hand over the signed purchase
+    M->>R: Send it, privately on BNB Chain
+    R->>V: Pay and buy in one call
+  end
+  V->>V: Buy the stock, check the minimum, record the gift
+  P->>V: Read the gift back, then show the link
   S->>F: Send the link
-  F->>P: Open the link
-  P->>C: Read the gift and check that the key fits
-  F->>P: Sign in with email or Google
-  F->>P: Tick the declaration and press Open my gift
+  F->>P: Open the link, sign in with email or Google
   P->>M: Claim request, signed with the gift key
-  M->>C: Moi relayer sends the claim and pays the fee
-  C-->>F: The shares arrive in the friend wallet
-  P->>C: Look for the opened event
-  P->>F: The page says it is yours`} />
+  M->>M: Check place, sign-in, value, one share a person
+  M->>R: Send the claim with the approval
+  R->>V: Claim
+  V-->>F: The shares arrive in the friend wallet
+  P->>V: Read the opened event, then say it is yours`} />
 
 ## Step by step
 
 1. The sender fills in the send page: chain, stock, amount, one friend or a group, an optional note and how long the gift waits.
-2. The page makes a fresh key in the sender's browser. Only the key's address goes on the chain. The key itself goes into the link after the `#` sign, the one part of a web address that a browser never sends to a server. The key also signs a short proof that ties it to the sender's wallet, so nobody else can register that key first.
-3. Moi's server prices the purchase and tries it out without spending anything. The page then checks what the server handed back against what the sender chose, and shows the wallet nothing that does not match.
-4. The sender's own wallet signs the steps: buy the stock, allow the vault to take it, and lock the gift. The wallet pays the network fee, the small charge a chain makes for each transaction, unless Moi pays it for a Base passkey wallet.
-5. The vault takes exactly the gift's amount of stock tokens and records the gift. A vault is a program on the chain that holds the shares and releases them by fixed rules.
-6. The page reads the gift back from the vault and only then shows the link. A sender who closes the tab before that still has the key, because the page saved it first.
-7. The friend opens the link. The page reads the gift from the chain and checks that the key fits it. It moves the key out of the address bar into the tab's own storage, and only then loads the sign-in window.
-8. The friend signs in with an email code or Google. Privy, the sign-in service Moi uses, makes the friend's wallet behind that sign-in. Moi does not hold its keys.
-9. The friend ticks the declaration and presses **Open my gift**. The browser signs a message with the gift key that names the friend's wallet. Nobody can steer the shares to another wallet, because the vault pays only the wallet that this signed message names.
-10. Moi's server checks the place the request comes from and that the declaration was ticked. On Base it also checks the sign-in and the limits and signs an approval. A relayer, a wallet Moi runs to send claims and pay their fee, then sends the claim. The friend pays nothing.
-11. The vault pays the shares to the friend's wallet. The page says "It's yours." only after it has read the vault's own record of that payment.
-12. If nobody opens the gift, the sender takes it back. The routes are on [Your gifts](/docs/your-gifts).
+2. As soon as the stock and the amount are set, Moi's server prices the gift, with no wallet, no signature and nothing saved. The page shows at least how many shares each person gets.
+3. When the sender presses Send, the page makes a fresh key in the sender's browser and saves it there before the wallet is asked for anything. Only the key's address goes on the chain. The key itself goes into the link after the `#` sign, the one part of a web address that a browser never sends to a server. The key also signs a short proof that ties it to the sender's wallet, so nobody else can use that key first.
+4. The wallet signs a free message that proves it is the sender's. Moi's server then prices the purchase again at one block, checks that price against a second source, and signs its OK for exactly this purchase: this payer, these terms, this amount, this minimum, this route and a deadline five minutes out. Moi logs every OK before it leaves the server.
+5. The page checks the order against what the sender chose and shows the wallet nothing that does not match.
+6. The payment goes to the vault. On Base the wallet either pays and sends the purchase itself, or signs a free USDC payment that Moi's relayer, a wallet Moi runs to send transactions and pay their fee, sends for it. On BNB Chain the wallet always signs a free Permit2 payment and Moi's relayer sends the purchase privately.
+7. In that one call the vault takes the payment, buys the stock, checks it received at least the minimum, and records the gift. A vault is a program on the chain that holds the shares and releases them by fixed rules. Unspent dollars go back to the sender, and so does a tiny remainder of a drop that does not split evenly. If any check fails, nothing moves.
+8. The page reads the gift back from the vault and only then shows the link.
+9. The friend opens the link. The page reads the gift from the chain and checks that the key fits it. It moves the key out of the address bar into the tab's own storage, and only then loads the sign-in window.
+10. The friend signs in with an email code or Google. Privy, the sign-in service Moi uses, makes the friend's wallet behind that sign-in. Moi does not hold its keys.
+11. The friend ticks the declaration and presses **Open my gift**. The browser signs a message with the gift key that names the friend's wallet. Nobody can steer the shares to another wallet, because the vault pays only the wallet that this signed message names.
+12. Moi's server checks the place the request comes from, the declaration, the sign-in, that the wallet is the friend's own, the gift's value when it was made, and that this person has not opened this gift before. It then signs a short approval, good for five minutes, and Moi's relayer sends the claim. The friend pays nothing.
+13. The vault pays the shares to the friend's wallet. The page says "It's yours." only after it has read the vault's own record of that payment.
+14. If nobody opens the gift, the sender can take it back. The ways are on [Your gifts](/docs/your-gifts).
+
+## How a purchase works now
+
+The new vaults buy the stock themselves, in the same call that makes the gift. The stock never sits in the sender's wallet halfway, and everything the purchase buys goes into the gift.
+
+- On Base the vault swaps the payer's USDC on Aero, through the router fixed in the vault's code, in the one pool its owner listed for that stock. That pool is part of what Moi signs, so an OK for one pool cannot pay for a trade in another. The purchase must deliver at least 99 percent of Moi's quote, may not move the price more than 2 percent, and the quote must sit within 5 percent of a Chainlink price that is fresh within 24 hours, or within 96 hours across a closed market.
+- On BNB Chain the vault buys through Binance's trading contract with route bytes Binance built. Moi decodes every byte, checks it and tries the purchase out before it signs. A route through Topaz CL pools is taken only from Topaz CL's pinned pool factory, and a route that relies on a trading desk's signed quote is refused. Binance's price must sit within 5 percent of Chainlink's. Every BNB purchase is sent privately by Moi through 48 Club, never through the public queue where trading bots could trade around it.
+- On both chains the purchase refuses to buy less than 99 percent of Moi's price at the moment you press Send. The page shows "at least" a figure set at 98 percent, so a small move never breaks what you agreed to. If the price falls further, the page prices the gift again and says so before anything is bought.
+
+## Which stocks Moi buys
+
+On Base, Moi buys the ten stocks the vault lists: AAPL, AMZN, GOOGL, META, MSFT, MSTR, NVDA, SNDK, SPCX and TSLA. Each has a Chainlink price feed.
+
+On BNB Chain, Moi buys seven of the nine bStocks the vault lists: AAPLB, NVDAB, TSLAB, MSFTB, AMZNB, GOOGLB and METAB. SPYB and QQQB are listed in the vault but not sold, because they have no second price to check Binance against yet. The send page says so under the list.
 
 ## Who sees what
 
 - The key is made in the sender's browser and travels only inside the link. Moi's server never sees it. Only signatures made with it reach the server.
-- Moi's server sees the gift's terms, the sender's and friend's wallet addresses, and on Base the friend's sign-in proof. It stores a keyed hash of the sign-in account, never a plain email address.
+- Moi's server sees the gift's terms, the sender's and friend's wallet addresses, and the friend's sign-in proof. It stores a keyed hash of the sign-in account, never a plain email address.
 - The vault holds the shares until they are opened or taken back, and anyone can read what it holds.
-- Moi never holds the money in a gift. The sender's wallet pays for the purchase and the shares go from it into the vault.
+- Moi never holds the money in a gift. The payment goes from the sender's wallet into the vault, which spends it on the stock in the same call.
 
 ## Where the chains differ
 
 | | Base | BNB Chain |
 |---|---|---|
 | The sender pays in | USDC | USDT |
-| What the server hands the wallet | Four checked calls: allow USDC, buy, allow the vault, create the gift | A checked purchase. The page builds the two vault steps itself |
-| Who may send a claim | Anyone with both signatures. Moi's relayer does it | Only the relayer address the vault's owner set |
-| What a claim needs | The gift key's signature and an approval signed by Moi's server | The gift key's signature |
-| Taking a gift back | Before it runs out for one friend or a drop, and after it runs out for any gift | After it runs out |
-| Groups | A drop for 2 to 500 people | One friend only |
+| Where the vault buys | Aero, in the one pool listed for the stock | Binance's trading contract, on a route Moi decoded and checked |
+| The second price | Chainlink, against Aero's quote | Chainlink, against Binance's quote |
+| Who sends the purchase | The wallet, or Moi's relayer for a signed USDC payment | Always Moi's relayer, privately through 48 Club |
+| The payment signature | USDC's own signed transfer | Permit2, for exactly the gift's USDT |
+| What a claim needs | The gift key's signature and Moi's approval | The gift key's signature and Moi's approval |
+| Taking a gift back | Before it runs out, and after | Before it runs out, and after |
+| Groups | A drop for 2 to 500 people | A drop for 2 to 500 people |
 
 The detail for each chain is on its own page: [Base](/docs/base) and [BNB Chain](/docs/bnb-chain).
 
+Gifts made before 30 November 2026 stay in Moi's first vaults, which worked differently: the sender's wallet bought the stock first and then locked it, and the first BNB Chain vault took no drops, no approval and no early take-back. Those vaults keep serving their gifts.
+
 ## The link in one picture
 
-A link has three parts: the address of Moi's site, the chain and the gift's number, and the key.
+A new link has four parts: the address of Moi's site, the chain, the vault and the gift's number, and the key.
 
 ```text
-https://your-moi-site/g/base/42#<43 characters>
+https://your-moi-site/g/base/0x469cb767C7D82Bd464e44ab65E1B315Bd3bBE265/42#<43 characters>
 ```
 
-The first two parts are public. The third, after the `#`, is the key. Moi's server never sees it, because a browser keeps that part to itself. Whoever holds the whole link can open the gift, so a link is like cash in an envelope.
+The first parts are public. The last, after the `#`, is the key. Moi's server never sees it, because a browser keeps that part to itself. Whoever holds the whole link can open the gift, so a link is like cash in an envelope.

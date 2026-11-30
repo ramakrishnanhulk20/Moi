@@ -3,21 +3,22 @@ title: Security
 description: What Moi's vaults and server protect, how a gift's key is kept, and the threats Moi does not defend against, in plain words.
 ---
 
-Moi's vaults hold other people's shares for up to 90 days. This page says what protects them, how a gift's key is kept, and what is not protected. It is written from the code as it is today. The full rules, with a code reference for each, are in each chain's threat model in the project's repository: `chains/base/docs/security/threat-model.md` and `chains/bnb/docs/security/threat-model.md`.
+Moi's vaults hold other people's shares for up to 90 days. This page says what protects them, how a gift's key is kept, and what is not protected. It is written from the code as it is today. Since 30 November 2026 new gifts go into the new vaults, whose full rules, with a code reference for each, are in `chains/vault-core/docs/security/threat-model.md` in the project's repository. The first vaults, which keep serving older gifts, have their own: `chains/base/docs/security/threat-model.md` and `chains/bnb/docs/security/threat-model.md`.
 
 ## What the vault promises
 
 The vault is the contract that holds the shares. Each of these is enforced by the contract itself, so none depends on Moi behaving.
 
 - A gift pays out once, to the person who opens it or back to its sender, and nowhere else. Not even the owner can move shares that a gift owes, and the owner cannot give up ownership. The contract cannot be upgraded.
-- Opening needs the gift's key. A claim names a wallet and carries a signature made by the gift's key, and the vault pays only that wallet. On Base it also needs an approval signed by Moi's server, which is good for a few minutes and no more than ten. On BNB Chain only one relayer address, set by the owner, may send a claim.
+- Opening needs the gift's key. A claim names a wallet and carries a signature made by the gift's key, and the vault pays only that wallet. In the new vaults and the first Base vault it also needs an approval signed by Moi's approver, which is good for a few minutes and no more than ten. In the new vaults that approval names the vault's approval epoch, a counter that moves whenever the approver is stopped or changed, so an older approval can never be used again. In the first BNB Chain vault only one relayer address, set by the owner, may send a claim.
+- A purchase in a new vault needs Moi's signed OK for exactly that payer, those terms, that amount, that minimum, that route and that deadline. The vault measures the stock that arrived and refuses less than the minimum, and its pay-in coin must end where it began, so no other gift's money can be spent.
 - The vault records what it actually received, and keeps a running total of what its open gifts owe in each token.
-- A gift can be opened only before it runs out, and taken back only at or after that moment.
+- A gift can be opened only before it runs out. A refund by any wallet starts at that moment.
 - Nobody can copy a sender's gift creation to use up the gift's key. The key signs a short proof that names the sender.
 - The vault asks the stock's own rules whether the original sender is still allowed, and refuses to pay out if the token says no.
-- Taking a gift back never needs Moi. It works from the chain alone, even while the vault is paused, and the shares only ever go to the sender.
+- Taking a gift back never needs Moi. It works from the chain alone, even while the vault is paused or the approver is stopped, and the shares only ever go to the sender.
 
-You can watch the vault refuse a claim yourself on [Try to break it](/break).
+You can watch the new vaults refuse attacks yourself on [Try to break it](/break). It runs four attacks on each chain against a real open gift in the new vault, simulated with the vault's own code and storage: a claim to a sanctioned recipient, a claim after the gift ran out, a take-back from a stranger's wallet and a hand-back signed with the wrong key. The vault refuses each one. The page also shows the real hand-backs of 30 November 2026.
 
 ## What Moi's server adds
 
@@ -27,8 +28,34 @@ The server is the part that can fail, so it is built to refuse when anything is 
 - It counts how often an address calls it, using the address the hosting platform reports and never a header the caller can set. The country comes the same way.
 - It refuses the places each chain lists, and it asks you to declare that you are not in one. The lists are on the [Base](/docs/base) and [BNB Chain](/docs/bnb-chain) pages. A VPN can beat a location rule, and the declaration is not an identity check.
 - On Base it stores a keyed hash of a sign-in account and never a plain email address.
-- Its keys have separate jobs. On Base the owner, the approver and the relayer are three different keys, the owner key never sits on the server, and the server refuses to start if a key does two jobs or if the vault's approver is not its own. On BNB Chain the server refuses to start unless the vault's relayer address is its own key, and the hosted server never reads the deployer key.
+- Its keys have separate jobs. The owner key never sits on the server. [Keys and boot checks of the new vaults](#keys-and-boot-checks-of-the-new-vaults) says what the server checks before the new vaults' routes serve anything. For the first Base vault the server refuses to start if a key does two jobs or if the vault's approver is not its own. For the first BNB Chain vault it refuses to start unless the vault's relayer address is its own key, and the hosted server never reads the deployer key.
+- It logs every purchase OK it signs before the OK leaves the server, and its relayer sends only purchases whose OK is in that log.
 - Every route has a cap on the size of a request and a time limit. Every answer from another service is checked against a fixed shape, with a timeout and a size cap.
+
+## Keys and boot checks of the new vaults
+
+Each new vault has its own approver key, `BASE_VAULT_APPROVER_KEY` on Base and `BNB_VAULT_APPROVER_KEY` on BNB Chain. It signs Moi's OK for a purchase and its approval for an opening, as typed messages only, and never holds funds. Before a chain's new-vault routes serve anything, the server checks all of these, and serves nothing for that vault until they pass:
+
+- The approver key, the address its own setting names, the vault's deploy record and the vault's `approver()` on the chain are one and the same address.
+- The vault's owner is not any key the server holds.
+- The approver key differs from every other key the server holds. Any setting whose value reads as a private key counts, whatever it is called, so a key added under a new name is never missed.
+- The store answers.
+- On BNB Chain, the two nodes Moi reads old records from, `BNB_HISTORY_RPC` and `BNB_LOGS_RPC`, prove they keep them: each must answer the 11 events of the vault's deploy transaction, and the history node must answer the vault's gift counter as it stood at the deploy block. A node that drops old records could hide a purchase from the alarm below.
+- On BNB Chain, a purchase is sent only through `BNB_PRIVATE_RPC`, which must pass 48 Club's own identity check. Purchases are refused while it is missing. Claims and hand-backs never wait on the purchase settings.
+
+A failed check stops that chain's new-vault routes only. The first vaults' routes and the other chain keep working. Every problem is logged by the setting's name and fixed words, never a value.
+
+## Opening is paused (the approver stop)
+
+If Moi's signing key were ever stolen, the owner can stop the approver of a new vault with one call, `stopApprover`. From that block every opening fails at once, and every approval signed before the stop is dead for good, even if the same key is scheduled again. The stop moves no token and never stops a way back: a gift can still be handed back, taken back, closed or refunded. The gift page says "Opening is paused" and "Your gift has not moved and stays in the vault. Come back to this link later."
+
+New gifts keep working during a stop, so when a stolen key is the reason, the owner pauses new gifts as well. A stop lasts until a new approver, scheduled after it, takes effect, which is at least 48 hours later.
+
+## The purchase alarm
+
+A new vault accepts a purchase only with Moi's signed OK, and Moi logs every OK before it leaves the server. So a purchase the vault recorded that Moi never signed means someone else holds the approver key.
+
+Once a day, after each chain's refund job, the alarm reads every purchase the vault recorded since its last run and holds each one to Moi's log. It reads each purchase from its transaction's receipt on the chain's own node, and it holds each block range to the vault's own gift counter, so a node that leaves out a gift stops the run instead of hiding the gift. A purchase with no logged OK raises the alarm. From then on Moi signs no purchase OK and no opening approval on that vault until a person has checked and cleared it, and the daily job reports itself as failed, so the schedule shows it. Stopping the approver stays a person's decision. Hand-backs, take-backs and refunds never wait on the alarm.
 
 ## How a gift's key is kept
 
@@ -48,21 +75,24 @@ The page also says "It's yours." only after it reads the vault's own record of t
 
 ## What your wallet is shown
 
-On Base, your browser decodes all four calls the server hands over and holds them against what you chose, down to the spender, the recipient of the purchase, every amount, the time limit, the key and its proof. A set that fails is never shown to your wallet. On BNB Chain, the page builds the vault calls itself, the swap must go to one pinned router, and a batch must pass a trial run on a node before your wallet opens. After the swap the page reads what arrived, and if it is short, the run stops with the stock in your wallet.
+For a new gift, your browser checks the order Moi hands back before your wallet sees any of it: the vault, the payer, the terms, the key and its proof, the amount, the minimum, the route, the deadline and Moi's signature over all of them. It also holds the order's own minimum to the figure the page showed you, and prices the gift again rather than show your wallet less. On Base an order sent from your wallet is tried out in full on the chain first. On BNB Chain your wallet only ever signs, for exactly the gift's USDT. An order that fails any check is never shown to your wallet.
+
+For the first vaults, the page held the four calls of a Base gift, or the swap and vault calls of a BNB Chain gift, to what you chose in the same way.
 
 ## What Moi does not defend against
 
 These are named on purpose, so nobody has to guess.
 
-- The stock issuer. An issuer can pause a token, block any address including the vault, change a token's rules, rename it and change its multiplier. On Base it can also seize from a listed address. One block on the vault freezes every gift in that token. A sender blocked after gifting freezes that gift for both sides: the vault refuses to open it and the token refuses to return it. On Base, Moi's server watches each token and stops quoting and approving when its rules change. Nothing in Moi can override a token's own rules.
+- The stock issuer. An issuer can pause a token, block any address including the vault, change a token's rules, rename it and change its multiplier. On Base it can also seize from a listed address. One block on the vault freezes every gift in that token. A sender blocked after gifting freezes that gift for both sides: the vault refuses to open it and the token refuses to return it. On both chains Moi's server watches each token and stops pricing and approving when its rules change. Nothing in Moi can override a token's own rules.
 - A VPN together with a false declaration.
-- One person with many email or Google accounts. On a Base drop each account takes one share. One mailbox counts once however it is spelled, and separate inboxes are separate people.
-- A link in the wrong hands. A link works like cash in an envelope: the first eligible person to open it wins. On Base, a sender who still holds the link can hand a gift back until it is opened.
-- Using the vault directly. Anyone can make a gift on a chain without Moi's page. On Base, such a gift still needs Moi's approval to be opened, and only its sender is affected if nobody can open it.
-- The owner's key. On Base the owner can pause the vault at once and schedule a new approver, which takes effect after 48 hours. On BNB Chain the owner can pause the vault and change the relayer address. On both, shares that a gift owes can never be moved, and a gift to one friend still needs its link.
-- A break-in at Moi's hosting, store, node provider, a code library or a deploy. Also a user's own device, wallet or email account, and Privy. On Base, a stolen approver key could empty open drops, because drop links are public, until the owner pauses the vault.
+- One person with many email or Google accounts. On a drop each account takes one share. One mailbox counts once however it is spelled, and separate inboxes are separate people.
+- A link in the wrong hands. A link works like cash in an envelope: the first eligible person to open it wins. A sender who still holds the link can hand a gift back until it is opened, and on the new vaults the sender's wallet can take a gift to one friend back with no link at all.
+- Using the vault directly. Anyone can make a gift on a chain without Moi's page. In the new vaults and the first Base vault, such a gift still needs Moi's approval to be opened, and only its sender is affected if nobody can open it.
+- The owner's key. On the new vaults the owner can pause new gifts, stop the approver at once, and schedule a new approver, which takes effect after 48 hours. A hostile owner could schedule an approver it controls and, after those 48 hours, approve openings of public drop links, so drop senders can close their drops in that window. On the first Base vault the owner can pause the vault and schedule a new approver. On the first BNB Chain vault the owner can pause the vault and change the relayer address. On every vault, shares that a gift owes can never be moved, and a gift to one friend still needs its link.
+- A break-in at Moi's hosting, store, node provider, a code library or a deploy. Also a user's own device, wallet or email account, and Privy. A stolen approver key could approve openings of public drop links until the owner stops the approver. On the new vaults it could also approve purchases, which the purchase alarm finds within a day.
+- Binance's trading contract. Its source is not published and one key can replace its code. The new BNB Chain vault bounds it by what it can check: its USDT must end where it began, at least the minimum of the stock must arrive, and no other token open gifts are owed may go down. Moi does not fingerprint the pools and pool managers a route passes through beyond those checks.
 - Look-alike sites that copy a gift link.
-- Privacy on the chain. Everything about a gift except its key is public: sender, recipient, amount and time. A gift links two wallets, and the proof page lists recipients.
+- Privacy on the chain. Everything about a gift except its key is public: sender, recipient, amount and time. A BNB Chain purchase is sent privately, which keeps it out of the public queue until it is mined, not afterwards. A gift links two wallets, and the proof page lists recipients.
 - The value of a gift. The vault holds tokens, not dollars. The stock can fall before it is opened, and a price shown while markets are shut can be stale.
 - Moi's server being down. Nobody can open a gift while it is down, because both chains need it to send the claim. Taking a gift back works from the chain alone.
 - The chain itself halting or reorganising.

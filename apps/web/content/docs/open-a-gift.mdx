@@ -17,11 +17,11 @@ Someone sent you a link. Opening it takes an email address or a Google account a
 
 Click it, or go to [Open a gift](/open) and paste it. The box says "Paste your link." A pasted link that reads cleanly opens at once. You can leave off the `https://` at the start, or paste only the path.
 
-A link names its chain in the path, for example `/g/base/42#...` or `/g/bnb/42#...`. Older BNB Chain links without a chain word, `/g/42#...`, keep opening for ever.
+A link names its chain in the path. A gift made since 30 November 2026 also names its vault, for example `/g/base/0x469c...E265/7#...` or `/g/bnb/0x550B...DB37/7#...`. Links to gifts in Moi's first vaults, `/g/base/42#...` and `/g/bnb/42#...`, and the oldest BNB Chain links with no chain word, `/g/42#...`, keep opening for ever.
 
 ### 2. Read the gift
 
-The page reads the gift from the blockchain, the public ledger the gift is recorded on, and shows "A gift for you", or "A drop for N people" for a group link. The heading says how many tokenized shares of which company the gift holds. It also shows when the gift waits until and which chain holds it, and on Base who sent it.
+The page reads the gift from the blockchain, the public ledger the gift is recorded on, and shows "A gift for you", or "A drop for N people" for a group link. The heading says how many tokenized shares of which company the gift holds. It also shows who sent it, when the gift waits until and which chain holds it. A gift in the first BNB Chain vault does not show the sender.
 
 Before it shows anything, the page checks that the key in your link fits this gift. It then moves the key out of the address bar into your tab's own storage, and only then loads the sign-in window. The key is erased from the tab once the gift is opened.
 
@@ -41,7 +41,9 @@ Base:
 
 BNB Chain:
 
-> I am not a resident of, or located in, the United States or its territories, Canada, the Netherlands, the United Kingdom, Japan, Iran, Cuba, North Korea, or Crimea, Sevastopol, Donetsk or Luhansk in Ukraine, and I am not claiming or sending on behalf of anyone who is.
+> I am not a resident of, or located in, the United States or its territories, the United Kingdom, Canada, Australia, Singapore, the Netherlands, Japan, Iran, Cuba, North Korea, Syria, or Crimea, Sevastopol, Donetsk or Luhansk in Ukraine, or any other place under comprehensive US sanctions, and I am not claiming or sending on behalf of anyone who is.
+
+A gift in the first BNB Chain vault asks for that vault's own, shorter sentence, which leaves out Australia, Singapore and Syria.
 
 Moi's server also checks the place your connection comes from. A VPN, a service that hides where you are connecting from, can get past that check. The tick is not an identity check, so do not tick it if it is not true.
 
@@ -57,11 +59,13 @@ If Moi sent the gift and the page cannot see it on the chain yet, it says so and
 
 ## One person, one share of a drop
 
-A drop is one link for a group, and each person gets one share of it. Moi counts a person as one sign-in account. An email address counts once however it is spelled, so dots in a Gmail address, a `+tag` and `googlemail.com` do not make a second person. Two separate inboxes are two people. On Base, an account that has more than one way to sign in attached is refused, and the page asks you to sign in with an account that has only an email or only Google.
+A drop is one link for a group, and each person gets one share of it. Moi counts a person as one sign-in account. An email address counts once however it is spelled, so dots in a Gmail address, a `+tag` and `googlemail.com` do not make a second person. Two separate inboxes are two people. On both chains' new vaults, and in the first Base vault, an account that has more than one way to sign in attached is refused, and the page asks you to sign in with an account that has only an email or only Google.
+
+Before Moi's server signs its short approval for an opening, it checks the place the request comes from, the declaration, the sign-in, that the wallet is your own, the key's signature, the gift's value when it was made, and that you have not opened this gift before. Moi's relayer, a wallet Moi runs to send openings and pay their fee, then sends the claim.
 
 ## Handing a gift back
 
-On Base, a gift to one friend shows **Do not want it? Hand it back**. It asks once, in plain words, and it cannot be undone. The shares go straight back to the sender, and no sign-in is needed. A drop cannot be handed back by one person. BNB Chain has no hand back button, because its vault has no such function.
+A gift to one friend shows **Do not want it? Hand it back**, on both chains. It asks "Send this gift back to its sender? This cannot be undone." The shares go straight back to the sender, and no sign-in is needed. Moi sends the hand-back and pays its fee when the gift was worth at least 50 cents when it was made. For a smaller gift the page says "This gift is too small for Moi to pay the network fee on it. Leave it, and it returns to the sender when it runs out." and offers no wallet. A drop cannot be handed back by one person. A gift in the first BNB Chain vault has no hand-back button, because that vault has no such function.
 
 ## What the page can say instead
 
@@ -69,13 +73,15 @@ When a gift cannot be opened, its page says why in a heading:
 
 - "There is no gift here." The link does not lead to a gift. Copy it again whole, or ask the sender for it.
 - "This gift has been opened." Its shares have already gone to the person who opened it.
-- "This gift has run out." Nobody opened it in time. On Base the shares go back to the sender by themselves. On BNB Chain the sender takes them back.
+- "This gift has run out." Nobody opened it in time. The shares go back to the sender. A gift in the first BNB Chain vault is taken back by its sender.
 - "This gift went back to its sender." Nobody opened it in time, and the shares returned.
-- "This gift was handed back." On Base, the person it was for chose not to take it.
-- "This drop was closed." On Base, the sender closed it and took back the shares nobody had opened.
-- "Every share in this drop has been opened." On Base, the drop's whole group has opened it.
-- "This gift cannot be opened right now." On BNB Chain, the stock's issuer is not letting this gift be released at the moment. The link keeps working until the gift runs out.
-- On Base, a banner says "The stock token has blocked the sender since this gift was made, so it cannot be opened right now."
+- "This gift was handed back." The person it was for chose not to take it.
+- "Taken back", when the sender took the gift back before it was opened.
+- "This drop was closed." The sender closed it and took back the shares nobody had opened.
+- "Every share in this drop has been opened." The drop's whole group has opened it.
+- "Opening is paused", when Moi has stopped every opening for now, to keep gifts safe. The page adds "Your gift has not moved and stays in the vault. Come back to this link later." [Security](/docs/security) explains when this happens.
+- "This gift cannot be opened right now." In the first BNB Chain vault, the stock's issuer is not letting this gift be released at the moment. The link keeps working until the gift runs out.
+- In the first Base vault, a banner says "The stock token has blocked the sender since this gift was made, so it cannot be opened right now."
 - "The chain is not answering." The page only failed to read the gift. It tries again by itself every few seconds.
 
 The page looks at the chain again every 20 seconds while it is open. It decides whether a gift has run out by the chain's own clock, never your device's.
@@ -91,10 +97,10 @@ Every refusal is one fixed sentence, and none carries text from a server or a wa
 - "The wallet for this gift is not the one your sign-in owns." Sign out, sign in again, and open the gift once more.
 - "The key in this link does not open this gift." Use the link exactly as it was sent.
 - "You have already opened this gift. One person can open it once."
-- "Moi could not price this gift just now, and it will not open a gift it cannot price." Base only. Wait a minute and try again.
-- "Moi is sending other gifts right now." Base only. Wait a minute and try again.
-- "Moi has paid as many network fees as it allows itself in one day. Try again tomorrow." On BNB Chain the sentence is "Moi has paid for all the claims it can today. Try again tomorrow; the link works until the gift expires." Moi pays the fee to open every gift, within a daily limit it sets for itself.
-- "Moi has opened as many gifts from this sender as it can for today. Try again after midnight UTC, or ask the sender." On BNB Chain, the gifts of one sending wallet can use at most a tenth of that daily limit, about 21 openings a day at today's fees.
+- "Moi could not price this gift just now, and it will not open a gift it cannot price." Not in the first BNB Chain vault. Wait a minute and try again.
+- "Moi is sending other gifts right now." Not in the first BNB Chain vault. Wait a minute and try again.
+- "Moi has paid as many network fees as it allows itself in one day. Try again tomorrow." For a gift in the first BNB Chain vault the sentence is "Moi has paid for all the claims it can today. Try again tomorrow; the link works until the gift expires." Moi pays the fee to open every gift, within a daily limit it sets for itself.
+- "Moi has opened as many gifts from this sender as it can for today. Try again after midnight UTC, or ask the sender." Only in the first BNB Chain vault, where the gifts of one sending wallet can use at most a tenth of that daily limit, about 21 openings a day at today's fees.
 - "The claim was sent but has not been confirmed yet. Wait a minute, then reload the page before trying again."
 
 A refused gift is never lost. Until it is opened, the shares sit in the vault and the sender can take them back.

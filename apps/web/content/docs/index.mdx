@@ -3,7 +3,7 @@ title: Overview
 description: Moi sends a share of a company as a link, and the friend who opens it signs in with an email and owns the stock.
 ---
 
-Moi lets you give someone their first stock. You pick a company and an amount in dollars. Your own wallet buys tokens that stand for shares of that company and locks them in a vault, a public program on a blockchain, which is a ledger anyone can read. You get a link to send however you like. Your friend opens it, signs in with an email address or a Google account, and the shares go into a wallet made for them on the spot. A wallet is an account on the blockchain. Your friend never has to know that.
+Moi lets you give someone their first stock. You pick a company and an amount in dollars, and your own wallet pays. The vault, a public program on a blockchain, which is a ledger anyone can read, buys tokens that stand for shares of that company and locks them as your gift, all in one step. You get a link to send however you like. Your friend opens it, signs in with an email address or a Google account, and the shares go into a wallet made for them on the spot. A wallet is an account on the blockchain. Your friend never has to know that.
 
 ## What is in a gift
 
@@ -20,15 +20,28 @@ Moi is one product on more than one blockchain. Today that is Base and BNB Chain
 | | Base | BNB Chain |
 |---|---|---|
 | You pay in | USDC, a digital dollar | USDT, another digital dollar |
-| A gift can go to | One friend, or a group of 2 to 500 people (a drop) | One friend |
-| Size of a gift | $1 to $100 for one friend, up to $1,000 for a whole drop, at least $1 a person | $1 to $100 |
+| A gift can go to | One friend, or a group of 2 to 500 people (a drop) | One friend, or a group of 2 to 500 people (a drop) |
+| Size of a gift | $1 to $100 for one friend, up to $1,000 for a whole drop, at least $1 a person | $1 to $100 for one friend, up to $1,000 for a whole drop, at least $1 a person |
 | Network fee coin | ETH | BNB |
 
 Each chain has its own page: [Base](/docs/base) and [BNB Chain](/docs/bnb-chain).
 
+## The new vaults
+
+Since 30 November 2026, every gift made on the send page goes into a new vault, one on each chain. Both were deployed on 28 November 2026, both match their source exactly on Sourcify, an open registry of contract source, and both have held real gifts since 30 November 2026.
+
+- Base: `B20GiftVault` at `0x469cb767C7D82Bd464e44ab65E1B315Bd3bBE265`.
+- BNB Chain: `BStockGiftVault` at `0x550B6Daa1559D044440dCb64403047698B7fDB37`.
+
+The new vaults buy the stock themselves, in the same call that makes the gift, so the stock never sits in your wallet halfway. They take drops on both chains, and on both chains you can take a gift back before it is opened. Neither takes a gift that would run past 30 June 2027, 23:59:59 UTC. [Contracts and addresses](/docs/contracts) has every address and function.
+
+## Old gifts, old vaults
+
+Gifts made before 30 November 2026 stay in Moi's first vaults: `0xf97e...9C74` on Base and `0x808E...975C` on BNB Chain. Those vaults keep serving them, and every old link keeps working. A new link names its vault in the path, so an old gift and a new one never mix. The [sender agent](/docs/sender-agent) still makes its gifts in the first BNB Chain vault.
+
 ## What it costs
 
-Your friend pays nothing to open a gift. Moi pays the network fee for them, within a daily limit Moi sets for itself. You pay the market price of the shares and the network fee on your own transaction. Moi charges no fee on either chain.
+Your friend pays nothing to open a gift. Moi pays the network fee for them, within a daily limit Moi sets for itself. You pay the market price of the shares. On Base your wallet pays a small network fee, or Moi sends the purchase and pays the fee when your wallet holds under 0.0002 ETH or cannot send several steps at once. On BNB Chain Moi sends the purchase and pays its fee, and your wallet pays only for its first approval. Moi charges no fee on either chain.
 
 ## What Moi never does
 
@@ -36,7 +49,7 @@ Your friend pays nothing to open a gift. Moi pays the network fee for them, with
 - The vault has no function that sends a gift's shares anywhere except to the person who opens it or back to the sender who made it. Not even its owner can move them, and the contract cannot be upgraded.
 - Moi cannot open your link for you. The key is in the part of the link after the `#` sign, which your browser never sends to a server.
 
-A gift can be taken back before it is opened, by the routes each chain has. On Base, you can take back a gift to one friend, or close a drop, at any time while it waits, and any gift that has run out goes back to the sender. On BNB Chain, a gift that has run out is taken back with one button. [Your gifts](/docs/your-gifts) has the steps.
+A gift can be taken back before it is opened, on both chains. You can take back a gift to one friend, or close a drop, at any time while it waits, and a gift that has run out goes back to the sender. A gift in the first BNB Chain vault is taken back with one button once it has run out. [Your gifts](/docs/your-gifts) has the steps.
 
 ## See it working
 

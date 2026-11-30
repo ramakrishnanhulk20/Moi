@@ -3,50 +3,49 @@ title: Send a gift
 description: Every step of the send page, from picking a chain to handing your friend the link, with what your wallet will ask.
 ---
 
-Sending takes one form and one button. You fill in the form, the page checks the gift by itself, and you press **Send this $X gift**. Your own wallet buys the shares and locks them in the vault. Moi never holds the money.
+Sending takes one form and one button. You fill in the form, the page shows the price before any wallet opens, and you press **Send this $X gift**. Your wallet pays, and the vault buys the shares and locks them as your gift in the same call. Moi never holds the money.
+
+Since 30 November 2026 every gift made here goes into Moi's new vault on its chain. [Overview](/docs) says what changed and how older gifts are kept.
 
 ## Before you start
 
 - A wallet that holds the dollars for the gift: USDC on Base or USDT on BNB Chain. USDC and USDT are digital dollars. [New to crypto](/docs/new-to-crypto) shows how to get a wallet and the dollars.
-- A little of the chain's own coin for the network fee, the small charge a chain makes for each transaction: ETH on Base, BNB on BNB Chain. A passkey wallet from Base can have this fee paid by Moi.
-- A place Moi can serve. If you are in a blocked place, the page says "These stock tokens cannot be sent from the country you are in." The lists are on the [Base](/docs/base) and [BNB Chain](/docs/bnb-chain) pages.
+- On Base, a little ETH for the network fee, the small charge a chain makes for each transaction. Moi sends the purchase and pays the fee instead when the wallet holds under 0.0002 ETH or cannot send several steps at once. A passkey wallet from Base can have its fee paid by Moi.
+- On BNB Chain, a little BNB only if your wallet must first let Permit2 spend the gift's USDT. Moi sends every BNB purchase and pays its fee.
+- A place Moi can serve. If you are in a blocked place, the page says so before anything moves. The lists are on the [Base](/docs/base) and [BNB Chain](/docs/bnb-chain) pages.
 - A browser that keeps site data. Moi saves the gift's key in your browser before your wallet is asked for anything, so a closed tab never loses a gift.
 
 ## The form
 
-### 1. The chain
+### 1. The stock, on the chain you pay from
 
-The page asks which chain you will pay from. Base and BNB Chain are listed alphabetically and neither is preselected. Your pick is remembered in this browser, and you can switch at any time. A link such as `/send?chain=base` or `/send?chain=bnb` opens the page on that chain. Once you pick, the page shows only that chain's stocks.
+The page first asks "Pick the chain you will pay from. You can switch at any time." Base and BNB Chain are listed alphabetically and neither is preselected. Your pick is remembered in this browser. A link such as `/send?chain=base` or `/send?chain=bnb` opens the page on that chain. Once you pick, the page shows only that chain's stocks.
 
-On Base you pay in USDC, and a gift can go to one friend or a group. On BNB Chain you pay in USDT, and a gift goes to one friend.
+On Base you pay in USDC and on BNB Chain in USDT. On both, a gift can go to one friend or a group.
 
-### 2. The stock
+Each stock shows its ticker, its name and the price of one share. On Base the price comes from Chainlink price feeds on the chain, and a price can be from the last market day while markets are shut. On BNB Chain it comes from Binance price data. A BNB Chain stock with no price right now shows "No price right now" and cannot be picked. Under the BNB Chain list the page says "SPYB and QQQB are not on this list yet: Moi buys a stock only when it has a second price to check Binance against."
 
-Each stock shows its ticker, its name and the price of one share. On Base the price comes from Chainlink price feeds on the chain. On BNB Chain it comes from Binance price data. On Base, a price can be from the last market day while markets are shut. A BNB Chain stock with no price right now shows "No price right now" and cannot be picked.
+### 2. How much
 
-### 3. How much
+Type an amount in dollars, or press a quick amount: $10, $25, $50 or $100. The page starts at $25. The least a gift can be is $1. The most is $100 for one friend and $1,000 for a whole drop. The amount can have at most two decimal places.
 
-Type an amount in dollars, or press a quick amount: $10, $25, $50 or $100. The page starts at $25. The least a gift can be is $1. The most is $100 for one friend, and on Base $1,000 for a whole drop. The amount can have at most two decimal places.
+### 3. For whom
 
-### 4. For whom
+"One friend" makes one link for one person. "A group" makes a drop: one link for 2 to 500 people, who share the amount equally, once each. A drop must give each person at least $1. The page says "Each person gets" the dollar figure and, once there is a price, at least how many shares.
 
-"One friend" makes one link for one person. "A group" makes a drop: one link for 2 to 500 people, who each get the same amount, once each. A drop is Base only. On BNB Chain the group button is off and the page says "Drops are on Base only for now."
-
-A drop must give each person at least $1, so every share is big enough for Moi to pay the fee to open it.
-
-### 5. A note
+### 4. A note
 
 The box takes up to 280 characters. The chain counts bytes, and some alphabets take several bytes a character, so a note can be too long before it reaches 280. A note to one friend can use 481 bytes of text, and a drop's note 511. When it is too long, the page says "This note is too long. Shorten it a little."
 
 A note to one friend is sealed on your device with the key inside the link, so only someone holding the link can read it. A note on a drop is public: anyone can read it on the chain. You can leave the note empty.
 
-### 6. How long it waits
+### 5. How long it waits
 
-Choose 1 day, 7 days, 30 days or 90 days. The page starts at 7 days. If nobody opens the gift in that time, the shares can come back to you. On Base they come back by themselves. On BNB Chain you take them back from [Your gifts](/docs/your-gifts).
+Choose 1 day, 7 days, 30 days or 90 days. The page starts at 7 days. "If nobody opens the gift in that time, the shares come back to the wallet that sent them."
 
-On Base the vault takes no gift that would run past the end of 30 June 2027 (UTC). The page offers only waits that end before then, and when none fits it says "This vault takes no new gifts after 30 June 2027."
+Both new vaults take no gift that would run past the end of 30 June 2027 (UTC). The page offers only waits that end before then, and when none fits it says "This vault takes no new gifts after 30 June 2027."
 
-### 7. The declaration and your wallet
+### 6. Send it
 
 Each chain asks you to tick a statement that matches the places its own server refuses.
 
@@ -56,67 +55,75 @@ Base:
 
 BNB Chain:
 
-> I am not a resident of, or located in, the United States or its territories, Canada, the Netherlands, the United Kingdom, Japan, Iran, Cuba, North Korea, or Crimea, Sevastopol, Donetsk or Luhansk in Ukraine, and I am not claiming or sending on behalf of anyone who is.
+> I am not a resident of, or located in, the United States or its territories, the United Kingdom, Canada, Australia, Singapore, the Netherlands, Japan, Iran, Cuba, North Korea, Syria, or Crimea, Sevastopol, Donetsk or Luhansk in Ukraine, or any other place under comprehensive US sanctions, and I am not claiming or sending on behalf of anyone who is.
 
 A tick on one chain does not count for the other. Then connect your wallet. Moi's server sees your wallet's address and the terms of the gift, and never the gift's key, which stays in your browser.
 
-## The check
+## The price, before any wallet opens
 
-You do not press a check button. Once the form is filled in, the declaration is ticked and a wallet is connected, the page waits for the form to sit still for a moment and then checks the gift by itself. Nothing is spent by checking. If the check is refused, the page says why once and does not ask again until you change the form or press **Check again**.
+You do not press a check button. As soon as a stock and an amount are set, the page asks Moi for the price, with no wallet, no signature and nothing saved. It shows "At least N shares" for each person: 98 percent of Moi's price, shared among the people and cut down, never rounded up. The line under it says "The gift holds at least this many. The purchase sets the exact count when you send."
 
-On Base, Moi prices the gift and tries the purchase out. The page then shows what the gift holds, as an exact share count read from the token, what you pay in USDC plus the network fee, and what your wallet keeps as change. A purchase can come out a little under its quote, so the gift is set at the amount that is certain, and whatever is bought above that stays in your wallet. The page also holds the calls Moi's server handed over against what you chose, and shows your wallet nothing if they do not match.
+Once a wallet is connected, the page also checks that it holds the dollars for the gift. Nothing is spent by checking. Then it says "This gift checks out." with what the gift holds and what you pay.
 
-On BNB Chain, checking reads your wallet. It must hold enough USDT for the gift and about 0.0005 BNB for the fee. The page then shows "about" a share count at today's price. The exact purchase is priced when you press send.
+The purchase itself refuses to buy less than 99 percent of Moi's price at the moment you press Send. If the price fell while the page was open and the gift would now hold less than the figure you saw, nothing is bought: the page prices the gift again and says "The price moved while this page was open. This is the gift now." The "at least" you agree to always holds.
 
-## One button
+## What your wallet will ask
 
-When the check passes, the button reads **Send this $X gift**. Pressing it opens your wallet.
+The page says this under the button before you press it.
 
 ### On Base
 
-A wallet that reports it can send several calls as one all-or-nothing batch asks you once. The progress list shows two lines: "Buy \{stock\} and seal the gift", then "Read the gift back and make its link". A passkey wallet's fee can be paid by Moi.
+"Your wallet asks you twice: first a free signature that proves this wallet is yours, then the payment." The payment goes one of three ways, and the page picks it:
 
-Any other wallet asks for each step: allow USDC for the purchase, buy the stock, let the vault hold the stock, and seal the gift. In between, Moi's server prices the gift again, because the purchase's five-minute limit does not bind the last call. If your check is within 150 seconds of that limit when you press the button, the page prices again first, and if the gift came out smaller, you agree again.
+- A wallet that can send several steps at once, and holds at least 0.0002 ETH, sends the approval and the purchase together as one step and pays the small fee.
+- A wallet with less ETH, or one that cannot send several steps at once, signs a free USDC payment instead, and Moi sends the purchase and pays the fee.
+- A smart-contract wallet that is not yet set up on the chain, and cannot send several steps at once, sends the approval and the purchase as two transactions and pays their fees.
+
+The progress list reads "Prove this wallet is yours (a free signature)", "Get Moi's price and check it", then the lines of the way taken, such as "Buy \{stock\} and seal the gift" or "Sign the $X USDC payment (free)" and "Moi sends the purchase and pays its fee", then "Read the gift back and make its link".
 
 ### On BNB Chain
 
-A wallet that reports it can batch, which MetaMask and OKX Wallet do, asks you once. The USDT approval, if one is needed, the purchase, the vault approval and the gift go in one confirmation. Before your wallet opens, the whole batch is run once as a trial on a BNB Chain node, and it must show exactly what it should. If any step of that fails, the page uses separate steps and never an untried batch. Your wallet may first ask to upgrade this account to a smart account so it can do the whole gift in one step. That request comes from your wallet, not from Moi.
+"Your wallet asks you up to three times: to let Permit2, a payment contract many apps use, spend exactly this gift's USDT (a tiny BNB fee, skipped if it already can), then a free signature that proves this wallet is yours, then a free signature for the payment." Moi then sends the purchase privately and pays its fee. [BNB Chain](/docs/bnb-chain) explains why.
 
-A batch gift holds the guaranteed minimum, the quote less 1 percent, and anything the purchase brings above that stays in your wallet.
+The progress list reads "Let Permit2 spend exactly $X of USDT" when that approval is needed, then "Prove this wallet is yours (a free signature)", "Get Moi's price and check it", "Sign the $X USDT payment (free)", "Moi sends the purchase and pays its fee" and "Read the gift back and make its link".
 
-Other wallets ask for each step: "Let the swap use $X of USDT" when the wallet has not allowed that already, "Buy \{stock\}", "Let the vault take the shares" and "Lock the gift in the vault". Separate steps are also used when you already hold some of that stock. In separate steps the gift holds everything the purchase delivered.
+### When your wallet asks how much to allow
 
-## When your wallet asks how much to allow
-
-An approval is permission for a contract to move some of your tokens. Wallets draw their own approval screens, so they differ. Under each approval line, while your wallet is open, the page shows the exact amount to use with a **Copy** button.
+An approval is permission for a contract to move some of your tokens. Wallets draw their own approval screens, so they differ. Under an approval line, while your wallet is open, the page shows the exact amount with a **Copy** button.
 
 - If your wallet asks how much to allow, use the figure on the page. Some wallets, OKX Wallet among them, show an empty box and want you to type it.
-- If your wallet already shows an amount, leave it as it is. A wallet may shorten a long number on screen. Retyping the short number gives less than is needed.
-- Less than the figure stops the gift. Nothing is lost.
-- If your wallet shows the whole gift as one batch, the page says to leave any amount it lets you change as it is.
+- If your wallet already shows an amount, leave it as it is. A wallet may shorten a long number on screen, and retyping the short number gives less than is needed.
+- Less than the figure stops the gift, and nothing is lost.
+- If your wallet shows the steps together, the page says to leave any amount it lets you change as it is.
 
-On BNB Chain the vault approval is rounded up to 4 decimal places, so the figure on screen is the whole figure and a typed copy is never short. The extra is at most 0.0001 of a token. The vault pulls only the exact gift amount, so the extra is never taken.
+## What the gift holds
+
+Everything the purchase buys goes into the gift. If the purchase spends less than you approved, the unspent USDC or USDT goes straight back to your wallet in the same call. On a drop, a tiny remainder of stock that does not split evenly between the people goes back to your wallet too. The stock never sits in your wallet halfway: either the gift exists after the call, or nothing moved.
 
 ## If it stops partway
 
-The page says "That stopped." and tells you what happened and what you hold now. If you bought the stock and the gift was not made, the stock is in your wallet. Keep the tab open while a gift is being made: if it closes, the key is still saved in your browser, and the send page shows the unfinished gift with **Finish the gift** or **Forget this gift**.
+The page says "That stopped." and what happened. Keep the tab open while a gift is being made: if it closes, the key is still saved in your browser, and the send page shows "A gift you started did not finish." It then looks for the gift on the chain by itself. If the purchase went through, the gift appears with its link. If the chain says the key was never used and no longer can be, the key is let go.
 
 ## Your link
 
 When the gift is made the page says "Your gift is ready." The link is hidden as dots until you press **Show**. **Copy the link** copies it, and **Share** opens your device's share sheet where there is one.
 
-For one friend the page says "Send this link to your friend. Whoever holds it can open the gift, so send it to them alone." For a drop it says "Send this link to your group." A drop's link can be opened once by each person who has it.
+For one friend the page says "Send this link to your friend. Whoever holds it can open the gift, so send it to them alone." For a drop it says "Send this link to your group." and how many people can each open it once.
 
-A link looks like this, with the chain named in the path:
+A new link names its chain and its vault in the path:
 
 ```text
-https://your-moi-site/g/base/42#<43 characters>
-https://your-moi-site/g/bnb/42#<43 characters>
+https://your-moi-site/g/base/0x469cb767C7D82Bd464e44ab65E1B315Bd3bBE265/1#<43 characters>
+https://your-moi-site/g/bnb/0x550B6Daa1559D044440dCb64403047698B7fDB37/1#<43 characters>
 ```
 
-The characters after the `#` are the gift's key. A browser never sends that part to a server. Older BNB Chain links of the form `/g/42#<64 characters>` keep opening for ever.
+The characters after the `#` are the gift's key. A browser never sends that part to a server. Links to gifts in the first vaults, `/g/base/42#...`, `/g/bnb/42#...` and the oldest BNB Chain form `/g/42#<64 characters>`, keep opening for ever.
 
-If your browser would not save the link, the page says "Copy it now: once you leave this page it cannot be shown again." Every gift also goes on [Your gifts](/docs/your-gifts).
+If your browser would not save the link, the page says "This browser would not save the link. Copy it now: once you leave this page it cannot be shown again." Every gift also goes on [Your gifts](/docs/your-gifts).
+
+## Passkey wallets
+
+On Base, **I'm new: make me a wallet** opens Base's passkey wallet, secured by your face or fingerprint. When Moi's server says yes, within the daily limits Moi sets, Moi pays that wallet's network fee through Coinbase's paymaster, the service that pays fees for an app. A brand-new passkey wallet is not yet set up on the chain, so its free signature is checked in the form such wallets use before their first transaction. That path is built and its checks are in place. It has not yet been run with a real new passkey wallet on the main network.
 
 ## The limits at a glance
 
@@ -124,7 +131,7 @@ If your browser would not save the link, the page says "Copy it now: once you le
 |---|---|---|
 | Least a gift can cost | $1 | $1 |
 | Most for one friend | $100 | $100 |
-| Most for a drop | $1,000 in all | Not available |
-| People on a drop | 2 to 500, at least $1 each | Not available |
-| Waits offered | 1, 7, 30 or 90 days, none past 30 June 2027 | 1, 7, 30 or 90 days |
-| Note | 481 bytes to one friend, 511 on a drop | 481 bytes |
+| Most for a drop | $1,000 in all | $1,000 in all |
+| People on a drop | 2 to 500, at least $1 each | 2 to 500, at least $1 each |
+| Waits offered | 1, 7, 30 or 90 days, none past 30 June 2027 | 1, 7, 30 or 90 days, none past 30 June 2027 |
+| Note | 481 bytes to one friend, 511 on a drop | 481 bytes to one friend, 511 on a drop |

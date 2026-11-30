@@ -25,11 +25,11 @@ The page gives one sentence for each reason, and [Open a gift](/docs/open-a-gift
 
 ### What does it cost?
 
-Your friend pays nothing to open a gift. Moi pays the network fee for them, within a daily limit it sets for itself. You pay the market price of the shares and the network fee of your own transaction. Moi charges no fee on either chain. Moi once asked a five-cent wrap fee on BNB Chain. That is gone.
+Your friend pays nothing to open a gift. Moi pays the network fee for them, within a daily limit it sets for itself. You pay the market price of the shares. On Base your wallet pays a small network fee, or Moi sends the purchase and pays it when your wallet holds under 0.0002 ETH or cannot send several steps at once. On BNB Chain Moi sends the purchase and pays its fee, and your wallet pays only for its first approval, well under a cent. Moi charges no fee on either chain. Moi once asked a five-cent wrap fee on BNB Chain. That is gone.
 
 ### Which stocks can I send?
 
-Base: AAPL, AMZN, GOOGL, META, MSFT, MSTR, NVDA, SNDK, SPCX and TSLA. BNB Chain: AAPLB, NVDAB, TSLAB, MSFTB, AMZNB, GOOGLB, METAB, SPYB and QQQB. The send page reads each list from its chain when it loads, so it is always the current one.
+Base: AAPL, AMZN, GOOGL, META, MSFT, MSTR, NVDA, SNDK, SPCX and TSLA. BNB Chain: AAPLB, NVDAB, TSLAB, MSFTB, AMZNB, GOOGLB and METAB. The BNB Chain vault also lists SPYB and QQQB, but Moi does not buy them yet, because it has no second price to check Binance's against. The send page reads each list from its chain when it loads, so it is always the current one.
 
 ### Which chains does Moi work on?
 
@@ -37,27 +37,27 @@ Base and BNB Chain. Every gift link names its chain, so your friend never picks 
 
 ### How big can a gift be?
 
-On Base, $1 to $100 for one friend, and up to $1,000 for a whole drop, at least $1 a person. On BNB Chain, $1 to $100 for one friend. Drops are on Base only.
+On both chains, $1 to $100 for one friend, and up to $1,000 for a whole drop, at least $1 a person.
 
 ### What is a drop?
 
-One link for 2 to 500 people on Base. Each person gets the same amount, once each. Shares nobody opens can come back to you. A note on a drop is public.
+One link for 2 to 500 people, on either chain. Each person gets the same amount, once each, and one sign-in account counts as one person. Shares nobody opens come back to you after the gift runs out, and you can close a drop at any time to take them back sooner. A note on a drop is public.
 
 ### How many times will my wallet ask me to confirm?
 
-It depends on the wallet. A wallet that can send several steps as one all-or-nothing batch asks once. On Base that is any wallet that reports it can. On BNB Chain it is a wallet that reports it can, which MetaMask and OKX Wallet do. Any other wallet asks for each step, up to four. On BNB Chain a wallet may first ask to upgrade the account to a smart account. That request comes from the wallet, not from Moi.
+On Base, twice: first a free signature that proves the wallet is yours, then the payment. A wallet that cannot send several steps at once and is not yet set up on the chain asks once more. On BNB Chain, up to three times: an exact approval for Permit2 to spend this gift's USDT, skipped when it already can, then the free proof, then a free signature for the payment. The page lists the prompts under the button before you press it.
 
 ### What should I type when my wallet asks how much to allow?
 
 Use the figure the send page shows under that step, which has a Copy button. If your wallet already shows an amount, leave it. Less than the figure stops the gift, and nothing is lost.
 
-### Why does the gift hold slightly less than I paid for?
+### Why does the page say "at least"?
 
-A purchase can come out a little under its quote, so the gift is set at the amount that is certain, which is the quote less 1 percent. Anything bought above that stays in your wallet. On BNB Chain this applies when your wallet sends the gift as one batch. In separate steps the gift holds everything the purchase delivered.
+A purchase can come out a little under its quote. The page shows at least 98 percent of Moi's price, and the purchase refuses to buy less than 99 percent of the price at the moment you press Send, so the figure you saw always holds. Everything the purchase buys goes into the gift. Unspent dollars go back to your wallet, and on a drop so does a tiny remainder that does not split evenly. If the price moved too far while the page was open, nothing is bought: the page prices the gift again and says so.
 
 ### Why does my price look old?
 
-On Base, a price can be from the last market day while the stock market is shut. A feed answer counts when it is less than 24 hours old, or less than 96 hours old when the trading pool agrees with it.
+While the stock market is shut, a price can be from the last market day. The Chainlink price Moi checks every purchase against counts when it is less than 24 hours old, or less than 96 hours old across a closed market, and the purchase's own quote must sit within 5 percent of it.
 
 ### Why does the share count differ from the token count?
 
@@ -75,19 +75,19 @@ A note to one friend is sealed on your device with the key inside the link, so o
 
 ### What if nobody opens it?
 
-You choose how long the gift waits: 1, 7, 30 or 90 days on the page. After that the shares go back to the wallet that sent them. On Base a daily job does it by itself, and any wallet can do it at once. On BNB Chain you press one button on [Your gifts](/docs/your-gifts).
+Nothing is lost. You choose how long the gift waits, from one day to 90 days. After that, Moi sends the shares back to the wallet that sent them, on both chains, and you can also bring them back yourself. Moi's daily job does this for gifts worth at least 50 cents a person, which every gift made on the send page is. A gift in the first BNB Chain vault is taken back with one button on [Your gifts](/docs/your-gifts).
 
-### Can I take a gift back before it runs out?
+### Can I take a gift back before it is opened?
 
-On Base, yes. A gift to one friend can be taken back from Your gifts at any time, as long as this browser still holds the link. A drop can be closed by the wallet that sent it. On BNB Chain a gift can be taken back only once its waiting time has run out.
+Yes, on both chains. A gift to one friend comes back from Your gifts, and a drop can be closed by the wallet that sent it. A gift to one friend can come back even if this browser lost its link: the wallet that sent it takes it back. A gift in the first BNB Chain vault can be taken back only once its waiting time has run out.
 
 ### What if I lose the link?
 
-The link is the key, and Moi never sees it, so Moi cannot send it again. The unopened shares are still yours: on Base they come back to the sender by themselves once the gift runs out, and on BNB Chain you take them back from Your gifts once it has run out. A gift made in this browser stays on [Your gifts](/docs/your-gifts), with its link, until it ends.
+The link is the key, and Moi never sees it, so Moi cannot send it again. The unopened shares are still yours: the wallet that sent the gift can take it back before it runs out, and once it runs out the shares come back to that wallet. A gift in the first BNB Chain vault is taken back from Your gifts once it has run out. A gift made in this browser stays on [Your gifts](/docs/your-gifts), with its link, until it ends.
 
 ### What if my tab closes while I am sending?
 
-The key was saved in your browser before your wallet was asked for anything. The send page shows the unfinished gift with **Finish the gift** or **Forget this gift**, and the gift appears on Your gifts if it was made.
+The key was saved in your browser before your wallet was asked for anything. The send page shows "A gift you started did not finish." and looks for the gift on the chain by itself. If the purchase went through, the gift appears with its link and on Your gifts. The stock never sits in your wallet halfway, because the vault buys it in the same call that makes the gift.
 
 ## Safety and trust
 
@@ -97,7 +97,7 @@ It is a token that stands for a share. The tokens are made by other companies, n
 
 ### Can Moi take my gift?
 
-The vault has no function that sends a gift's shares anywhere except to the person who opens it or back to its sender, and its owner cannot move them either. The contract cannot be upgraded. The owner can pause new gifts and openings, but taking a gift back keeps working while the vault is paused.
+The vault has no function that sends a gift's shares anywhere except to the person who opens it or back to its sender, and its owner cannot move them either. The contract cannot be upgraded. The owner can pause new gifts, and can stop openings to protect gifts if Moi's signing key is ever stolen. Taking a gift back always works.
 
 ### What if the stock's issuer blocks the vault or my wallet?
 
@@ -105,16 +105,16 @@ Opening fails and the token refuses the return. Nothing in Moi can override a to
 
 ### What if Moi's server goes down?
 
-Nobody can open a gift while it is down, because both chains need it to send the claim. Taking a gift back works from the chain alone.
+Nobody can open a gift while it is down, because both chains need it to approve and send the claim. Taking a gift back works from the chain alone.
 
 ### Where is the code?
 
-On GitHub at [ramakrishnanhulk20/Moi](https://github.com/ramakrishnanhulk20/Moi). Both vaults' source is verified on Sourcify, and the addresses are on [Contracts and addresses](/docs/contracts).
+On GitHub at [ramakrishnanhulk20/Moi](https://github.com/ramakrishnanhulk20/Moi). Every vault's source is verified on Sourcify as an exact match, and the addresses are on [Contracts and addresses](/docs/contracts).
 
 ### Are the vaults on the main networks, and until when?
 
-Both vaults are deployed on their chain's main network. On Base, no gift may expire after 30 June 2027, 23:59:59 UTC, so the send page offers only waits that end before it. BNB Chain's vault has no end date.
+Yes. Both new vaults are on their chain's main network and have held real gifts since 30 November 2026. On both, no gift may expire after 30 June 2027, 23:59:59 UTC, so the send page offers only waits that end before it. The first Base vault has the same end date, and the first BNB Chain vault has no end date.
 
 ### How is the count on the home page made?
 
-From each vault's own record of openings, with the team's wallets left out. [Proof](/docs/proof) explains the method and how to check it yourself.
+From each vault's own record of openings, the new vaults and the first ones, with the team's wallets left out. [Proof](/docs/proof) explains the method and how to check it yourself.

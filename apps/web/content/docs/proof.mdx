@@ -1,6 +1,6 @@
 ---
 title: Proof
-description: How Moi counts the people who own a stock because of it, how to check any figure yourself on the chain, and two recorded runs.
+description: How Moi counts the people who own a stock because of it, how to check any figure yourself on the chain, and the runs on record.
 ---
 
 Moi's numbers come from its vaults on the chain, not from a database. No page of these docs prints a count, because a typed number goes stale. The live figures are on the [proof page](/proof), read from the chain each time it opens and at most a minute old.
@@ -15,9 +15,9 @@ Moi's numbers come from its vaults on the chain, not from a database. No page of
 
 ## How the count is made
 
-A person is a wallet that received a gift, read from each vault's own record of every opening. A vault writes that record, called an event, each time it pays a gift out.
+A person is a wallet that received a gift, read from each vault's own record of every opening, in the new vaults and the first ones alike. A vault writes that record, called an event, each time it pays a gift out.
 
-- Each wallet counts once, however many gifts it opened.
+- Each wallet counts once, however many gifts it opened, and in however many vaults.
 - Wallets the team uses are left out completely and listed on the page.
 - Gifts the team sent still count the people who opened them, on a line of their own, so the number is never padded.
 - The recipient comes from the event, never from who sent the transaction. Moi's relayer, the wallet that sends openings for people, is never counted.
@@ -31,7 +31,33 @@ What the count does not cover: a reorganisation deeper than the chain's confirma
 
 You need no account and no key. Foundry's `cast` is a free command-line tool that reads a chain. These calls only read.
 
-Base, vault `0xf97e6c5e16233092a566a619c5e74F2303139C74`:
+Base, new vault `0x469cb767C7D82Bd464e44ab65E1B315Bd3bBE265`:
+
+```bash
+cast call 0x469cb767C7D82Bd464e44ab65E1B315Bd3bBE265 "nextGiftId()(uint256)" --rpc-url https://mainnet.base.org
+cast call 0x469cb767C7D82Bd464e44ab65E1B315Bd3bBE265 "approver()(address)" --rpc-url https://mainnet.base.org
+cast call 0x469cb767C7D82Bd464e44ab65E1B315Bd3bBE265 "approverStopped()(bool)" --rpc-url https://mainnet.base.org
+cast call 0x469cb767C7D82Bd464e44ab65E1B315Bd3bBE265 "serviceEnd()(uint64)" --rpc-url https://mainnet.base.org
+```
+
+BNB Chain, new vault `0x550B6Daa1559D044440dCb64403047698B7fDB37`:
+
+```bash
+cast call 0x550B6Daa1559D044440dCb64403047698B7fDB37 "nextGiftId()(uint256)" --rpc-url https://bsc-dataseed.bnbchain.org
+cast call 0x550B6Daa1559D044440dCb64403047698B7fDB37 "listedTokens()(address[])" --rpc-url https://bsc-dataseed.bnbchain.org
+cast call 0x550B6Daa1559D044440dCb64403047698B7fDB37 "approver()(address)" --rpc-url https://bsc-dataseed.bnbchain.org
+cast call 0x550B6Daa1559D044440dCb64403047698B7fDB37 "stockCodehash()(bytes32)" --rpc-url https://bsc-dataseed.bnbchain.org
+```
+
+Gift numbers start at 1 in every vault, so `nextGiftId()` minus one is how many gifts that vault has ever made. To see one gift in a new vault, on either chain:
+
+```bash
+cast call 0x469cb767C7D82Bd464e44ab65E1B315Bd3bBE265 "getGift(uint256)((address,address,address,address,uint256,uint256,uint64,uint64,uint32,uint32,uint8,bytes))" 1 --rpc-url https://mainnet.base.org
+```
+
+The values are the sender, the token, the key's address, the holder gate's token, the amount each person gets, the gate's minimum, the opening time, the expiry, the number of slots, how many were opened, the state and the note. The state is 0 none, 1 open, 2 claimed, 3 declined, 4 taken back, 5 closed and 6 refunded.
+
+The first vaults answer the same way. Base, first vault `0xf97e6c5e16233092a566a619c5e74F2303139C74`:
 
 ```bash
 cast call 0xf97e6c5e16233092a566a619c5e74F2303139C74 "nextGiftId()(uint256)" --rpc-url https://mainnet.base.org
@@ -40,25 +66,35 @@ cast call 0xf97e6c5e16233092a566a619c5e74F2303139C74 "paused()(bool)" --rpc-url 
 cast call 0xf97e6c5e16233092a566a619c5e74F2303139C74 "serviceEnd()(uint64)" --rpc-url https://mainnet.base.org
 ```
 
-BNB Chain, vault `0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C`:
+BNB Chain, first vault `0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C`:
 
 ```bash
 cast call 0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C "nextGiftId()(uint256)" --rpc-url https://bsc-dataseed.bnbchain.org
 cast call 0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C "listedTokens()(address[])" --rpc-url https://bsc-dataseed.bnbchain.org
 cast call 0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C "relayer()(address)" --rpc-url https://bsc-dataseed.bnbchain.org
-```
-
-Gift numbers start at 1, so `nextGiftId()` minus one is how many gifts have ever been made. To see one gift on BNB Chain:
-
-```bash
 cast call 0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C "getGift(uint256)((address,address,address,uint64,uint8,uint256,bytes))" 15 --rpc-url https://bsc-dataseed.bnbchain.org
 ```
 
-The fifth value is the state: 0 none, 1 open, 2 claimed, 3 refunded. The amounts a vault owes can be read the same way, with `liabilities(address)` on either vault, and set against the token's own `balanceOf` for the vault. The proof page does exactly that.
+In the first BNB Chain vault the fifth value of a gift is the state: 0 none, 1 open, 2 claimed, 3 refunded. The amounts any vault owes can be read with `liabilities(address)` and set against the token's own `balanceOf` for the vault. The proof page does exactly that.
 
 If you have the project's code, `npm run prove:count`, run in the `apps/web` folder, runs the same count and the same details the page uses, once, against the real chains. It signs and sends nothing.
 
-## Two runs on record
+## Live runs on the new vaults
+
+On 30 November 2026 the founder's own wallet made the first real gifts in both new vaults through the site. The same day, on each chain, one gift was opened and another handed back. Each purchase was $1, and every dollar went into its gift with nothing left over. Every wallet in these runs is on the team list, so the proof page does not count them as people.
+
+| Chain | What happened | Transaction | Gas used |
+|---|---|---|---|
+| Base | Gift 1 bought and made in one transaction, at block 64270965 | [`0x13482885...71efa37`](https://basescan.org/tx/0x134828854da1e919d236e6f1066ed467d6769744bafafc87f0ac1f43271efa37) | 686,646 |
+| Base | Gift 1 opened with the founder's own sign-in, sent and paid for by Moi's relayer | [`0x8efb9eef...280a616`](https://basescan.org/tx/0x8efb9eef18399845b1b7ba1bb265b0a846ab7f5dd79de4c3ae8134e3b280a616) | 126,680 |
+| Base | A gift handed back to its sender, sent and paid for by Moi's relayer | [`0xee3c74dc...ffff6aad`](https://basescan.org/tx/0xee3c74dc4e33088075ce869d6b47363895c35d2e7d28024feef9dbe1ffff6aad) | 76,149 |
+| BNB Chain | Gift 1 bought and made in one transaction, sent privately by Moi's relayer | [`0x718d0f01...a6381fc6b5`](https://bscscan.com/tx/0x718d0f01c5e8a97e4c32b2527767bec8e460950caba051539ad1c5a6381fc6b5) | 756,251 |
+| BNB Chain | Gift 1 opened with the founder's own sign-in, sent and paid for by Moi's relayer | [`0x16cbc9f8...f53648a93404`](https://bscscan.com/tx/0x16cbc9f845065762a65f99351a44be402416f89ad781b23b86d1f53648a93404) | 151,270 |
+| BNB Chain | A gift handed back to its sender, sent and paid for by Moi's relayer | [`0x8f28ab16...0240a39b33db`](https://bscscan.com/tx/0x8f28ab167b9c5acee72e0e72e45b0240a39b33db6204ff3ce59f61997011d5f7) | 111,728 |
+
+Base's own Builder Code checker credited the Base purchase, the opening and the hand-back to Moi. Still not run with real money: a brand-new passkey wallet paying through Coinbase's paymaster, and a take-back or close sent by the sender's own wallet. Both are built and tested in code.
+
+## Earlier runs on the first vaults
 
 ### BNB Chain, 27 November 2026
 
@@ -72,5 +108,6 @@ Gift 1 on Base was opened with an email sign-in, the first full trip of send, va
 
 Each chain keeps a record of attacks run against it. These are dated runs, not a claim that the code is audited or that nothing can go wrong. The threats Moi does not defend against are on the [Security](/docs/security) page.
 
-- Base, on the Base Sepolia test network, built 19 November 2026: 319 transactions from Moi's own test wallets. 153 attacks were mined and refused for the expected reason, 10 were refused in simulation, 47 were allowed by design and checked, and none broke a rule. The table with a link to every transaction is `chains/base/security/results/sepolia-attacks.md` in the repository. No attack scripts have been run against the Base main network.
-- BNB Chain: 19 attacks on a fork of the real vault, all refused, recorded 8 October 2026, and 32 server attacks, all refused, re-run on 26 November 2026 after the fee was retired. The record is `chains/bnb/docs/security/attacks/README.md`.
+- Base, first vault, on the Base Sepolia test network, built 19 November 2026: 319 transactions from Moi's own test wallets. 153 attacks were mined and refused for the expected reason, 10 were refused in simulation, 47 were allowed by design and checked, and none broke a rule. The table with a link to every transaction is `chains/base/security/results/sepolia-attacks.md` in the repository. No attack scripts have been run against the Base main network.
+- BNB Chain, first vault: 19 attacks on a fork of the real vault, all refused, recorded 8 October 2026, and 32 server attacks, all refused, re-run on 26 November 2026 after the fee was retired. The record is `chains/bnb/docs/security/attacks/README.md`.
+- The new vaults: the tests, fork runs and live simulations run before their deploy, and what they do not cover, are in section 6 of `chains/vault-core/docs/security/threat-model.md`. No attack scripts have been run against the new vaults on the main networks.

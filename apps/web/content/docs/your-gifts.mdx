@@ -7,7 +7,7 @@ description: The list of gifts you sent from this browser, what each label means
 
 ## Where the list lives
 
-The list lives in this browser and nowhere else. A gift's link is its key, and Moi never sees it, so Moi cannot show your gifts on another device. A gift sent from another browser or device is just as safe on the chain, and its link is where it was made. If this browser's data is cleared, an unopened gift can still go back to the wallet that sent it once its time runs out. On either chain the shares can only ever return to that wallet.
+The list lives in this browser and nowhere else. A gift's link is its key, and Moi never sees it, so Moi cannot show your gifts on another device. A gift sent from another browser or device is just as safe on the chain, and its link is where it was made. If this browser's data is cleared, an unopened gift can still go back to the wallet that sent it once its time runs out, and a gift in a new vault can be taken back by that wallet before then, with no link. On either chain the shares can only ever return to that wallet.
 
 The page shows the newest 50 gifts, and reads each one from the chain every time it opens. A row is trusted only when the vault's gift has the same sender as the record, so an id alone cannot put someone else's gift on your list.
 
@@ -15,22 +15,25 @@ Gifts that Moi's earlier BNB Chain site saved in this same browser appear here a
 
 ## What a row says
 
-Each row shows the ticker, the company, a label, a line of facts, and the actions that fit.
+Each row shows the ticker, a name line such as "Gift 41 · NVIDIA (NVDA)", a label, a line of facts, and the actions that fit. Gifts in the new vaults and gifts in the first vaults sit in one list.
 
 | Label | What it means |
 |---|---|
 | Waiting to be opened | The gift is open and has time left. |
-| 3 of 10 opened | A drop, with how many people have opened it so far. Base only. |
+| 3 of 10 opened | A drop, with how many people have opened it so far. |
 | Opened | Your friend opened a gift to one friend. |
-| All opened | Every slot of a drop was opened. Base only. |
+| All opened | Every slot of a drop was opened. |
 | Returned to you | A gift to one friend was handed back to you. |
-| Closed, 3 of 10 opened | You closed a drop. Base only. |
+| Taken back | You took a gift back with your own wallet before it was opened. New vaults only. |
+| Closed, 3 of 10 opened | You closed a drop. |
 | Ran out, returned to you | The time ran out and the shares came back. |
 | Ran out | The time ran out and the shares have not come back yet. |
 | Not on the chain | The vault has no gift under that number. |
 | Could not check | The chain did not answer. Look again in a minute. |
 
 A gift made on a test network says so in its facts line, so nobody mistakes a practice gift for one that holds real stock.
+
+For a gift in a new vault, an open row also says "Waits until" its expiry day. When the gift was worth at least 50 cents a person, it adds "If nobody opens it by" that day, "Moi sends it back to you by itself." Moi's daily job does that once the gift has run out.
 
 ## What you can do from a row
 
@@ -42,17 +45,28 @@ A gift made on a test network says so in its facts line, so nobody mistakes a pr
 
 ## Taking a gift back
 
-A gift can be taken back before it is opened, by the routes each chain has. None of them needs Moi's permission, and each is a call to the vault that pays the shares only to the wallet that sent them. They work while the vault is paused.
+A gift can be taken back before it is opened. None of the ways needs Moi's permission, and each one is a call to the vault that pays the shares only to the wallet that sent them. They work while the vault is paused.
 
-### On Base
+### Gifts in the new vaults, on both chains
+
+Before you press, the row says who pays: "Moi pays the fee. No wallet opens." or "Your wallet opens and pays a small ETH fee." (BNB on BNB Chain).
+
+- A gift to one friend, before it runs out: **Take it back**. The page asks first: "Take this gift back? Its link stops working, and the shares return to the wallet that sent them. This cannot be undone." When this browser still holds the gift's key and the gift was worth at least 50 cents when it was made, Moi sends the hand-back and pays its fee. Otherwise your own wallet sends it, with no key at all, and the row says why: "This browser doesn't hold this gift's link, so only the wallet that sent it can take it back." or "Moi doesn't cover the fee for a gift this small. Your wallet can take it back instead." If Moi will not send its hand-back, the row falls back to your wallet.
+- A drop, before or after it runs out: **Close the drop**. Only the wallet that sent it can. The page asks: "Close this drop? Nobody else can open it, and the shares nobody opened return to your wallet. This cannot be undone."
+- Any gift after it has run out: **Bring it back now**. The page asks "This gift ran out of time. Bring its shares back to the wallet that sent them?" Any wallet can send this by paying the network fee, and Moi's daily job also does it for gifts worth at least 50 cents a person.
+- A wallet that is not the sender is told "This isn't the wallet that sent this gift." and which wallet to connect.
+
+A wallet-sent take-back or close is built and checked like every other call the page sends, and has not yet been run with real money. Moi's paid hand-back has: [Proof](/docs/proof) lists the transactions.
+
+### Gifts in the first Base vault
 
 - A gift to one friend, before it runs out: **Take it back**. This browser must still hold the key. The page asks first: "Take this gift back? Its link stops working, and the shares return to the wallet that sent them. This cannot be undone." Moi sends this take-back for you and pays its fee, so your wallet is not asked, when the gift's share was worth at least 50 cents when it was made. For a smaller gift, the page says "Moi does not pay the network fee for a gift this small. Your own wallet can take it back." and your own wallet sends it.
-- A drop, before it runs out: **Close the drop**. Only the wallet that sent it can. The page asks: "Close this drop? Nobody else can open it, and the shares nobody opened return to your wallet. This cannot be undone."
-- Any gift after it has run out: **Bring it back now**. Any wallet can send this by paying the network fee. A daily job also returns expired gifts on its own, so it comes back by itself within about a day.
+- A drop, before it runs out: **Close the drop**. Only the wallet that sent it can.
+- Any gift after it has run out: **Bring it back now**. Any wallet can send this by paying the network fee. A daily job also returns expired gifts worth at least 50 cents a person on its own.
 
-### On BNB Chain
+### Gifts in the first BNB Chain vault
 
-BNB Chain has one way back. Once a gift has run out of time, the row says "It ran out of time. Take it back to the wallet that sent it." and shows **Take it back**. The page asks: "This gift ran out of time. Take the shares back to the wallet that sent them? Your wallet pays a small BNB network fee." Before the time runs out there is nothing to press. Nothing on BNB Chain sends the shares back by itself, so a row never says it will.
+That vault has one way back. Once a gift has run out of time, the row says "It ran out of time. Take it back to the wallet that sent it." and shows **Take it back**. The page asks: "This gift ran out of time. Take the shares back to the wallet that sent them? Your wallet pays a small BNB network fee." Before the time runs out there is nothing to press. Nothing sends those shares back by itself, so such a row never says it will.
 
 On either chain, if the stock's issuer has blocked the sender's wallet, the token itself refuses the return until the issuer lifts the block. The [Security](/docs/security) page explains.
 

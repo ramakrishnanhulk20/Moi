@@ -20,7 +20,7 @@ Base has a way in for someone with no wallet at all.
 
 1. Make a wallet. On the [send page](/send), pick Base, set up your gift, and press **I'm new: make me a wallet**. Moi opens Base's passkey wallet, which Base calls a Base Account. It is secured by your face or fingerprint. There is nothing to install and no secret words to write down.
 2. Add USDC on the Base network. In your exchange, withdraw USDC to your new wallet's address. The page shows the address with a Copy button. Choose the Base network and nothing else. The page names Coinbase, KuCoin and Bitget as exchanges that send USDC on Base, and it reads your wallet's USDC every 6 seconds so the step ticks itself off when the money arrives.
-3. Send your gift. Check the gift on the page, then press Send. Your wallet asks you once.
+3. Send your gift. Check the gift on the page, then press Send. Your wallet asks you twice: first a free signature that proves the wallet is yours, then the payment.
 
 If you do not have an exchange account yet, open **No wallet or no crypto? See how it works** and pick **I'm new to crypto**. The page's steps are to join an exchange that serves your country, which asks for an ID check that can take from a few minutes to a day, then buy the gift's amount in USDC and a dollar more, then come back.
 
@@ -36,7 +36,7 @@ BNB Chain has no passkey wallet, so the way in is a wallet app. The send page gi
 2. Buy USDT on an exchange and withdraw it to your MetaMask address on BNB Smart Chain, also written BEP20. On any other network the money does not arrive.
 3. Add a little BNB, about 0.001, for network fees. Then come back and connect.
 
-The page checks your wallet before it lets you send: it needs enough USDT for the gift and about 0.0005 BNB for the fee. A wallet that holds less is told which one is short, and nothing is spent. The Base passkey wallet cannot send on BNB Chain, and the page says so.
+The page checks your wallet before it asks for anything. It needs enough USDT for the gift. Moi sends the purchase and pays its fee, so the wallet needs BNB only when it must first let Permit2, a payment contract many apps use, spend the gift's USDT. That approval costs well under a cent. A wallet that holds less is told which one is short, and nothing is spent. The Base passkey wallet cannot send on BNB Chain, and the page says so.
 
 ## Paying by card
 
