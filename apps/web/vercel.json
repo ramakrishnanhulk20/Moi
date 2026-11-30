@@ -3,6 +3,10 @@
     {
       "path": "/api/base/keeper",
       "schedule": "0 3 * * *"
+    },
+    {
+      "path": "/api/bnb/keeper",
+      "schedule": "10 3 * * *"
     }
   ]
 }

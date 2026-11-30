@@ -1,7 +1,7 @@
 // Covers createServerDeps with a fake chain client: the store rule (C38), the deployer key never
 // being read (C40), the relayer check at boot (C43), the judge settings and the dev country flag,
 // and, through the real route and judge handler, that the judge code never reaches a response, a
-// log line or a warning (FA-9).
+// log line or a warning (FA-9), and that the relayer is handed the private RPC BNB_PRIVATE_RPC names.
 // Not covered here: a real RPC, a real Upstash database, loadServerEnv's file loading
 // (env-server.test.ts), and node:http (the live local run covers scripts/serve.ts).
 import { getAddress, type PublicClient } from "viem";
@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { EnvError, parseServerEnv } from "../src/env.ts";
 import { route, type ServerDeps } from "../src/http.ts";
 import type { verifyPrivyAccessToken } from "../src/privy.ts";
+import { createRelayer } from "../src/relayer.ts";
 import { BootError, createServerDeps } from "../src/server-deps.ts";
 import { isSharedStore } from "../src/store.ts";
 
@@ -27,6 +28,12 @@ const BASE: Record<string, string> = {
   MOI_VAULT_ADDRESS: VAULT.toLowerCase(),
 };
 const UPSTASH = { UPSTASH_REDIS_REST_URL: "https://eu1-fake-store.upstash.io", UPSTASH_REDIS_REST_TOKEN: "fake-upstash-token-0001" };
+
+// The real relayer, watched, so a test can read the options the server built it with.
+vi.mock("../src/relayer.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/relayer.ts")>();
+  return { ...actual, createRelayer: vi.fn(actual.createRelayer) };
+});
 
 const savedDeployer = process.env.DEPLOYER_PRIVATE_KEY;
 afterEach(() => {
@@ -183,6 +190,18 @@ describe("createServerDeps", () => {
     const otherKey = `0x${"33".repeat(32)}` as const;
     const other = await boot({ ...BASE, ...UPSTASH, RELAYER_PRIVATE_KEY: otherKey }, privateKeyToAccount(otherKey).address);
     expect(other.deps.clientHashKey).not.toBe(first);
+  });
+
+  it("the first vault's relayer gets the private RPC", async () => {
+    // S10 carry: a purchase waiting at the private RPC can then be offered again there before a claim takes a later nonce.
+    const built = () => vi.mocked(createRelayer).mock.calls.at(-1)?.[0];
+    await boot({ ...BASE, ...UPSTASH, BNB_PRIVATE_RPC: "https://rpc.48.club" });
+    expect(built()?.privateRpc?.host).toBe("rpc.48.club");
+    await boot({ ...BASE, ...UPSTASH });
+    expect(built()?.privateRpc).toBeNull();
+    const plain = await bootError({ ...BASE, ...UPSTASH, BNB_PRIVATE_RPC: "http://rpc.48.club" });
+    expect(plain).toBeInstanceOf(EnvError);
+    expect((plain as EnvError).variables).toEqual(["BNB_PRIVATE_RPC"]);
   });
 
   it("allows an unknown country only when MOI_DEV_ALLOW_UNKNOWN_COUNTRY is exactly 1", async () => {

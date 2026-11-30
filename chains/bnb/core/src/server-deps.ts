@@ -3,6 +3,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { bsc } from "viem/chains";
 import { createBscClient, RPC_TIMEOUT_MS } from "./chain.ts";
 import { EnvError, loadServerEnv, type ServerEnv } from "./env.ts";
+import { createPrivateRpc, privateRpcUrlFrom, type PrivateRpc } from "./escrow/privateRpc.ts";
 import type { ServerDeps } from "./http.ts";
 import { deriveClientHashKey, deriveJudgeKey, parseJudgePool } from "./judge.ts";
 import { createRelayer } from "./relayer.ts";
@@ -60,6 +61,19 @@ async function readJudge(source: Readonly<Record<string, string | undefined>>, c
   return { judge: pool !== null && seed !== null && code !== undefined ? { seed, pool, code } : null, privyAppId };
 }
 
+// S10: the version 3 vault's purchases go out only through the private RPC, so this relayer, which shares that
+// wallet's nonces, offers a purchase still waiting there again before a claim takes a later nonce. Unset means none;
+// a value that is set must be one createPrivateRpc accepts. Makes no request.
+function readPrivateRpc(source: Readonly<Record<string, string | undefined>>, bad: string[]): PrivateRpc | null {
+  try {
+    const url = privateRpcUrlFrom(source);
+    return url === null ? null : createPrivateRpc(url);
+  } catch {
+    bad.push("BNB_PRIVATE_RPC");
+    return null;
+  }
+}
+
 /**
  * C43: the vault accepts claim() only from its own relayer (C31), so a server whose key is not that
  * address would sign, pay for and send claims that can only revert. Reads vault.relayer() once at
@@ -85,7 +99,7 @@ async function checkRelayerMatches(client: PublicClient, vault: Address, relayer
  * - `env` is loadServerEnv's result by default: never the deployer key (C40). The few settings
  *   outside that schema are read by name from `opts.source` (process.env by default):
  *   MOI_ALLOW_MEMORY_STORE, MOI_DEV_ALLOW_UNKNOWN_COUNTRY, MOI_JUDGE_POOL, MOI_JUDGE_SEED (only when
- *   a pool is set) and NEXT_PUBLIC_PRIVY_APP_ID. DEPLOYER_PRIVATE_KEY is never read.
+ *   a pool is set), NEXT_PUBLIC_PRIVY_APP_ID and BNB_PRIVATE_RPC. DEPLOYER_PRIVATE_KEY is never read.
  * - Store (C38): the shared Upstash store when both Upstash variables are set. Without them the
  *   server refuses to start, unless MOI_ALLOW_MEMORY_STORE is exactly "1", which gives a one-process
  *   memory store and prints a warning through `opts.warn` (console.warn by default).
@@ -98,6 +112,9 @@ async function checkRelayerMatches(client: PublicClient, vault: Address, relayer
  *   RELAYER_PRIVATE_KEY by HKDF (judge.ts deriveClientHashKey), so every instance of the server
  *   hashes alike without a second secret to set, and nothing can be undone to the key.
  * - C43: the vault's relayer() read on chain must equal RELAYER_PRIVATE_KEY's address.
+ * - BNB_PRIVATE_RPC, when set, is an https URL (escrow/privateRpc.ts) handed to the relayer, so a
+ *   version 3 purchase still waiting at the private RPC is offered there again before a claim
+ *   reuses its nonce. A value that does not parse is named in the EnvError.
  * - The public client (createBscClient, 5 s timeout, or `opts.client`), a Web3 API client for quotes
  *   and stocks (10 s), the relayer with its own wallet client, and a 60-second stocks cache. No wrap
  *   payment service, payee, sponsor or wrap price: /api/wrap is retired (C24).
@@ -117,6 +134,7 @@ export async function createServerDeps(
   const allowMemory = source.MOI_ALLOW_MEMORY_STORE === "1";
   if ((upstashUrl === undefined || upstashToken === undefined) && !allowMemory) bad.push("UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN");
   const { judge, privyAppId } = await readJudge(source, env.MOI_JUDGE_CODE, bad);
+  const privateRpc = readPrivateRpc(source, bad);
   if (bad.length > 0) throw new EnvError(bad);
 
   let store: KvStore;
@@ -149,6 +167,7 @@ export async function createServerDeps(
     maxGasPriceWei: env.MOI_RELAYER_MAX_GAS_PRICE_WEI,
     dailyCapWei: env.MOI_RELAYER_DAILY_CAP_WEI,
     allowMemoryStore: storeKind === "memory",
+    privateRpc,
   });
 
   return {
