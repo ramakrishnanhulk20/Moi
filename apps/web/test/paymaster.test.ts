@@ -1,23 +1,30 @@
 // Not covered here: Coinbase's real paymaster, a real passkey wallet, the live store and its Lua scripts (the
 // fake store below runs a copy of each in TypeScript), Coinbase's own allowlist, whether a sender really is a
 // Coinbase Smart Wallet, which the route does not check, and how a live wallet writes its Builder Code suffix
-// beyond the one suffix recorded from the chain. These tests hold the route to its rules with stand-ins for the
-// upstream, the store and the rate limiter: what is forwarded, what is refused before anything leaves the
-// server, the one suffix a wallet may add after the batch, how the daily limits count, and that the upstream's
-// URL is never shown.
+// beyond the one suffix recorded from the chain. The version 3 purchase is signed by a throwaway approver key that
+// stands in for the record's, and the vault's own checks on a purchase (key proof, windows, the pool) are not run.
+// These tests hold the route to its rules with stand-ins for the upstream, the store and the rate limiter: what is
+// forwarded, what is refused before anything leaves the server, the one suffix a wallet may add after the batch,
+// how the daily limits count, and that the upstream's URL is never shown.
 import { swapRouterAbi } from '@moi/base/abi/aero'
 import { AERO_SWAP_ROUTER, BASE_USDC } from '@moi/base/aero'
 import { DATA_SUFFIX, withBuilderCode, withoutBuilderCode } from '@moi/base/builderCode'
 import { loadMainnetDeployment } from '@moi/base/deployment'
+import { b20GiftVaultAbi } from '@moi/base/escrow/abi'
+import { allowanceBatch, withAlignedBuilderCode, type AllowanceBatch } from '@moi/base/escrow/buyCalls'
 import type { Limiters } from '@moi/base/ratelimit'
 import { giftCallData } from '@moi/base/send'
 import { LAUNCH_STOCKS } from '@moi/base/stocks'
 import type { StoreRedis } from '@moi/base/store'
-import { encodeFunctionData, erc20Abi, getAddress, parseAbi, size, stringToHex, zeroAddress, type Address, type Hex } from 'viem'
+import { loadBaseEscrowRecord } from '@moi/escrow/records'
+import { keyProofTypedData, moiDomain, poolRoute, serverOkTypedData, termsHash, type GiftTerms } from '@moi/escrow/typedData'
+import { encodeFunctionData, erc20Abi, getAddress, maxUint256, parseAbi, size, stringToHex, zeroAddress, type Address, type Hex } from 'viem'
 import { entryPoint06Address, entryPoint07Address } from 'viem/account-abstraction'
+import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   PAYMASTER_SCRIPTS,
+  SPONSOR_DEADLINE_MARGIN_SECONDS,
   answerPaymaster,
   answerSponsorStatus,
   paymasterSetup,
@@ -28,6 +35,19 @@ import {
 
 // The marker throws outside a React server build; vitest hoists this above the imports.
 vi.mock('server-only', () => ({}))
+
+// One test makes the version 3 record fail to load; every other read gets the real record.
+const escrowRecord = vi.hoisted(() => ({ fails: false }))
+vi.mock('@moi/escrow/records', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@moi/escrow/records')>()
+  return {
+    ...real,
+    loadBaseEscrowRecord: () => {
+      if (escrowRecord.fails) throw new Error(`${real.RECORD_FILES.baseEscrow} is not a version 3 Base vault record`)
+      return real.loadBaseEscrowRecord()
+    },
+  }
+})
 
 const at = (byte: string) => getAddress(`0x${byte.repeat(20)}`)
 const deployment = loadMainnetDeployment()
@@ -51,6 +71,16 @@ const INIT_CODE = `0x0ba5ed0c6aa8c49038f819e587e2633c4a9f428a${'3f'.repeat(68)}`
 const PAYMASTER_AND_DATA = `0x${'2f'.repeat(20)}${'ab'.repeat(40)}` as Hex
 const NOW = Date.UTC(2026, 10, 25, 12, 0, 0)
 const DAY_MS = 86_400_000
+const ESCROW = loadBaseEscrowRecord()
+const ESCROW_VAULT = ESCROW.address
+const ESCROW_DOMAIN = moiDomain(8453, ESCROW_VAULT)
+// Fresh on every run, so no key is ever written down. APPROVER stands in for the record's approver.
+const APPROVER = privateKeyToAccount(generatePrivateKey())
+const IMPOSTOR = privateKeyToAccount(generatePrivateKey())
+const CLAIM_KEY = privateKeyToAccount(generatePrivateKey())
+const NOW_SECONDS = BigInt(NOW / 1000)
+const BUY_DEADLINE = NOW_SECONDS + 300n
+const NOTE = stringToHex('for your birthday')
 
 // Written from the Solidity signature, not copied from the route, so a wrong copy of the wallet's ABI shows.
 const walletAbi = parseAbi([
@@ -166,6 +196,8 @@ beforeEach(() => {
     perSender: 5,
     total: 200,
     vault: VAULT,
+    escrowVault: ESCROW_VAULT,
+    escrowApprover: APPROVER.address,
     store: { redis: redis as unknown as StoreRedis, prefix: 'moi:test:' },
     limiters: limiters(),
     now: () => NOW,
@@ -181,6 +213,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  escrowRecord.fails = false
 })
 
 function post(body: unknown, raw?: string): Request {
@@ -404,6 +437,129 @@ describe('a suffix the wallet adds after the batch', () => {
   })
 })
 
+type BuyChange = Partial<{ payer: Address; token: Address; deadline: bigint; signer: PrivateKeyAccount; signedMinOut: bigint }>
+
+// Built as the server builds a version 3 purchase: S7's allowanceBatch, carrying a ServerOk the approver signed over
+// the purchase. `signer` and `signedMinOut` sign something other than what the batch carries.
+async function purchase(c: BuyChange = {}): Promise<AllowanceBatch> {
+  const payer = c.payer ?? SENDER
+  const deadline = c.deadline ?? BUY_DEADLINE
+  const route = poolRoute(STOCK!.tickSpacing)
+  const terms: GiftTerms = { token: c.token ?? STOCK!.token, slots: 2, opensAt: 0n, expiry: EXPIRY, gateToken: zeroAddress, gateMin: 0n, claimKey: CLAIM_KEY.address }
+  const keyProof = await CLAIM_KEY.signTypedData(keyProofTypedData(ESCROW_DOMAIN, payer))
+  const signed = { payer, terms: termsHash(terms, NOTE), amountIn: USDC_IN, minStockOut: c.signedMinOut ?? MIN_OUT, route, deadline }
+  const serverOk = await (c.signer ?? APPROVER).signTypedData(serverOkTypedData(ESCROW_DOMAIN, signed))
+  return allowanceBatch({ vault: ESCROW_VAULT, terms, note: NOTE, keyProof, payer, amountIn: USDC_IN, minStockOut: MIN_OUT, route, deadline, serverOk })
+}
+
+const walletCallsOf = (made: AllowanceBatch): Call[] => made.calls.map(({ to, value, data }) => ({ target: to, value, data }))
+const buyCalls = async (c: BuyChange = {}): Promise<Call[]> => walletCallsOf(await purchase(c))
+const approveData = (spender: Address, amount: bigint) => encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [spender, amount] })
+
+function buyAndGiftData(made: AllowanceBatch, payment: Hex): Hex {
+  const [terms, note, keyProof, buy, , serverOk] = made.args
+  return encodeFunctionData({ abi: b20GiftVaultAbi, functionName: 'buyAndGift', args: [terms, note, keyProof, buy, payment, serverOk] })
+}
+
+// The batch with call `index` changed by `change`, which also sees the purchase it was built from.
+async function changed(index: number, change: (call: Call, made: AllowanceBatch) => Call, c: BuyChange = {}): Promise<Call[]> {
+  const made = await purchase(c)
+  return walletCallsOf(made).map((call, i) => (i === index ? change(call, made) : call))
+}
+
+type BuyRefusal = Readonly<{ name: string; decision: string; calls: () => Promise<Call[]> }>
+
+const BUY_REFUSALS: readonly BuyRefusal[] = [
+  { name: 'ETH on the purchase call', decision: 'call_value', calls: () => changed(1, (call) => ({ ...call, value: 1n })) },
+  { name: 'a third call', decision: 'call_count', calls: async () => [...(await buyCalls()), { target: BASE_USDC, value: 0n, data: approveData(STRANGER, 1n) }] },
+  { name: 'the approve sent to another token', decision: 'buy_usdc_target', calls: () => changed(0, (call) => ({ ...call, target: STOCK!.token })) },
+  { name: 'an approve that carries the Builder Code', decision: 'buy_usdc_call', calls: () => changed(0, (call) => ({ ...call, data: withBuilderCode(call.data) })) },
+  { name: 'an approve to the first vault', decision: 'buy_usdc_spender', calls: () => changed(0, (call) => ({ ...call, data: approveData(VAULT, USDC_IN) })) },
+  { name: 'an unlimited approve', decision: 'buy_usdc_amount', calls: () => changed(0, (call) => ({ ...call, data: approveData(ESCROW_VAULT, maxUint256) })) },
+  { name: 'the purchase sent to the first vault', decision: 'buy_target', calls: () => changed(1, (call) => ({ ...call, target: VAULT })) },
+  {
+    name: 'a takeBack in place of the purchase',
+    decision: 'buy_call',
+    calls: () => changed(1, (call) => ({ ...call, data: withAlignedBuilderCode(encodeFunctionData({ abi: b20GiftVaultAbi, functionName: 'takeBack', args: [1n] })) })),
+  },
+  {
+    name: 'the Builder Code not word-aligned',
+    decision: 'buy_builder_code',
+    calls: () => changed(1, (call, made) => ({ ...call, data: withBuilderCode(buyAndGiftData(made, '0x')) })),
+  },
+  {
+    name: 'bytes slipped before the Builder Code',
+    decision: 'buy_builder_code',
+    calls: () => changed(1, (call, made) => ({ ...call, data: withAlignedBuilderCode(`${buyAndGiftData(made, '0x')}ab`) })),
+  },
+  { name: 'a purchase paid by another wallet', decision: 'buy_payer', calls: () => buyCalls({ payer: STRANGER }) },
+  {
+    name: 'a payment that is not empty',
+    decision: 'buy_payment',
+    calls: () => changed(1, (call, made) => ({ ...call, data: withAlignedBuilderCode(buyAndGiftData(made, `0x${'22'.repeat(65)}`)) })),
+  },
+  { name: 'a stock not on the list', decision: 'buy_stock', calls: () => buyCalls({ token: UNLISTED }) },
+  { name: 'a deadline in the past', decision: 'buy_expired', calls: () => buyCalls({ deadline: NOW_SECONDS - 60n }) },
+  { name: 'a deadline of this very second', decision: 'buy_expired', calls: () => buyCalls({ deadline: NOW_SECONDS }) },
+  { name: 'a deadline one second short of the margin', decision: 'buy_expired', calls: () => buyCalls({ deadline: NOW_SECONDS + 59n }) },
+  { name: 'a serverOk signed by another key', decision: 'buy_server_ok', calls: () => buyCalls({ signer: IMPOSTOR }) },
+  { name: 'a serverOk for a different minStockOut', decision: 'buy_server_ok', calls: () => buyCalls({ signedMinOut: MIN_OUT - 1n }) },
+]
+
+async function refusedAs(calls: Call[], decision: string): Promise<void> {
+  const asked = await ask(real(calls))
+  expect(errorOf(asked)).toEqual({ code: -32602, message: 'not_a_moi_gift' })
+  expect(asked.lines).toEqual([{ event: 'paymaster', decision, method: 'pm_getPaymasterData', sender: SENDER }])
+  expect(sent).toHaveLength(0)
+  expect(redis.counts.size).toBe(0)
+}
+
+describe('a version 3 purchase', () => {
+  it('sponsors the v3 purchase batch', async () => {
+    const calls = await buyCalls()
+    expect(batch(calls).endsWith(MARKER)).toBe(true)
+    expect((await ask(stub(calls))).json.result).toEqual(UPSTREAM_RESULT)
+    const asked = await ask(real(calls))
+    expect(asked.json).toEqual({ jsonrpc: '2.0', id: 1, result: UPSTREAM_RESULT })
+    expect(asked.lines).toEqual([{ event: 'paymaster', decision: 'forwarded', method: 'pm_getPaymasterData', sender: SENDER }])
+    expect(sent.map(({ body }) => JSON.parse(body) as unknown)).toEqual([stub(calls), real(calls)])
+    expect([...redis.counts.values()]).toEqual([1, 1])
+  })
+
+  it('sponsors a v3 purchase whose deadline is exactly the margin away', async () => {
+    const calls = await buyCalls({ deadline: NOW_SECONDS + SPONSOR_DEADLINE_MARGIN_SECONDS })
+    expect((await ask(real(calls))).json.result).toEqual(UPSTREAM_RESULT)
+  })
+
+  it('sponsors the v3 batch with a wallet suffix after it', async () => {
+    const body = rpc('pm_getPaymasterData', userOperation(`${batch(await buyCalls())}${MERGED_SUFFIX.slice(2)}` as Hex), { context: null })
+    const asked = await ask(body)
+    expect(asked.json.result).toEqual(UPSTREAM_RESULT)
+    expect(asked.lines[0]?.decision).toBe('forwarded')
+    expect(JSON.parse(sent[0]?.body ?? '')).toEqual(body)
+  })
+
+  it.each(BUY_REFUSALS)('refuses a v3 batch with $name ($decision)', async ({ calls, decision }) => {
+    await refusedAs(await calls(), decision)
+  })
+
+  it('the four-call batch for the first vault still passes', async () => {
+    const asked = await ask(real())
+    expect(asked.json.result).toEqual(UPSTREAM_RESULT)
+    expect(asked.lines).toEqual([{ event: 'paymaster', decision: 'forwarded', method: 'pm_getPaymasterData', sender: SENDER }])
+  })
+
+  it('a v3 batch aimed at the first vault is refused', async () => {
+    const calls = (await buyCalls()).map((call, i) => (i === 0 ? { ...call, data: approveData(VAULT, USDC_IN) } : { ...call, target: VAULT }))
+    await refusedAs(calls, 'buy_usdc_spender')
+  })
+
+  it('a four-call batch aimed at the v3 vault is refused', async () => {
+    const calls = giftCalls({ stockSpender: ESCROW_VAULT }).map((call, i) => (i === 3 ? { ...call, target: ESCROW_VAULT } : call))
+    await refusedAs(calls, 'stock_spender')
+  })
+})
+
 describe('the daily limits', () => {
   it('never counts the stub request', async () => {
     for (let i = 0; i < 10; i += 1) expect((await ask(stub())).json.result).toEqual(UPSTREAM_RESULT)
@@ -504,6 +660,20 @@ describe('the settings', () => {
     const ready = paymasterSetup({ ...store, CDP_PAYMASTER_URL: UPSTREAM_URL })
     expect(ready.kind).toBe('ready')
     if (ready.kind === 'ready') expect([ready.deps.perSender, ready.deps.total, ready.deps.vault, ready.deps.timeoutMs]).toEqual([5, 200, VAULT, 10_000])
+  })
+
+  it('setup is unavailable with no_escrow when the record fails', async () => {
+    const ready = paymasterSetup({ ...store, CDP_PAYMASTER_URL: UPSTREAM_URL })
+    expect(ready.kind === 'ready' ? [ready.deps.escrowVault, ready.deps.escrowApprover] : ready).toEqual([ESCROW.address, ESCROW.approver])
+    const calls = await buyCalls()
+    escrowRecord.fails = true
+    const setup = paymasterSetup({ ...store, CDP_PAYMASTER_URL: UPSTREAM_URL })
+    expect(setup).toEqual({ kind: 'unavailable', reason: 'no_escrow' })
+    const asked = await ask(real(calls), { setup })
+    expect(asked.status).toBe(503)
+    expect(asked.json).toEqual({ kind: 'refused', code: 'sponsor_unavailable' })
+    expect(asked.lines).toEqual([{ event: 'paymaster', decision: 'sponsor_unavailable', reason: 'no_escrow' }])
+    expect(sent).toHaveLength(0)
   })
 })
 

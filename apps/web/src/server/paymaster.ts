@@ -1,15 +1,19 @@
 import 'server-only'
 import { swapRouterAbi } from '@moi/base/abi/aero'
 import { giftVaultAbi } from '@moi/base/abi/giftVault'
-import { AERO_SWAP_ROUTER, BASE_USDC } from '@moi/base/aero'
+import { AERO_SWAP_ROUTER, BASE_MAINNET_CHAIN_ID, BASE_USDC } from '@moi/base/aero'
 import { carriesBuilderCode, withoutBuilderCode } from '@moi/base/builderCode'
 import { clientAddressKeys } from '@moi/base/clientAddress'
 import { loadMainnetDeployment } from '@moi/base/deployment'
 import { loadStoreEnv } from '@moi/base/env'
+import { b20GiftVaultAbi } from '@moi/base/escrow/abi'
+import { withAlignedBuilderCode } from '@moi/base/escrow/buyCalls'
 import { BoundedFetchError, boundedFetch } from '@moi/base/http'
 import { checkLimits, makeLimiters, type Limiters } from '@moi/base/ratelimit'
 import { stockByToken } from '@moi/base/stocks'
 import { makeStore, type Store } from '@moi/base/store'
+import { loadBaseEscrowRecord, type BaseEscrowRecord } from '@moi/escrow/records'
+import { moiDomain, poolRoute, recoverStrict, serverOkDigest, termsHash } from '@moi/escrow/typedData'
 import { decodeFunctionData, encodeFunctionData, erc20Abi, getAddress, hexToString, isAddress, isAddressEqual, zeroAddress, type Abi, type Address, type Hex } from 'viem'
 import { entryPoint06Address } from 'viem/account-abstraction'
 import { MAX_BODY_BYTES, readJsonBody, refusal } from './http.ts'
@@ -17,11 +21,13 @@ import type { PlatformMeta } from './platform.ts'
 
 // The paymaster a Base passkey wallet asks to pay its network fee (ERC-7677). Coinbase's paymaster URL carries
 // Moi's key and spends Moi's gas credit, so the wallet is handed this route instead, and a request goes on to
-// Coinbase only when its user operation is exactly the four calls of a Moi gift, from a wallet inside its daily
+// Coinbase only when its user operation is exactly the four calls of a Moi gift into the first vault, or exactly
+// the two calls of a purchase into the version 3 vault that Moi's approver signed, from a wallet inside its daily
 // limits. Coinbase's own allowlist and spend limits sit behind this as a second, independent wall.
 // Not covered: whether the sender really is a Coinbase Smart Wallet (its code and init code are not read), the
-// amounts inside the four calls, and someone who rotates through many sender addresses, who is held only by the
-// day's total and the per-address request ceiling.
+// amounts inside the four calls, whether the approver key on chain is still the one in the deploy record (the
+// vault refuses a ServerOk from any other), and someone who rotates through many sender addresses, who is held
+// only by the day's total and the per-address request ceiling.
 
 /** How long Coinbase's paymaster has to answer, headers and body. */
 export const UPSTREAM_TIMEOUT_MS = 10_000
@@ -29,6 +35,11 @@ export const UPSTREAM_TIMEOUT_MS = 10_000
 export const DEFAULT_GIFTS_PER_SENDER = 5
 /** Gifts sponsored in a UTC day across every sender when PAYMASTER_DAILY_GIFTS_TOTAL is blank. */
 export const DEFAULT_GIFTS_TOTAL = 200
+/**
+ * The least time a purchase's ServerOk must have left for Moi to pay its fee. A bundler can take a few blocks to
+ * include an operation, and one that lands after the deadline reverts with the fee already spent.
+ */
+export const SPONSOR_DEADLINE_MARGIN_SECONDS = 60n
 
 // A paymaster's answer is a few hundred bytes; anything near this is not one.
 const UPSTREAM_MAX_BYTES = 65_536
@@ -93,14 +104,21 @@ export type PaymasterDeps = Readonly<{
   total: number
   /** Moi's vault on Base mainnet, from its deploy record. */
   vault: Address
+  /** Moi's version 3 vault on Base mainnet, from its deploy record. */
+  escrowVault: Address
+  /** The key whose ServerOk the version 3 vault accepts, from the same record. */
+  escrowApprover: Address
   store: Store
   limiters: Limiters
   now: () => number
   timeoutMs: number
 }>
 
-/** Why the route cannot sponsor anything: a setting that is blank or malformed, or no vault or store to work with. */
-export type UnavailableReason = 'unset' | 'bad_url' | 'bad_per_sender' | 'bad_total' | 'no_vault' | 'no_store'
+/**
+ * Why the route cannot sponsor anything: a setting that is blank or malformed, or no vault, version 3 vault record
+ * or store to work with.
+ */
+export type UnavailableReason = 'unset' | 'bad_url' | 'bad_per_sender' | 'bad_total' | 'no_vault' | 'no_escrow' | 'no_store'
 
 export type PaymasterSetup = Readonly<{ kind: 'ready'; deps: PaymasterDeps }> | Readonly<{ kind: 'unavailable'; reason: UnavailableReason }>
 
@@ -124,6 +142,21 @@ export type GiftFault =
   | 'gift_target'
   | 'gift_call'
   | 'gift_token'
+  | 'buy_usdc_target'
+  | 'buy_usdc_call'
+  | 'buy_usdc_spender'
+  | 'buy_usdc_amount'
+  | 'buy_target'
+  | 'buy_call'
+  | 'buy_builder_code'
+  | 'buy_payer'
+  | 'buy_payment'
+  | 'buy_stock'
+  | 'buy_expired'
+  | 'buy_server_ok'
+
+/** The vaults a sponsored batch may reach: the first Base vault, and the version 3 vault with its approver. */
+export type SponsoredVaults = Readonly<{ first: Address; escrow: Address; approver: Address }>
 
 type PublicCode =
   | 'bad_request'
@@ -235,9 +268,10 @@ let live: PaymasterSetup | undefined
 
 /**
  * The route's wiring from the settings: CDP_PAYMASTER_URL (https), PAYMASTER_DAILY_GIFTS_PER_SENDER (default 5)
- * and PAYMASTER_DAILY_GIFTS_TOTAL (default 200), each a whole number from 1 to 999,999, the store, and Moi's
- * Base mainnet vault from its deploy record. 'unavailable' with the reason when the URL is blank, any of these
- * is malformed, or there is no vault or store, so a half-configured server sponsors nothing. Built once per
+ * and PAYMASTER_DAILY_GIFTS_TOTAL (default 200), each a whole number from 1 to 999,999, the store, Moi's first
+ * Base mainnet vault from its deploy record, and the version 3 vault and its approver from theirs. 'unavailable'
+ * with the reason when the URL is blank, any of these is malformed, or there is no vault, version 3 record or
+ * store, so a half-configured server sponsors nothing. Built once per
  * server instance for process.env; never throws, and makes no request.
  */
 export function paymasterSetup(source: Record<string, string | undefined> = process.env): PaymasterSetup {
@@ -263,6 +297,12 @@ function buildSetup(source: Record<string, string | undefined>): PaymasterSetup 
     vault = undefined
   }
   if (vault === undefined) return unavailable('no_vault')
+  let escrow: BaseEscrowRecord
+  try {
+    escrow = loadBaseEscrowRecord()
+  } catch {
+    return unavailable('no_escrow')
+  }
   let store: Store
   try {
     store = makeStore(loadStoreEnv(source))
@@ -271,7 +311,18 @@ function buildSetup(source: Record<string, string | undefined>): PaymasterSetup 
   }
   return {
     kind: 'ready',
-    deps: { upstreamUrl, perSender, total, vault, store, limiters: makeLimiters(store, blockedCallers), now: Date.now, timeoutMs: UPSTREAM_TIMEOUT_MS },
+    deps: {
+      upstreamUrl,
+      perSender,
+      total,
+      vault,
+      escrowVault: escrow.address,
+      escrowApprover: escrow.approver,
+      store,
+      limiters: makeLimiters(store, blockedCallers),
+      now: Date.now,
+      timeoutMs: UPSTREAM_TIMEOUT_MS,
+    },
   }
 }
 
@@ -366,6 +417,90 @@ export function giftFault(callData: Hex, sender: Address, vault: Address): GiftF
   if (gift?.functionName !== 'createGift') return 'gift_call'
   if (!isAddressEqual(gift.args[0].token, stock.token)) return 'gift_token'
   return undefined
+}
+
+// The batch is read as it is first. On the version 3 batch the last call already ends in Moi's word-aligned
+// suffix, so the batch itself ends in the ERC-8021 marker, and cutting that as if a wallet had added it would
+// break the batch. A wallet's own suffix after it is still allowed: the batch read as it is then fails, and the
+// read without the wallet's suffix is tried.
+function walletCalls(callData: Hex): readonly WalletCall[] | undefined {
+  const batch = strictDecode(smartWalletAbi, callData) ?? strictDecode(smartWalletAbi, withoutWalletSuffix(callData))
+  return batch?.args[0]
+}
+
+// The decoder alone, which stops where the encoding ends; the caller holds every byte after that to the suffix.
+function buyArgs(data: Hex) {
+  try {
+    const read = decodeFunctionData({ abi: b20GiftVaultAbi, data })
+    return read.functionName === 'buyAndGift' ? read.args : undefined
+  } catch {
+    return undefined
+  }
+}
+
+// A purchase the vault refuses still burns the gas Moi pays for. The ServerOk is the one input only Moi's server
+// can make, so a batch is sponsored only when its ServerOk covers these exact values and has not run out; the
+// payer and the empty payment make it the allowance path, which the payer sends itself. The vault's other checks
+// (key proof, windows, the holder rule, the pool) stay the vault's.
+async function purchaseFault(calls: readonly WalletCall[], sender: Address, vaults: SponsoredVaults, nowSeconds: bigint): Promise<GiftFault | undefined> {
+  if (calls.length !== 2) return 'call_count'
+  if (calls.some((call) => call.value !== 0n)) return 'call_value'
+  const [allow, purchase] = calls as readonly [WalletCall, WalletCall]
+
+  if (!isAddressEqual(allow.target, BASE_USDC)) return 'buy_usdc_target'
+  const approve = strictDecode(erc20Abi, allow.data)
+  if (approve?.functionName !== 'approve') return 'buy_usdc_call'
+  const [spender, allowance] = approve.args
+  if (!isAddressEqual(spender, vaults.escrow)) return 'buy_usdc_spender'
+
+  if (!isAddressEqual(purchase.target, vaults.escrow)) return 'buy_target'
+  const args = buyArgs(purchase.data)
+  if (args === undefined) return 'buy_call'
+  const rebuilt = withAlignedBuilderCode(encodeFunctionData({ abi: b20GiftVaultAbi, functionName: 'buyAndGift', args }))
+  if (rebuilt.toLowerCase() !== purchase.data.toLowerCase()) return 'buy_builder_code'
+  const [terms, note, , buy, payment, serverOk] = args
+  if (allowance !== buy.amountIn) return 'buy_usdc_amount'
+  if (!isAddressEqual(buy.payer, sender)) return 'buy_payer'
+  if (payment !== '0x') return 'buy_payment'
+  const stock = stockByToken(terms.token)
+  if (stock === undefined) return 'buy_stock'
+  if (buy.deadline < nowSeconds + SPONSOR_DEADLINE_MARGIN_SECONDS) return 'buy_expired'
+
+  let digest: Hex
+  try {
+    digest = serverOkDigest(moiDomain(BASE_MAINNET_CHAIN_ID, vaults.escrow), {
+      payer: buy.payer,
+      terms: termsHash(terms, note),
+      amountIn: buy.amountIn,
+      minStockOut: buy.minStockOut,
+      route: poolRoute(stock.tickSpacing),
+      deadline: buy.deadline,
+    })
+  } catch {
+    return 'buy_server_ok'
+  }
+  const signer = await recoverStrict(digest, serverOk)
+  return signer !== null && isAddressEqual(signer, vaults.approver) ? undefined : 'buy_server_ok'
+}
+
+/**
+ * Why `callData` is not a batch Moi pays the fee for when `sender` sends it, or undefined when it is. The smart
+ * wallet's executeBatch, read as it is or without one wallet suffix after it, must hold exactly four or exactly
+ * two calls ('not_execute_batch', 'call_count'). Four calls are a gift into the first vault, judged by giftFault
+ * with `vaults.first`, unchanged. Two calls are a purchase into the version 3 vault, as allowanceBatch builds it,
+ * in this order, each its own fault: no ETH on either call; USDC's approve, exactly encoded with nothing after it,
+ * to `vaults.escrow`; the vault's buyAndGift whose data is its own exact encoding followed by the word-aligned
+ * Builder Code (withAlignedBuilderCode); the approve for exactly the purchase's amountIn; the payer is `sender`;
+ * the payment is empty; the gift's token is a launch stock; the purchase deadline is after `nowSeconds`; and the
+ * ServerOk recovers, by recoverStrict, to `vaults.approver` over this vault's domain on Base and the purchase's own
+ * payer, terms, amountIn, minStockOut, the stock's pool route and deadline.
+ */
+export async function sponsoredFault(callData: Hex, sender: Address, vaults: SponsoredVaults, nowSeconds: bigint): Promise<GiftFault | undefined> {
+  const calls = walletCalls(callData)
+  if (calls === undefined) return 'not_execute_batch'
+  if (calls.length === 4) return giftFault(callData, sender, vaults.first)
+  if (calls.length === 2) return purchaseFault(calls, sender, vaults, nowSeconds)
+  return 'call_count'
 }
 
 type Envelope = Readonly<{ id: RpcId; method: unknown; params: unknown }>
@@ -496,7 +631,8 @@ async function judge(deps: PaymasterDeps, body: unknown, meta: PlatformMeta): Pr
   const operation = parseUserOperation(userOperation)
   if (operation === undefined) return refuse('bad_user_operation')
   const { sender } = operation
-  const fault = giftFault(operation.callData, sender, deps.vault)
+  const vaults: SponsoredVaults = { first: deps.vault, escrow: deps.escrowVault, approver: deps.escrowApprover }
+  const fault = await sponsoredFault(operation.callData, sender, vaults, BigInt(Math.floor(deps.now() / 1000)))
   if (fault !== undefined) return { id, method, sender, decision: fault, refuse: 'not_a_moi_gift' }
 
   let keys: ReturnType<typeof clientAddressKeys>
@@ -552,8 +688,8 @@ export function printLine(line: PaymasterLogLine): void {
  * 3. a JSON-RPC error with a fixed code for: a batch or a malformed request ('bad_request'), another method
  *    ('method_not_found'), params that are not [userOperation, entryPoint, chainId, context?] ('bad_params'),
  *    a chain other than 0x2105 ('wrong_chain'), an EntryPoint other than v0.6 ('wrong_entry_point'), a user
- *    operation that is not v0.6's shape ('bad_user_operation'), calls that are not a Moi gift by the sender
- *    ('not_a_moi_gift', see giftFault), the caller's address over its request ceiling or unknown
+ *    operation that is not v0.6's shape ('bad_user_operation'), calls that are not a Moi gift or purchase by the
+ *    sender ('not_a_moi_gift', see sponsoredFault), the caller's address over its request ceiling or unknown
  *    ('rate_limited'), and, for pm_getPaymasterData only, the sender's or the day's gift count reached
  *    ('sender_limit', 'daily_limit'); a store that does not answer is 'store_unavailable';
  * 4. only then the request goes to Coinbase within UPSTREAM_TIMEOUT_MS, and its result comes back unchanged;
