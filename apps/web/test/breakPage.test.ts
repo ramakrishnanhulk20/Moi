@@ -1,5 +1,5 @@
 // Not covered here: a real node, a real run, the page in a browser or its layout. These tests prove the words the
-// break page prints for each answer the engine can give, the amount and time formats, the take-backs section
+// break page prints for each answer the engine can give, the amount and time formats, the hand-backs section
 // with and without a record, and the two states a card shows before it has read a gift.
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -106,6 +106,19 @@ describe('the result of one run', () => {
     expect(textOf(html)).toBe(`Refused, as it should be Refused by the vault: GiftExpired. Once a gift’s time is up, nobody can open it. ${FOOTER}`)
   })
 
+  it('says the vault refused a take-back from a wallet that did not send the gift', () => {
+    const html = shown({ scenario: 'take_back_stranger', result: 'refused', reason: 'NotSender', recipient: '0x000000000000000000000000000000000000dEaD' })
+    expect(html).toContain('data-tone="gold-deep"')
+    expect(textOf(html)).toBe(`Refused, as it should be Refused by the vault: NotSender. Only the wallet that sent a gift can take it back. ${FOOTER}`)
+  })
+
+  it('says the vault refused a hand-back signed by a key that is not the gift’s', () => {
+    const html = shown({ scenario: 'decline_wrong_key', result: 'refused', reason: 'BadKeySignature', recipient: SENDER })
+    expect(textOf(html)).toBe(
+      `Refused, as it should be Refused by the vault: BadKeySignature. Only the key in the gift’s link can hand it back to its sender. ${FOOTER}`,
+    )
+  })
+
   it('says any other refusal in one short sentence', () => {
     const html = shown({ scenario: 'claim_ok', result: 'refused', reason: 'unknown' })
     expect(textOf(html)).toBe(`Refused, as it should be Refused: unknown. Nothing moved. ${FOOTER}`)
@@ -164,7 +177,7 @@ describe('the live region under a row', () => {
 })
 
 describe('the chain clock the facts line uses', () => {
-  const none = { claim_ok: null, claim_sanctioned: null, claim_expired: null, refund_after_expiry: null }
+  const none = { claim_ok: null, claim_sanctioned: null, claim_expired: null, take_back_stranger: null, decline_wrong_key: null, refund_after_expiry: null }
   const ran = (patch: Partial<BreakOutcome>) => ({ outcome: outcome(patch), checked: null })
 
   it('starts at the time the gift was read at', () => {
@@ -178,6 +191,11 @@ describe('the chain clock the facts line uses', () => {
   it('takes the newest time of the two claim runs when it is later than the read', () => {
     expect(chainClock(50n, { ...none, claim_ok: ran({ blockTime: 100n }), claim_sanctioned: ran({ scenario: 'claim_sanctioned', blockTime: 200n }) })).toBe(200n)
     expect(chainClock(50n, { ...none, claim_ok: ran({ blockTime: 300n }), claim_sanctioned: ran({ scenario: 'claim_sanctioned', blockTime: 200n }) })).toBe(300n)
+  })
+
+  it('takes the time of the take-back and hand-back runs too, which leave the clock alone', () => {
+    expect(chainClock(50n, { ...none, take_back_stranger: ran({ scenario: 'take_back_stranger', blockTime: 400n }) })).toBe(400n)
+    expect(chainClock(50n, { ...none, claim_ok: ran({ blockTime: 300n }), decline_wrong_key: ran({ scenario: 'decline_wrong_key', blockTime: 600n }) })).toBe(600n)
   })
 
   it('never goes back to an earlier time than the read', () => {
@@ -252,9 +270,9 @@ describe('the facts line under a chain', () => {
   })
 
   it('says a gift that is no longer open refuses every claim, and keeps the facts', () => {
-    const text = textOf(facts({ kind: 'read', gift: { ...gift, state: 'Refunded' } }))
+    const text = textOf(facts({ kind: 'read', gift: { ...gift, state: 'TakenBack' } }))
     expect(text).toContain('Gift 14 ·')
-    expect(text).toContain('This demo gift is no longer open, so the vault refuses every claim on it. The real take-back below shows how it ended.')
+    expect(text).toContain('This demo gift is no longer open, so the vault refuses every claim on it. The real hand-back below shows how it ended.')
   })
 
   it('does not say the gift is closed while it is open', () => {
@@ -279,19 +297,19 @@ describe('the facts line under a chain', () => {
 describe('a chain card before it has read a gift', () => {
   const buttons = (html: string) => [...html.matchAll(/<button\b[^>]*>/g)].map((match) => match[0])
 
-  it('says the demo gift is being set up when the chain has no gift id, with all four buttons off', () => {
+  it('says the demo gift is being set up when the chain has no gift id, with all six buttons off', () => {
     expect(CARD_GIFTS.base.giftId).toBeNull()
     const html = renderToStaticMarkup(createElement(BreakCard, { chain: 'base' }))
     const text = textOf(html)
     expect(text).toContain('Base Moi’s demo gift on Base is being set up.')
     expect(text).toContain('See the vault')
     const found = buttons(html)
-    expect(found).toHaveLength(4)
+    expect(found).toHaveLength(6)
     for (const button of found) expect(button).toContain('disabled')
     expect(html).toContain(`href="https://basescan.org/address/${BREAK_GIFTS.base.vault}"`)
   })
 
-  it('shows the four rows and the address field word for word', () => {
+  it('shows the six rows and the address field word for word', () => {
     const text = textOf(renderToStaticMarkup(createElement(BreakCard, { chain: 'base' })))
     for (const words of [
       'Open it to a normal address',
@@ -301,6 +319,10 @@ describe('a chain card before it has read a gift', () => {
       'Or try any address',
       'Open it after it runs out',
       'The clock is moved past the gift’s end.',
+      'Take it back as a stranger',
+      'A wallet that did not send the gift asks for it back.',
+      'Hand it back without its key',
+      'A hand-back signed by a key that is not the gift’s.',
       'Let it run out, then take it back',
       'Anyone may send this once the time is up.',
     ]) {
@@ -320,7 +342,7 @@ describe('a chain card before it has read a gift', () => {
     for (const chain of ['base', 'bnb'] as const) {
       const html = renderToStaticMarkup(createElement(BreakCard, { chain }))
       const rows = html.split('<li class="break-row">').slice(1)
-      expect(rows).toHaveLength(4)
+      expect(rows).toHaveLength(6)
       for (const row of rows) expect(row.split('<div class="break-live" role="status" aria-live="polite"></div>')).toHaveLength(2)
     }
   })
@@ -332,18 +354,18 @@ describe('a chain card before it has read a gift', () => {
   })
 })
 
-describe('the real take-backs', () => {
+describe('the real hand-backs', () => {
   const record: BreakRecord = { txHash: `0x${'ab'.repeat(32)}`, giftId: 14n, block: 99_000_000n, at: 1_795_856_730n }
 
   it('says not recorded yet for a chain with no record, and links nothing', () => {
     const html = renderToStaticMarkup(createElement(BreakTakeBacks, { records: { base: null, bnb: null } }))
-    expect(textOf(html)).toBe('Real take-backs Base Not recorded yet. BNB Chain Not recorded yet.')
+    expect(textOf(html)).toBe('Real hand-backs Base Not recorded yet. BNB Chain Not recorded yet.')
     expect(html).not.toContain('<a')
   })
 
   it('says the gift went back, with its date and a link to the transaction, when a record exists', () => {
     const html = renderToStaticMarkup(createElement(BreakTakeBacks, { records: { base: null, bnb: record } }))
-    expect(textOf(html)).toBe('Real take-backs Base Not recorded yet. BNB Chain Gift 14 went back to its sender on 28 Nov 2026 UTC. See the transaction')
+    expect(textOf(html)).toBe('Real hand-backs Base Not recorded yet. BNB Chain Gift 14 went back to its sender on 28 Nov 2026 UTC. See the transaction')
     expect(html).toContain(`href="https://bscscan.com/tx/${record.txHash}"`)
   })
 
@@ -361,7 +383,8 @@ describe('the real take-backs', () => {
 
   it('reads the committed records when none are passed', () => {
     const text = textOf(renderToStaticMarkup(createElement(BreakTakeBacks)))
-    expect(text.startsWith('Real take-backs Base')).toBe(true)
+    expect(text.startsWith('Real hand-backs Base')).toBe(true)
+    expect(text).toContain('Gift 3 went back to its sender on 30 Nov 2026 UTC.')
   })
 })
 
@@ -371,7 +394,8 @@ describe('how this works', () => {
     const text = textOf(html)
     expect(text).toContain('A simulation asks the chain’s public node to run a transaction as if it were sent, on the chain as it is now, and report what would happen.')
     expect(text).toContain('Nothing is signed by a wallet, nothing is sent, and no fee is paid.')
-    expect(text).toContain('So for each run this page makes a throwaway key and, inside the simulation only, puts it where the gift’s key is kept.')
+    expect(text).toContain('So for each opening this page makes a throwaway key and, inside the simulation only, puts it where the gift’s key is kept.')
+    expect(text).toContain('The take-back and hand-back tries use no such stand-in: they are sent from a stranger’s wallet, or signed by a wrong key, exactly as an attacker would.')
     expect(text).toContain('The vault’s code, the gift, the stock token and its sanctions list are all real.')
     expect(text).toContain('The block number on each result is where it ran, so anyone can check it.')
     expect(html.startsWith('<section class="proof-rise proof-part" data-seen="false" aria-labelledby="break-how">')).toBe(true)

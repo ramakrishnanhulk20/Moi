@@ -1,12 +1,11 @@
 import { b20ErrorsAbi, b20TokenAbi, policyRegistryAbi } from '@moi/base/abi/b20'
-import { giftVaultAbi as baseVaultAbi } from '@moi/base/abi/giftVault'
 import { POLICY_REGISTRY_ADDRESS, POLICY_SCOPES } from '@moi/base/b20'
-import { moiDomain, moiTypes } from '@moi/base/eip712'
-import { giftVaultAbi as bnbVaultAbi } from '@moi/bnb/generated/giftVaultAbi'
-import { CLAIM_TYPES, claimDomain } from '@moi/bnb/gift'
+import { b20GiftVaultAbi } from '@moi/base/escrow/abi'
+import { bStockGiftVaultAbi } from '@moi/bnb/escrow/abi'
+import { giftState, type GiftState } from '@moi/escrow/state'
+import { approvalTypedData, claimTypedData, declineTypedData, moiDomain } from '@moi/escrow/typedData'
 import {
   BaseError,
-  concatHex,
   createPublicClient,
   decodeErrorResult,
   decodeEventLog,
@@ -31,12 +30,19 @@ import {
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { BREAK_GIFTS, type BreakChain, type BreakGift } from './breakGifts.ts'
 
-// The /break engine. It runs Moi's real vault claim and refund on a real gift as a simulation on a public node,
-// with a throwaway key standing in for the gift's own key, and reports what the chain did. It never sends a
-// transaction, never calls a Moi route and never holds a real key. Rules B1 to B5 are C34 in
-// chains/base/docs/security/threat-model.md and C62 in chains/bnb/docs/security/threat-model.md.
+// The /break engine. It runs Moi's real vault doors (claim, refund, takeBack and decline) on a real gift as a
+// simulation on a public node, with throwaway keys standing in for the gift's own key and Moi's approver where a
+// claim needs them, and reports what the chain did. It never sends a transaction, never calls a Moi route and never
+// holds a real key. Rules B1 to B5 are C34 in chains/base/docs/security/threat-model.md and C62 in
+// chains/bnb/docs/security/threat-model.md.
 
-export type BreakScenario = 'claim_ok' | 'claim_sanctioned' | 'claim_expired' | 'refund_after_expiry'
+export type BreakScenario =
+  | 'claim_ok'
+  | 'claim_sanctioned'
+  | 'claim_expired'
+  | 'refund_after_expiry'
+  | 'take_back_stranger'
+  | 'decline_wrong_key'
 
 /** One token transfer the simulated call made. Amounts are raw token units. */
 export type BreakMove = Readonly<{ token: Address; from: Address; to: Address; amount: bigint }>
@@ -46,12 +52,13 @@ export type BreakMove = Readonly<{ token: Address; from: Address; to: Address; a
  * - `result`: 'paid' when the vault emitted its claim event and the token moved to the recipient; 'returned'
  *   when the vault emitted its refund event and the token moved to the gift's stored sender; 'refused' when the
  *   call reverted; 'unavailable' when nothing trustworthy could be shown.
- * - `reason`: for 'refused', the revert's error name (GiftExpired, PolicyForbids, UserSanctioned, ...) or
- *   'unknown'; for 'unavailable', GiftNotOpen when the gift is no longer open, otherwise which case it was
- *   (no_gift, rate_limited, timeout, method_refused, ...); null for 'paid' and 'returned'.
+ * - `reason`: for 'refused', the revert's error name (GiftExpired, NotSender, BadKeySignature, PolicyForbids,
+ *   UserSanctioned, ...) or 'unknown'; for 'unavailable', GiftNotOpen when the gift is no longer open, otherwise
+ *   which case it was (no_gift, rate_limited, timeout, method_refused, ...); null for 'paid' and 'returned'.
  * - `block`: the real block whose state the run used (B3); null only when no block was read.
  * - `blockTime`: the clock the vault saw inside the simulation, in Unix seconds.
- * - `recipient`: where the payout was aimed: the claim's recipient, or the stored sender for a refund.
+ * - `recipient`: where the payout was aimed: the claim's recipient, the stored sender for a refund or a hand-back,
+ *   or the stranger's own wallet for a take-back, which is where takeBack pays.
  * - `note`: plain words for the page, never text taken from a node.
  */
 export type BreakOutcome = Readonly<{
@@ -66,11 +73,8 @@ export type BreakOutcome = Readonly<{
   note: string | null
 }>
 
-const BASE_STATES = ['None', 'Open', 'Claimed', 'Declined', 'Closed', 'Refunded'] as const
-const BNB_STATES = ['None', 'Open', 'Claimed', 'Refunded'] as const
-
-/** A gift's state by the vault's own names. BNB Chain's vault has only None, Open, Claimed and Refunded. */
-export type BreakGiftState = (typeof BASE_STATES)[number]
+/** A gift's state by the vault's own names: the version 3 vault's on both chains, TakenBack included. */
+export type BreakGiftState = GiftState<'v3'>
 
 /** The demo gift as the page shows it. `amount` is what one claim pays, in raw token units. `time` is the chain's block time, in Unix seconds, at the block the read used. */
 export type BreakGiftRead = Readonly<{
@@ -87,7 +91,7 @@ export type BreakGiftRead = Readonly<{
 /**
  * - `recipient`: for 'claim_ok' and 'claim_expired' the address to pay (default ORDINARY_RECIPIENT); for
  *   'claim_sanctioned' the address to check against the token's list and then pay (default
- *   DEFAULT_BLOCKED_CANDIDATE). A refund always pays the gift's stored sender, so it ignores this.
+ *   DEFAULT_BLOCKED_CANDIDATE). The other doors pay where the vault says, so they ignore this.
  * - `fetchFn`: the fetch to reach the node with, for tests. Default: the global fetch.
  * - `now`: Unix seconds. The simulation runs no earlier than this; ignored when the chain is already later,
  *   because a block clock only moves forward.
@@ -165,19 +169,33 @@ const METHOD_CODES: ReadonlySet<number> = new Set([-32601, -32004])
 // Multicall3 sits at this address on Base, BNB Chain and Base Sepolia (the same 3,808 bytes on each, read on 27
 // November 2026). It lets one eth_call read the block, the chain and the gift together at the same block.
 const MULTICALL3: Address = '0xcA11bde05977b3631167028862bE2a173976CA11'
-// Anyone may submit a Base claim or either refund. BNB claims come from the vault's own relayer() instead.
+// Anyone may submit a claim, a hand-back or a refund, and this address is nobody's sender, so a take-back from it is
+// a stranger's.
 const SUBMITTER: Address = '0x000000000000000000000000000000000000dEaD'
-// Base's vault takes an approval deadline at most 10 minutes past block time; 5 minutes covers the node's own
-// choice of the next block's time.
+// The vault takes an approval deadline at most 10 minutes past block time; 5 minutes covers the node's own choice
+// of the next block's time.
 const APPROVAL_LIFETIME = 300n
 
-// Storage slots from `forge inspect GiftVault storage-layout`, matched to live storage reads on 27 November 2026.
-// Both vaults are immutable, so these cannot move. A gift's claim key is the third word of its record on both.
-const BASE_SLOTS = { gifts: 10n, approver: 8n, pendingApprover: 9n } as const
-const BNB_SLOTS = { gifts: 9n } as const
-const CLAIM_KEY_WORD = 2n
-const BNB_OPEN = 1
-const ZERO_WORD: Hex = pad('0x00', { size: 32 })
+/**
+ * Where the version 3 vault keeps what a claim's stand-ins replace, from `forge inspect B20GiftVault storageLayout`
+ * and `forge inspect BStockGiftVault storageLayout` (30 November 2026, kept in test/fixtures/break/*-vault-storage.json,
+ * which the tests hold this to). Both vaults inherit GiftEscrow and add nothing before it, so the slots are the same
+ * on both chains, and neither vault can be upgraded, so they cannot move.
+ * - `gifts`: the mapping of gift records; `claimKeyWord`: the gift's claim key, alone in the third word of its record.
+ * - `approverSlot`: the approver (bytes 0 to 19) and the approval epoch (from byte `epochByte`, 8 bytes).
+ * - `pendingSlot`: a waiting approver (bytes 0 to 19), when it takes effect (bytes 20 to 27) and the stop flag (byte
+ *   `stoppedByte`).
+ * Exported for its tests.
+ */
+export const VAULT_STORAGE = Object.freeze({
+  gifts: 8n,
+  claimKeyWord: 2n,
+  approverSlot: 13n,
+  epochByte: 20,
+  pendingSlot: 14n,
+  stoppedByte: 28,
+})
+
 const WORD_LIMIT = 1n << 256n
 
 const multicallAbi = parseAbi([
@@ -203,38 +221,37 @@ const tokenAbi = parseAbi([
   'function symbol() view returns (string)',
 ])
 
-const BASE_REFUSALS: Abi = [...baseVaultAbi, ...b20ErrorsAbi]
-const BNB_REFUSALS: Abi = [...bnbVaultAbi, ...complianceAbi]
+// Each chain's own vault ABI. The doors, getGift and the approver reads come from GiftEscrow on both, so they encode
+// the same on either; each chain's ABI also names its own refusals.
+const VAULT_ABIS = { base: b20GiftVaultAbi, bnb: bStockGiftVaultAbi } as const
+const vaultAbi = (chain: BreakChain) => VAULT_ABIS[chain]
 
-// Refusals only a stand-in that did not take can cause: the swapped key or approver was not the one the vault
-// read, or the relayer moved. Shown as refusals they would be made up, so they read as unavailable (standard 4).
-const STAND_IN_FAILURES: ReadonlySet<string> = new Set([
-  'BadSigner',
-  'BadKeySignature',
-  'BadApproval',
-  'ApprovalExpired',
-  'ApprovalWindowTooLong',
-  'NotRelayer',
-  'ECDSAInvalidSignature',
-  'ECDSAInvalidSignatureLength',
-  'ECDSAInvalidSignatureS',
-])
+const REFUSALS: Readonly<Record<BreakChain, Abi>> = {
+  base: [...b20GiftVaultAbi, ...b20ErrorsAbi],
+  bnb: [...bStockGiftVaultAbi, ...complianceAbi],
+}
+
+// Refusals a claim can only get from a stand-in that did not take: the swapped claim key or approver was not the
+// one the vault read. Shown as refusals they would be made up, so they read as unavailable (standard 4).
+const STAND_IN_FAILURES: ReadonlySet<string> = new Set(['BadKeySignature', 'BadApproval', 'ApprovalExpired', 'ApprovalWindowTooLong'])
 // The token's own list refusing an address: Base's policy registry, BNB's compliance contract.
 const LIST_REFUSALS: ReadonlySet<string> = new Set(['PolicyForbids', 'UserSanctioned', 'UserBlocked'])
 
 const TRANSFER_TOPIC = encodeEventTopics({ abi: tokenAbi, eventName: 'Transfer' })[0]
-const EVENT_TOPICS = {
-  base: {
-    GiftClaimed: encodeEventTopics({ abi: baseVaultAbi, eventName: 'GiftClaimed' })[0],
-    GiftRefunded: encodeEventTopics({ abi: baseVaultAbi, eventName: 'GiftRefunded' })[0],
-  },
-  bnb: {
-    GiftClaimed: encodeEventTopics({ abi: bnbVaultAbi, eventName: 'GiftClaimed' })[0],
-    GiftRefunded: encodeEventTopics({ abi: bnbVaultAbi, eventName: 'GiftRefunded' })[0],
-  },
-} as const
 
-const SCENARIOS: ReadonlySet<string> = new Set(['claim_ok', 'claim_sanctioned', 'claim_expired', 'refund_after_expiry'])
+type Door = 'claim' | 'refund' | 'takeBack' | 'decline'
+
+// Which vault door each scenario knocks on.
+const DOORS: Readonly<Record<BreakScenario, Door>> = Object.freeze({
+  claim_ok: 'claim',
+  claim_sanctioned: 'claim',
+  claim_expired: 'claim',
+  refund_after_expiry: 'refund',
+  take_back_stranger: 'takeBack',
+  decline_wrong_key: 'decline',
+})
+
+const isScenario = (value: unknown): value is BreakScenario => typeof value === 'string' && Object.hasOwn(DOORS, value)
 
 type FetchFn = typeof fetch
 
@@ -360,66 +377,59 @@ type GiftRecord = Readonly<{
   open: boolean
   token: Address
   sender: Address
+  opensAt: bigint
   expiry: bigint
   /** What one claim pays. */
   payout: bigint
 }>
 
-type Snapshot = Readonly<{ block: bigint; time: bigint; gift: GiftRecord; relayer: Address | null }>
+/**
+ * The run's one read, all at one block. `epoch` and `stopped` are approvalEpoch() and approverStopped() as the vault
+ * answers them, which already count an approver change that has come due, so a stand-in built from them matches
+ * what any real approval at this block would face.
+ */
+type Snapshot = Readonly<{ block: bigint; time: bigint; gift: GiftRecord; epoch: bigint; stopped: boolean }>
 
-function baseGift(data: Hex): GiftRecord {
-  const gift = decodeFunctionResult({ abi: baseVaultAbi, functionName: 'getGift', data })
-  const state = BASE_STATES[gift.state]
-  if (state === undefined) throw refuse('bad_answer')
+function giftOf(chain: BreakChain, data: Hex): GiftRecord {
+  const gift = decodeFunctionResult({ abi: vaultAbi(chain), functionName: 'getGift', data })
+  let state: BreakGiftState
+  try {
+    state = giftState('v3', gift.state)
+  } catch {
+    throw refuse('bad_answer')
+  }
   return {
     state,
     // Open always means slots are left; the second test matches the vault's own GiftNotOpen check.
     open: state === 'Open' && gift.claimed < gift.slots,
     token: getAddress(gift.token),
     sender: getAddress(gift.sender),
+    opensAt: gift.opensAt,
     expiry: gift.expiry,
     payout: gift.amountPerSlot,
   }
 }
 
-function bnbGift(data: Hex): GiftRecord {
-  const gift = decodeFunctionResult({ abi: bnbVaultAbi, functionName: 'getGift', data })
-  const state = BNB_STATES[gift.state]
-  if (state === undefined) throw refuse('bad_answer')
-  return {
-    state,
-    open: state === 'Open',
-    token: getAddress(gift.token),
-    sender: getAddress(gift.sender),
-    expiry: gift.expiry,
-    payout: gift.amount,
-  }
-}
-
-/** The run's one gift read: the block, its time, the chain and the gift, all from one eth_call at one block. */
+/** The run's one gift read: the block, its time, the chain, the gift and the approver's standing, from one eth_call at one block. */
 async function readSnapshot(client: Reader, target: BreakTarget, giftId: bigint): Promise<Snapshot> {
+  const abi = vaultAbi(target.chain)
   const probes: Probe[] = [
     { target: MULTICALL3, callData: encodeFunctionData({ abi: multicallAbi, functionName: 'getBlockNumber' }) },
     { target: MULTICALL3, callData: encodeFunctionData({ abi: multicallAbi, functionName: 'getCurrentBlockTimestamp' }) },
     { target: MULTICALL3, callData: encodeFunctionData({ abi: multicallAbi, functionName: 'getChainId' }) },
-    target.chain === 'base'
-      ? { target: target.vault, callData: encodeFunctionData({ abi: baseVaultAbi, functionName: 'getGift', args: [giftId] }) }
-      : { target: target.vault, callData: encodeFunctionData({ abi: bnbVaultAbi, functionName: 'getGift', args: [giftId] }) },
+    { target: target.vault, callData: encodeFunctionData({ abi, functionName: 'getGift', args: [giftId] }) },
+    { target: target.vault, callData: encodeFunctionData({ abi, functionName: 'approvalEpoch' }) },
+    { target: target.vault, callData: encodeFunctionData({ abi, functionName: 'approverStopped' }) },
   ]
-  if (target.chain === 'bnb') {
-    probes.push({ target: target.vault, callData: encodeFunctionData({ abi: bnbVaultAbi, functionName: 'relayer' }) })
-  }
   const answers = await readAll(client, probes)
   const block = decodeFunctionResult({ abi: multicallAbi, functionName: 'getBlockNumber', data: answered(answers, 0) })
   const time = decodeFunctionResult({ abi: multicallAbi, functionName: 'getCurrentBlockTimestamp', data: answered(answers, 1) })
   const chainId = decodeFunctionResult({ abi: multicallAbi, functionName: 'getChainId', data: answered(answers, 2) })
   if (chainId !== BigInt(target.chainId)) throw refuse('wrong_chain')
-  const gift = target.chain === 'base' ? baseGift(answered(answers, 3)) : bnbGift(answered(answers, 3))
-  const relayer =
-    target.chain === 'bnb'
-      ? getAddress(decodeFunctionResult({ abi: bnbVaultAbi, functionName: 'relayer', data: answered(answers, 4) }))
-      : null
-  return { block, time, gift, relayer }
+  const gift = giftOf(target.chain, answered(answers, 3))
+  const epoch = decodeFunctionResult({ abi, functionName: 'approvalEpoch', data: answered(answers, 4) })
+  const stopped = decodeFunctionResult({ abi, functionName: 'approverStopped', data: answered(answers, 5) })
+  return { block, time, gift, epoch, stopped }
 }
 
 function errorName(abi: Abi, data: Hex): string {
@@ -487,6 +497,24 @@ function giftWord(giftId: bigint, mappingSlot: bigint, offset: bigint): Hex {
 
 const slotWord = (slot: bigint): Hex => pad(toHex(slot), { size: 32 })
 
+const wordOf = (value: bigint): Hex => pad(toHex(value), { size: 32 })
+
+type StateDiff = readonly Readonly<{ slot: Hex; value: Hex }>[]
+
+/**
+ * The three words a claim's stand-ins write (B2): the gift's claim key, the approver word with the live epoch kept
+ * beside the stand-in approver, and the waiting-change word with no change waiting and the live stop flag kept. So the
+ * vault sees the throwaway keys and otherwise exactly the approver standing it had at the block, and a real stop
+ * still refuses the claim. Exported for its tests.
+ */
+export function claimStandIns(giftId: bigint, claimKey: Address, approver: Address, epoch: bigint, stopped: boolean): StateDiff {
+  return [
+    { slot: giftWord(giftId, VAULT_STORAGE.gifts, VAULT_STORAGE.claimKeyWord), value: wordOf(hexToBigInt(claimKey)) },
+    { slot: slotWord(VAULT_STORAGE.approverSlot), value: wordOf((epoch << BigInt(VAULT_STORAGE.epochByte * 8)) | hexToBigInt(approver)) },
+    { slot: slotWord(VAULT_STORAGE.pendingSlot), value: wordOf(stopped ? 1n << BigInt(VAULT_STORAGE.stoppedByte * 8) : 0n) },
+  ]
+}
+
 type Simulated = Readonly<{
   ok: boolean
   data: Hex
@@ -494,15 +522,7 @@ type Simulated = Readonly<{
   time: bigint
 }>
 
-async function simulateOnce(
-  client: Reader,
-  vault: Address,
-  block: bigint,
-  from: Address,
-  data: Hex,
-  stateDiff: readonly Readonly<{ slot: Hex; value: Hex }>[],
-  time: bigint | null,
-): Promise<Simulated> {
+async function simulateOnce(client: Reader, vault: Address, block: bigint, from: Address, data: Hex, stateDiff: StateDiff, time: bigint | null): Promise<Simulated> {
   const [simulated] = await client.simulateBlocks({
     blockNumber: block,
     blocks: [
@@ -528,69 +548,55 @@ async function simulateOnce(
 }
 
 /**
- * The real claim with throwaway keys swapped in (B2). The keys exist only inside this call: they sign, their
- * addresses go into the simulation's storage overrides, and nothing else ever sees them.
+ * The real claim, claim(giftId, recipient, keySignature, approverSignature, deadline), with throwaway keys swapped
+ * in for the gift's claim key and Moi's approver (B2). The approval is signed for the vault's live approval epoch.
+ * The keys exist only inside this call: they sign, their addresses go into the simulation's storage overrides, and
+ * nothing else ever sees them.
  */
 async function simulateClaim(client: Reader, target: BreakTarget, giftId: bigint, snap: Snapshot, recipient: Address, time: bigint | null): Promise<Simulated> {
   const claimKey = privateKeyToAccount(generatePrivateKey())
-  if (target.chain === 'base') {
-    const approver = privateKeyToAccount(generatePrivateKey())
-    const domain = moiDomain(target.chainId, target.vault)
-    const deadline = (time ?? snap.time) + APPROVAL_LIFETIME
-    const keySignature = await claimKey.signTypedData({ domain, types: moiTypes, primaryType: 'Claim', message: { giftId, recipient } })
-    const approval = await approver.signTypedData({ domain, types: moiTypes, primaryType: 'Approval', message: { giftId, recipient, deadline } })
-    const data = encodeFunctionData({ abi: baseVaultAbi, functionName: 'claim', args: [giftId, recipient, keySignature, deadline, approval] })
-    const stateDiff = [
-      { slot: giftWord(giftId, BASE_SLOTS.gifts, CLAIM_KEY_WORD), value: pad(claimKey.address, { size: 32 }) },
-      { slot: slotWord(BASE_SLOTS.approver), value: pad(approver.address, { size: 32 }) },
-      // approver() prefers a scheduled approver once its time has come, which a moved clock can reach.
-      { slot: slotWord(BASE_SLOTS.pendingApprover), value: ZERO_WORD },
-    ]
-    return simulateOnce(client, target.vault, snap.block, SUBMITTER, data, stateDiff, time)
-  }
-  if (snap.relayer === null) throw refuse('bad_answer')
-  const signature = await claimKey.signTypedData({
-    domain: claimDomain(target.vault, target.chainId),
-    types: CLAIM_TYPES,
-    primaryType: 'Claim',
-    message: { giftId, recipient },
-  })
-  const data = encodeFunctionData({ abi: bnbVaultAbi, functionName: 'claim', args: [giftId, recipient, signature] })
-  // BNB packs the claim key, the expiry and the state into one word (low to high: 20, 8 and 1 bytes), so the
-  // stand-in word carries the gift's live expiry and its Open state unchanged.
-  const packed = concatHex([toHex(BNB_OPEN, { size: 4 }), toHex(snap.gift.expiry, { size: 8 }), claimKey.address])
-  const stateDiff = [{ slot: giftWord(giftId, BNB_SLOTS.gifts, CLAIM_KEY_WORD), value: packed }]
-  return simulateOnce(client, target.vault, snap.block, snap.relayer, data, stateDiff, time)
+  const approver = privateKeyToAccount(generatePrivateKey())
+  const domain = moiDomain(target.chainId, target.vault)
+  const deadline = (time ?? snap.time) + APPROVAL_LIFETIME
+  const keySignature = await claimKey.signTypedData(claimTypedData(domain, giftId, recipient))
+  const approval = await approver.signTypedData(approvalTypedData(domain, giftId, recipient, deadline, snap.epoch))
+  const data = encodeFunctionData({ abi: vaultAbi(target.chain), functionName: 'claim', args: [giftId, recipient, keySignature, approval, deadline] })
+  const stateDiff = claimStandIns(giftId, claimKey.address, approver.address, snap.epoch, snap.stopped)
+  return simulateOnce(client, target.vault, snap.block, SUBMITTER, data, stateDiff, time)
 }
 
-function simulateRefund(client: Reader, target: BreakTarget, giftId: bigint, snap: Snapshot, time: bigint | null): Promise<Simulated> {
-  const data =
-    target.chain === 'base'
-      ? encodeFunctionData({ abi: baseVaultAbi, functionName: 'refund', args: [giftId] })
-      : encodeFunctionData({ abi: bnbVaultAbi, functionName: 'refund', args: [giftId] })
+/** A hand-back, decline(giftId, keySignature), signed by a throwaway key that is not the gift's. Nothing is swapped in. */
+async function simulateDecline(client: Reader, target: BreakTarget, giftId: bigint, snap: Snapshot): Promise<Simulated> {
+  const stranger = privateKeyToAccount(generatePrivateKey())
+  const keySignature = await stranger.signTypedData(declineTypedData(moiDomain(target.chainId, target.vault), giftId))
+  const data = encodeFunctionData({ abi: vaultAbi(target.chain), functionName: 'decline', args: [giftId, keySignature] })
+  return simulateOnce(client, target.vault, snap.block, SUBMITTER, data, [], null)
+}
+
+/** takeBack(giftId) or refund(giftId), sent by SUBMITTER: a stranger to the gift for one, anyone for the other. */
+function simulatePlain(client: Reader, target: BreakTarget, door: 'refund' | 'takeBack', giftId: bigint, snap: Snapshot, time: bigint | null): Promise<Simulated> {
+  const data = encodeFunctionData({ abi: vaultAbi(target.chain), functionName: door, args: [giftId] })
   return simulateOnce(client, target.vault, snap.block, SUBMITTER, data, [], time)
 }
 
 /**
- * The block time to simulate at, or null for the node's own next block. The clock only moves forward: claims
- * run at the current block time; the expiry scenarios move it to one second past expiry, unless the gift has
- * already run out.
+ * The block time to simulate at, or null for the node's own next block. The clock only moves forward: only the two
+ * expiry scenarios move it, to one second past expiry, unless the gift has already run out.
  */
 function clockFor(scenario: BreakScenario, head: bigint, expiry: bigint, floor: bigint | null): Readonly<{ time: bigint | null; moved: boolean }> {
   const forward = floor !== null && floor > head ? floor : null
-  if (scenario === 'claim_ok' || scenario === 'claim_sanctioned' || head >= expiry) return { time: forward, moved: false }
+  const expiring = scenario === 'claim_expired' || scenario === 'refund_after_expiry'
+  if (!expiring || head >= expiry) return { time: forward, moved: false }
   const past = expiry + 1n
   return { time: forward !== null && forward > past ? forward : past, moved: true }
 }
 
 function vaultEventSeen(chain: BreakChain, sim: Simulated, vault: Address, name: 'GiftClaimed' | 'GiftRefunded', giftId: bigint, party: Address): boolean {
-  const topic = EVENT_TOPICS[chain][name]
+  const abi = vaultAbi(chain)
+  const topic = encodeEventTopics({ abi, eventName: name })[0]
   for (const log of sim.logs) {
     if (!isAddressEqual(log.address, vault) || log.topics[0] !== topic) continue
-    const event =
-      chain === 'base'
-        ? decodeEventLog({ abi: baseVaultAbi, eventName: name, data: log.data, topics: [...log.topics] as [Hex, ...Hex[]], strict: true })
-        : decodeEventLog({ abi: bnbVaultAbi, eventName: name, data: log.data, topics: [...log.topics] as [Hex, ...Hex[]], strict: true })
+    const event = decodeEventLog({ abi, eventName: name, data: log.data, topics: [...log.topics] as [Hex, ...Hex[]], strict: true })
     const args = event.args as Readonly<{ giftId: bigint; recipient?: Address; sender?: Address }>
     const who = name === 'GiftClaimed' ? args.recipient : args.sender
     if (args.giftId === giftId && who !== undefined && isAddressEqual(who, party)) return true
@@ -619,19 +625,29 @@ function verdict(
   payee: Address,
   listBlocked: boolean | null,
 ): Verdict {
-  const claiming = scenario !== 'refund_after_expiry'
+  const door = DOORS[scenario]
   if (sim.ok) {
-    const event = claiming ? 'GiftClaimed' : 'GiftRefunded'
+    // A stranger's take-back or a hand-back signed by the wrong key can only go through in an answer this page
+    // cannot trust: takeBack pays only the stored sender calling it, and decline only the gift's own key.
+    if (door === 'takeBack' || door === 'decline') throw refuse('bad_answer')
+    const event = door === 'claim' ? 'GiftClaimed' : 'GiftRefunded'
     const moved = transfersOf(sim, snap.gift.token)
     const paidOut = moved.some((move) => isAddressEqual(move.from, target.vault) && isAddressEqual(move.to, payee))
     if (!paidOut || !vaultEventSeen(target.chain, sim, target.vault, event, giftId, payee)) throw refuse('bad_answer')
-    return { result: claiming ? 'paid' : 'returned', reason: null, moved: Object.freeze(moved) }
+    return { result: door === 'claim' ? 'paid' : 'returned', reason: null, moved: Object.freeze(moved) }
   }
-  const name = errorName(target.chain === 'base' ? BASE_REFUSALS : BNB_REFUSALS, sim.data)
-  // The snapshot read the same block, so these answers can only come from a stand-in that did not take.
-  if (claiming && (STAND_IN_FAILURES.has(name) || name === 'GiftNotOpen')) throw refuse('stand_in_failed')
-  if (claiming && name === 'GiftExpired' && sim.time < snap.gift.expiry) throw refuse('stand_in_failed')
-  if (!claiming && (name === 'GiftNotOpen' || (name === 'GiftNotExpired' && sim.time >= snap.gift.expiry))) throw refuse('bad_answer')
+  const name = errorName(REFUSALS[target.chain], sim.data)
+  // The snapshot read the same block and found the gift open, so GiftNotOpen can only come from a claim stand-in
+  // that wrote the wrong word, or from a node this page cannot trust.
+  if (name === 'GiftNotOpen') throw refuse(door === 'claim' ? 'stand_in_failed' : 'bad_answer')
+  if (door === 'claim') {
+    if (STAND_IN_FAILURES.has(name)) throw refuse('stand_in_failed')
+    // The stand-in keeps the live stop flag, so a stop the snapshot did not see came from the stand-in.
+    if (name === 'ApproverStopped' && !snap.stopped) throw refuse('stand_in_failed')
+    if (name === 'GiftExpired' && sim.time < snap.gift.expiry) throw refuse('stand_in_failed')
+    if (name === 'NotOpenYet' && sim.time >= snap.gift.opensAt) throw refuse('bad_answer')
+  }
+  if (door === 'refund' && name === 'GiftNotExpired' && sim.time >= snap.gift.expiry) throw refuse('bad_answer')
   // B4: a list refusal for an address the list itself calls clear would be made up, so it is never shown.
   if (scenario === 'claim_sanctioned' && listBlocked === false && LIST_REFUSALS.has(name)) throw refuse('disagreement')
   return { result: 'refused', reason: name, moved: Object.freeze([]) }
@@ -642,13 +658,17 @@ const NOT_OPEN_WORDS: Readonly<Record<BreakGiftState, string>> = {
   Open: 'has no shares left to claim',
   Claimed: 'has already been claimed',
   Declined: 'was handed back to its sender',
+  TakenBack: 'was taken back by its sender',
   Closed: 'was closed by its sender',
   Refunded: 'has already gone back to its sender',
 }
 
 function noteFor(scenario: BreakScenario, judged: Verdict, moved: boolean, listBlocked: boolean | null, refusalNote: string | null): string {
   const parts: string[] = []
-  if (scenario !== 'refund_after_expiry') parts.push("A throwaway test key stood in for the gift's own key inside the simulation.")
+  const door = DOORS[scenario]
+  if (door === 'claim') parts.push("A throwaway test key stood in for the gift's own key inside the simulation.")
+  if (door === 'takeBack') parts.push('The take-back was sent from a wallet that did not send the gift.')
+  if (door === 'decline') parts.push("The hand-back was signed by a throwaway key that is not the gift's.")
   if (listBlocked === true) parts.push("The token's live list blocks this address.")
   if (listBlocked === false) parts.push("The token's live list does not block this address today.")
   if (scenario === 'claim_expired' || scenario === 'refund_after_expiry') {
@@ -708,20 +728,27 @@ function clockFloor(now: unknown): bigint | null {
   return now
 }
 
+function simulateDoor(client: Reader, target: BreakTarget, scenario: BreakScenario, giftId: bigint, snap: Snapshot, payee: Address, time: bigint | null): Promise<Simulated> {
+  const door = DOORS[scenario]
+  if (door === 'claim') return simulateClaim(client, target, giftId, snap, payee, time)
+  if (door === 'decline') return simulateDecline(client, target, giftId, snap)
+  return simulatePlain(client, target, door, giftId, snap, time)
+}
+
 /**
  * Runs one scenario on `target`'s gift, as a simulation on `target.rpc`. Never throws and never sends anything:
  * every failure comes back as an 'unavailable' outcome with a plain note. At most MAX_CALLS node calls, one after
  * another: one eth_call for the gift (two more for each list read in 'claim_sanctioned') and one eth_simulateV1.
- * Exported for the live proof and the tests, which run it on Base Sepolia; the page calls runBreak.
+ * Exported for the live proof and the tests; the page calls runBreak.
  */
 export async function runBreakOn(target: BreakTarget, scenario: BreakScenario, opts: BreakOptions = {}): Promise<BreakOutcome> {
   const chain = target.chain
   let block: bigint | null = null
   let recipient: Address | null = null
   try {
-    if (!SCENARIOS.has(scenario)) throw refuse('bad_input')
-    const claiming = scenario !== 'refund_after_expiry'
-    if (claiming) {
+    if (!isScenario(scenario)) throw refuse('bad_input')
+    const door = DOORS[scenario]
+    if (door === 'claim') {
       recipient = parseAddress(opts.recipient ?? (scenario === 'claim_sanctioned' ? DEFAULT_BLOCKED_CANDIDATE : ORDINARY_RECIPIENT))
     }
     const floor = clockFloor(opts.now)
@@ -731,13 +758,13 @@ export async function runBreakOn(target: BreakTarget, scenario: BreakScenario, o
     const snap = await readSnapshot(client, target, giftId)
     block = snap.block
     if (!snap.gift.open) throw new BreakUnavailable('not_open', `Gift ${giftId} ${NOT_OPEN_WORDS[snap.gift.state]}, so there is nothing to run it on.`)
-    const payee = recipient ?? snap.gift.sender
+    // A take-back from the sender's own wallet would not be a stranger's.
+    if (door === 'takeBack' && isAddressEqual(snap.gift.sender, SUBMITTER)) throw refuse('bad_answer')
+    const payee = recipient ?? (door === 'takeBack' ? SUBMITTER : snap.gift.sender)
     recipient = payee
     const listBlocked = scenario === 'claim_sanctioned' ? await listBlocks(client, chain, snap.gift.token, payee, snap.block) : null
     const clock = clockFor(scenario, snap.time, snap.gift.expiry, floor)
-    const sim = claiming
-      ? await simulateClaim(client, target, giftId, snap, payee, clock.time)
-      : await simulateRefund(client, target, giftId, snap, clock.time)
+    const sim = await simulateDoor(client, target, scenario, giftId, snap, payee, clock.time)
     const judged = verdict(scenario, target, giftId, snap, sim, payee, listBlocked)
     return Object.freeze({
       scenario,

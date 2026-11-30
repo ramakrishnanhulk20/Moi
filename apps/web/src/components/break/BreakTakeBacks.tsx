@@ -6,12 +6,12 @@ const CHAINS: readonly BreakChain[] = ['base', 'bnb']
 
 type Props = Readonly<{ records?: Readonly<Record<BreakChain, BreakRecord | null>> }>
 
-/** The take-backs that really happened on chain, copied from their receipts. A chain with none says so and links nothing. */
+/** The hand-backs that really happened on chain, copied from their receipts. A chain with none says so and links nothing. */
 export function BreakTakeBacks({ records = BREAK_RECORDED }: Props) {
   return (
     <Rise className="proof-part" labelledBy="break-takebacks">
       <h2 className="proof-h2" id="break-takebacks">
-        Real take-backs
+        Real hand-backs
       </h2>
       <ul className="break-takebacks">
         {CHAINS.map((chain) => {

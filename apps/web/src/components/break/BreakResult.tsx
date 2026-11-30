@@ -129,6 +129,18 @@ export function BreakResult({ outcome, gift, checked }: Props) {
         Refused by the vault: {reason}. Once a gift&rsquo;s time is up, nobody can open it.
       </>
     )
+  } else if (outcome.scenario === 'take_back_stranger') {
+    sentence = (
+      <>
+        Refused by the vault: {reason}. Only the wallet that sent a gift can take it back.
+      </>
+    )
+  } else if (outcome.scenario === 'decline_wrong_key') {
+    sentence = (
+      <>
+        Refused by the vault: {reason}. Only the key in the gift&rsquo;s link can hand it back to its sender.
+      </>
+    )
   } else {
     sentence = <>Refused: {reason}. Nothing moved.</>
   }

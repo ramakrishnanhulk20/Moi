@@ -1,18 +1,21 @@
 // Not covered here: the /break page itself; whether the public nodes still accept these calls today (the live
-// proof in the build notes reruns them); and the live demo gifts' own replies. Every run here supplies its own
-// gift: BNB gift 14 and Base Sepolia gift 264 (the same Base vault code), so no test depends on which demo gift is
-// live. Node replies are real ones recorded on 27 November 2026 from bsc-dataseed.bnbchain.org, sepolia.base.org
-// and mainnet.base.org; the few failure replies are built from them.
+// proof in scratchpad/p6/break-live.mts reruns them); and how the demo gifts stand after the replies were recorded.
+// Every run here supplies its own gift: Base gift 2 and BNB gift 2 in the new vaults, and two that are no longer
+// open (Base gift 3, BNB gift 1). Node replies are real ones recorded on 30 November 2026 from mainnet.base.org and
+// bsc-dataseed.bnbchain.org; the few failure replies are built from them. The storage layouts are forge inspect's.
 import { readFileSync } from 'node:fs'
-import { giftVaultAbi as baseVaultAbi } from '@moi/base/abi/giftVault'
-import { moiDomain, moiTypes } from '@moi/base/eip712'
-import { giftVaultAbi as bnbVaultAbi } from '@moi/bnb/generated/giftVaultAbi'
-import { CLAIM_TYPES, claimDomain } from '@moi/bnb/gift'
+import { b20GiftVaultAbi } from '@moi/base/escrow/abi'
+import { bStockGiftVaultAbi } from '@moi/bnb/escrow/abi'
+import { approvalTypedData, claimTypedData, declineTypedData, moiDomain } from '@moi/escrow/typedData'
 import {
   decodeFunctionData,
   decodeFunctionResult,
   encodeAbiParameters,
+  encodeErrorResult,
   encodeFunctionResult,
+  hexToBigInt,
+  keccak256,
+  pad,
   parseAbi,
   recoverTypedDataAddress,
   toHex,
@@ -34,20 +37,20 @@ vi.mock('viem/accounts', async (importOriginal) => {
   }
 })
 
-// The engine reads this test config in place of the live one: BNB gift 14, whose replies are recorded, and no Base
+// The engine reads this test config in place of the live one: BNB gift 2, whose replies are recorded, and no Base
 // gift. The live config is checked on its own, under "the demo gifts".
 vi.mock('../src/lib/breakGifts.ts', async (importOriginal) => {
   const live = await importOriginal<typeof import('../src/lib/breakGifts.ts')>()
   return {
     ...live,
-    BREAK_GIFTS: Object.freeze({ base: Object.freeze({ ...live.BREAK_GIFTS.base, giftId: null }), bnb: Object.freeze({ ...live.BREAK_GIFTS.bnb, giftId: 14n }) }),
+    BREAK_GIFTS: Object.freeze({ base: Object.freeze({ ...live.BREAK_GIFTS.base, giftId: null }), bnb: Object.freeze({ ...live.BREAK_GIFTS.bnb, giftId: 2n }) }),
   }
 })
 
 const { privateKeyToAccount } = await import('viem/accounts')
 const { BREAK_GIFTS, BREAK_RECORDED } = await vi.importActual<typeof import('../src/lib/breakGifts.ts')>('../src/lib/breakGifts.ts')
-const { VAULTS } = await import('../src/lib/vaults.ts')
-const { boundedFetch, readBreakGift, runBreak, runBreakOn, sanctionedAddress } = await import('../src/lib/breakSim.ts')
+const { currentVaultOn } = await import('../src/lib/vaults.ts')
+const { VAULT_STORAGE, boundedFetch, claimStandIns, readBreakGift, runBreak, runBreakOn, sanctionedAddress } = await import('../src/lib/breakSim.ts')
 type BreakTarget = import('../src/lib/breakSim.ts').BreakTarget
 type BreakOutcome = import('../src/lib/breakSim.ts').BreakOutcome
 
@@ -97,15 +100,45 @@ async function rerun(name: string, swap: (exchanges: Exchange[]) => Exchange[] =
   return { f, outcome, node }
 }
 
+type SimBlock = {
+  calls: { from: string; to: string; data: Hex }[]
+  stateOverrides?: Record<string, { stateDiff: Record<string, Hex> }>
+  blockOverrides?: Record<string, string>
+}
+
 const simulateParams = (sent: Sent[]) => {
   const call = sent.find((s) => s.method === 'eth_simulateV1')
   if (call === undefined) throw new Error('no simulation was sent')
-  return (JSON.parse(call.body) as { params: [{ blockStateCalls: Record<string, unknown>[] }, string] }).params
+  return (JSON.parse(call.body) as { params: [{ blockStateCalls: SimBlock[] }, string] }).params
+}
+
+const simulatedBlock = (sent: Sent[]): SimBlock => {
+  const block = simulateParams(sent)[0].blockStateCalls[0]
+  if (block === undefined) throw new Error('the simulation has no block')
+  return block
 }
 
 const aggregate3 = parseAbi([
   'function aggregate3((address target, bool allowFailure, bytes callData)[] calls) view returns ((bool success, bytes returnData)[] returnData)',
 ])
+
+const at = (exchanges: Exchange[], index: number): Exchange => {
+  const exchange = exchanges[index]
+  if (exchange === undefined) throw new Error(`no exchange ${index}`)
+  return exchange
+}
+
+/** The answers of a recorded first read, which reads, in order: block, block time, chain, gift, epoch, stop flag. */
+function firstRead(f: Fixture) {
+  const reply = JSON.parse(at(f.exchanges, 0).body) as { result: Hex }
+  return decodeFunctionResult({ abi: aggregate3, functionName: 'aggregate3', data: reply.result })
+}
+
+function answerOf(f: Fixture, index: number): Hex {
+  const answer = firstRead(f)[index]
+  if (answer === undefined) throw new Error(`the recorded read has no answer ${index}`)
+  return answer.returnData
+}
 
 /** The recorded first read with one of its answers replaced, as a node would give it. */
 function withAnswer(exchange: Exchange, index: number, word: bigint): Exchange {
@@ -115,11 +148,13 @@ function withAnswer(exchange: Exchange, index: number, word: bigint): Exchange {
   return { ...exchange, body: JSON.stringify({ ...reply, result: encodeFunctionResult({ abi: aggregate3, functionName: 'aggregate3', result: changed }) }) }
 }
 
-const at = (exchanges: Exchange[], index: number): Exchange => {
-  const exchange = exchanges[index]
-  if (exchange === undefined) throw new Error(`no exchange ${index}`)
-  return exchange
-}
+/** A recorded simulation reply with one revert selector swapped for another. */
+const withRevert = (exchange: Exchange, from: Hex, to: Hex): Exchange => ({ ...exchange, body: exchange.body.replaceAll(from, to) })
+
+const selector = (errorName: string): Hex => encodeErrorResult({ abi: bStockGiftVaultAbi, errorName } as Parameters<typeof encodeErrorResult>[0])
+
+const recordedGift = (f: Fixture) => decodeFunctionResult({ abi: b20GiftVaultAbi, functionName: 'getGift', data: answerOf(f, 3) })
+const recordedEpoch = (f: Fixture) => decodeFunctionResult({ abi: b20GiftVaultAbi, functionName: 'approvalEpoch', data: answerOf(f, 4) })
 
 beforeEach(() => {
   minted.keys.length = 0
@@ -131,36 +166,85 @@ afterEach(() => {
 })
 
 describe('the demo gifts', () => {
-  it('names Base gift 2 and BNB gift 16 on their mainnet vaults, and the recorded take-backs of Base gift 3 and BNB gift 14', () => {
-    expect(BREAK_GIFTS.base).toMatchObject({ chainId: 8453, vault: '0xf97e6c5e16233092a566a619c5e74F2303139C74', giftId: 2n, rpc: 'https://mainnet.base.org' })
-    expect(BREAK_GIFTS.bnb).toMatchObject({ chainId: 56, vault: '0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C', giftId: 16n, rpc: 'https://bsc-dataseed.bnbchain.org' })
+  it('names Base gift 2 and BNB gift 2 in the new vaults, and the recorded hand-backs of Base gift 3 and BNB gift 3', () => {
+    expect(BREAK_GIFTS.base).toMatchObject({ chainId: 8453, vault: '0x469cb767C7D82Bd464e44ab65E1B315Bd3bBE265', giftId: 2n, rpc: 'https://mainnet.base.org' })
+    expect(BREAK_GIFTS.bnb).toMatchObject({ chainId: 56, vault: '0x550B6Daa1559D044440dCb64403047698B7fDB37', giftId: 2n, rpc: 'https://bsc-dataseed.bnbchain.org' })
     for (const chain of ['base', 'bnb'] as const) {
-      const listed = VAULTS.find((vault) => vault.chainId === BREAK_GIFTS[chain].chainId && vault.live)
-      expect(listed?.address).toBe(BREAK_GIFTS[chain].vault)
+      const current = currentVaultOn(BREAK_GIFTS[chain].chainId)
+      expect(current?.generation).toBe('v3')
+      expect(current?.address).toBe(BREAK_GIFTS[chain].vault)
     }
     expect(BREAK_RECORDED).toEqual({
-      base: { txHash: '0xac863703a1381d2c61bb5b03a18906e20af3e519317d5f6942fa7c19bb10e8d7', giftId: 3n, block: 64117755n, at: 1796013926n },
-      bnb: { txHash: '0x406fdc2478042537d1a7bcb016ba2c1e3897d5535464f45f0252a11b3909bca3', giftId: 14n, block: 136072320n, at: 1795797681n },
+      base: { txHash: '0xee3c74dc4e33088075ce869d6b47363895c35d2e7d28024feef9dbe1ffff6aad', giftId: 3n, block: 64274063n, at: 1796045188n },
+      bnb: { txHash: '0x8f28ab167b9c5acee72e0e72e45b0240a39b33db6204ff3ce59f61997011d5f7', giftId: 3n, block: 136623056n, at: 1796045661n },
     })
+  })
+})
+
+describe('the storage the stand-ins write', () => {
+  type Entry = { label: string; slot: string; offset: number; type: string }
+  type Layout = { storage: Entry[]; types: Record<string, { members?: Entry[] }> }
+  const layoutOf = (chain: string): Layout =>
+    (JSON.parse(readFileSync(new URL(`./fixtures/break/${chain}-vault-storage.json`, import.meta.url), 'utf8')) as { layout: Layout }).layout
+
+  it.each(['base', 'bnb'])('matches the %s vault as forge inspect lays it out', (chain) => {
+    const layout = layoutOf(chain)
+    const place = (label: string) => {
+      const entry = layout.storage.find((e) => e.label === label)
+      if (entry === undefined) throw new Error(`no ${label}`)
+      return { slot: BigInt(entry.slot), offset: entry.offset, type: entry.type }
+    }
+    const sharing = (slot: bigint) => layout.storage.filter((e) => BigInt(e.slot) === slot).map((e) => e.label)
+
+    expect(place('_gifts').slot).toBe(VAULT_STORAGE.gifts)
+    const gift = Object.entries(layout.types).find(([name]) => name.startsWith('t_struct(Gift)'))?.[1].members ?? []
+    const key = gift.find((m) => m.label === 'claimKey')
+    expect({ slot: BigInt(key?.slot ?? -1), offset: key?.offset }).toEqual({ slot: VAULT_STORAGE.claimKeyWord, offset: 0 })
+    expect(gift.filter((m) => BigInt(m.slot) === VAULT_STORAGE.claimKeyWord).map((m) => m.label)).toEqual(['claimKey'])
+
+    expect(place('_approver')).toEqual({ slot: VAULT_STORAGE.approverSlot, offset: 0, type: 't_address' })
+    expect(place('_approvalEpoch')).toEqual({ slot: VAULT_STORAGE.approverSlot, offset: VAULT_STORAGE.epochByte, type: 't_uint64' })
+    expect(sharing(VAULT_STORAGE.approverSlot)).toEqual(['_approver', '_approvalEpoch'])
+    expect(place('_pendingApprover')).toEqual({ slot: VAULT_STORAGE.pendingSlot, offset: 0, type: 't_address' })
+    expect(place('_approverEffectiveAt')).toEqual({ slot: VAULT_STORAGE.pendingSlot, offset: 20, type: 't_uint64' })
+    expect(place('_approverStopped')).toEqual({ slot: VAULT_STORAGE.pendingSlot, offset: VAULT_STORAGE.stoppedByte, type: 't_bool' })
+    expect(sharing(VAULT_STORAGE.pendingSlot)).toEqual(['_pendingApprover', '_approverEffectiveAt', '_approverStopped'])
+  })
+
+  it('keeps the live epoch beside the stand-in approver, and the live stop flag with no change waiting', () => {
+    const key = '0x1111111111111111111111111111111111111111'
+    const approver = '0x2222222222222222222222222222222222222222'
+    const record = hexToBigInt(keccak256(encodeAbiParameters([{ type: 'uint256' }, { type: 'uint256' }], [2n, 8n])))
+    const word = (value: bigint) => pad(toHex(value), { size: 32 })
+    expect(claimStandIns(2n, key, approver, 0n, false)).toEqual([
+      { slot: word(record + 2n), value: word(hexToBigInt(key)) },
+      { slot: word(13n), value: word(hexToBigInt(approver)) },
+      { slot: word(14n), value: word(0n) },
+    ])
+    const [, epochWord, stopWord] = claimStandIns(2n, key, approver, 7n, true)
+    expect(epochWord?.value).toBe(word((7n << 160n) | hexToBigInt(approver)))
+    expect(stopWord?.value).toBe(word(1n << 224n))
   })
 })
 
 describe('runBreak on recorded replies', () => {
   const expected = {
-    claim_ok: { result: 'paid', reasons: [null] },
-    claim_sanctioned: { result: 'refused', reasons: ['UserSanctioned', 'PolicyForbids'] },
-    claim_expired: { result: 'refused', reasons: ['GiftExpired'] },
-    refund_after_expiry: { result: 'returned', reasons: [null] },
+    claim_ok: { result: 'paid', reason: { base: null, bnb: null } },
+    claim_sanctioned: { result: 'refused', reason: { base: 'PolicyForbids', bnb: 'UserSanctioned' } },
+    claim_expired: { result: 'refused', reason: { base: 'GiftExpired', bnb: 'GiftExpired' } },
+    take_back_stranger: { result: 'refused', reason: { base: 'NotSender', bnb: 'NotSender' } },
+    decline_wrong_key: { result: 'refused', reason: { base: 'BadKeySignature', bnb: 'BadKeySignature' } },
+    refund_after_expiry: { result: 'returned', reason: { base: null, bnb: null } },
   } as const
 
-  it.each(['bnb', 'sepolia'].flatMap((chain) => Object.keys(expected).map((scenario) => `${chain}-${scenario}`)))(
-    '%s gives the chain\'s answer, at its block, in at most 6 read calls one at a time to the public node',
+  it.each(['base', 'bnb'].flatMap((chain) => Object.keys(expected).map((scenario) => `${chain}-${scenario}`)))(
+    "%s gives the vault's own answer, at its block, in at most 6 read calls one at a time to the public node",
     async (name) => {
       const { f, outcome, node } = await rerun(name)
       const want = expected[f.scenario]
       expect(plain(outcome)).toEqual(f.outcome)
       expect(outcome.result).toBe(want.result)
-      expect(want.reasons).toContain(outcome.reason)
+      expect(outcome.reason).toBe(want.reason[f.target.chain])
       if (outcome.result === 'refused') expect(outcome.moved).toEqual([])
       else expect(outcome.moved.some((move) => move.to === outcome.recipient && move.amount > 0n)).toBe(true)
       // B3: the outcome names the block, and the simulation ran on exactly that block's state.
@@ -176,83 +260,123 @@ describe('runBreak on recorded replies', () => {
     },
   )
 
-  it('runs the configured BNB gift (14 in this test config) through runBreak the same way', async () => {
+  it('runs the configured BNB gift (2 in this test config) through runBreak the same way', async () => {
     const f = fixture('bnb-claim_ok')
     const outcome = await runBreak('bnb', 'claim_ok', { fetchFn: replay(f.exchanges).fetchFn })
     expect(plain(outcome)).toEqual(f.outcome)
   })
 
   it('moves the clock to one second past expiry only in the expiry scenarios', async () => {
-    for (const [name, expiry] of [['bnb-claim_expired', 1795784292n], ['sepolia-refund_after_expiry', 1796108770n]] as const) {
+    for (const [name, expiry] of [['base-claim_expired', 1803821043n], ['bnb-refund_after_expiry', 1803821549n]] as const) {
       const { node } = await rerun(name)
-      expect(simulateParams(node.sent)[0].blockStateCalls[0]?.blockOverrides).toEqual({ time: toHex(expiry + 1n) })
+      expect(simulatedBlock(node.sent).blockOverrides).toEqual({ time: toHex(expiry + 1n) })
     }
-    const { node } = await rerun('bnb-claim_ok')
-    expect(simulateParams(node.sent)[0].blockStateCalls[0]?.blockOverrides).toBeUndefined()
+    for (const name of ['bnb-claim_ok', 'base-take_back_stranger', 'bnb-decline_wrong_key']) {
+      const { node } = await rerun(name)
+      expect(simulatedBlock(node.sent).blockOverrides).toBeUndefined()
+    }
   })
 
   it('does not move the clock for a gift that has already run out', async () => {
-    const { outcome, node } = await rerun('bnb-refund_after_expiry', (e) => [withAnswer(at(e, 0), 1, 1795784292n + 10n), at(e, 1)])
-    expect(simulateParams(node.sent)[0].blockStateCalls[0]?.blockOverrides).toBeUndefined()
+    const { outcome, node } = await rerun('bnb-refund_after_expiry', (e) => [withAnswer(at(e, 0), 1, 1803821549n + 10n), at(e, 1)])
+    expect(simulatedBlock(node.sent).blockOverrides).toBeUndefined()
     expect(outcome.result).toBe('returned')
     expect(outcome.note).toContain('did not need to move')
   })
 })
 
 describe('the throwaway keys (B2)', () => {
-  it.each(['bnb-claim_ok', 'sepolia-claim_ok'])('%s: the keys appear in no request, their addresses only as stand-ins, their signatures only in the simulation', async (name) => {
-    const { f, node } = await rerun(name)
-    const base = f.target.chain === 'base'
-    expect(minted.keys).toHaveLength(base ? 2 : 1)
-    const everything = node.sent.map((s) => s.body.toLowerCase()).join('\n')
-    for (const key of minted.keys) expect(everything).not.toContain(key.slice(2).toLowerCase())
+  it.each(['base-claim_ok', 'bnb-claim_ok'])(
+    '%s: the keys appear in no request, their addresses only as stand-ins, the approval carries the live epoch',
+    async (name) => {
+      const { f, node } = await rerun(name)
+      expect(minted.keys).toHaveLength(2)
+      const everything = node.sent.map((s) => s.body.toLowerCase()).join('\n')
+      for (const key of minted.keys) expect(everything).not.toContain(key.slice(2).toLowerCase())
 
-    const [simulation, ...reads] = [...node.sent].reverse()
-    const params = simulateParams(node.sent)
-    const block = params[0].blockStateCalls[0] as { calls: { data: Hex }[]; stateOverrides: Record<string, { stateDiff: Record<string, Hex> }> }
-    const standIns = Object.values(block.stateOverrides).flatMap((o) => Object.values(o.stateDiff)).join(' ').toLowerCase()
-    const withoutOverrides = JSON.stringify({ ...block, stateOverrides: null }).toLowerCase()
-    const addresses = minted.keys.map((key) => privateKeyToAccount(key).address)
-    for (const address of addresses) {
-      expect(standIns).toContain(address.slice(2).toLowerCase())
-      expect(withoutOverrides).not.toContain(address.slice(2).toLowerCase())
-      for (const read of reads) expect(read.body.toLowerCase()).not.toContain(address.slice(2).toLowerCase())
-    }
+      const [simulation, ...reads] = [...node.sent].reverse()
+      const block = simulatedBlock(node.sent)
+      const standIns = Object.values(block.stateOverrides ?? {}).flatMap((o) => Object.values(o.stateDiff)).join(' ').toLowerCase()
+      const withoutOverrides = JSON.stringify({ ...block, stateOverrides: null }).toLowerCase()
+      const [claimKey, approver] = minted.keys.map((key) => privateKeyToAccount(key).address)
+      if (claimKey === undefined || approver === undefined) throw new Error('two keys were not made')
+      for (const address of [claimKey, approver]) {
+        expect(standIns).toContain(address.slice(2).toLowerCase())
+        expect(withoutOverrides).not.toContain(address.slice(2).toLowerCase())
+        for (const read of reads) expect(read.body.toLowerCase()).not.toContain(address.slice(2).toLowerCase())
+      }
 
-    const data = block.calls[0]?.data ?? '0x'
-    const gift = BigInt(f.target.giftId ?? 0)
-    if (base) {
-      const { args } = decodeFunctionData({ abi: baseVaultAbi, data })
-      if (args === undefined || args.length !== 5) throw new Error('not a Base claim')
-      const [giftId, recipient, keySignature, deadline, approval] = args as readonly [bigint, `0x${string}`, Hex, bigint, Hex]
+      // The v3 claim: claim(giftId, recipient, keySignature, approverSignature, deadline), anyone may send it.
+      const data = block.calls[0]?.data ?? '0x'
+      const abi = f.target.chain === 'base' ? b20GiftVaultAbi : bStockGiftVaultAbi
+      const decoded = decodeFunctionData({ abi, data })
+      expect(decoded.functionName).toBe('claim')
+      const [giftId, recipient, keySignature, approval, deadline] = decoded.args as readonly [bigint, `0x${string}`, Hex, Hex, bigint]
+      expect(giftId).toBe(BigInt(f.target.giftId ?? 0))
+      const epoch = recordedEpoch(f)
       const domain = moiDomain(f.target.chainId, f.target.vault)
-      expect(await recoverTypedDataAddress({ domain, types: moiTypes, primaryType: 'Claim', message: { giftId, recipient }, signature: keySignature })).toBe(addresses[0])
-      expect(await recoverTypedDataAddress({ domain, types: moiTypes, primaryType: 'Approval', message: { giftId, recipient, deadline }, signature: approval })).toBe(addresses[1])
-      expect(giftId).toBe(gift)
-      for (const read of reads) expect(read.body).not.toContain(keySignature.slice(2))
-    } else {
-      const { args } = decodeFunctionData({ abi: bnbVaultAbi, data })
-      if (args === undefined || args.length !== 3) throw new Error('not a BNB claim')
-      const [giftId, recipient, signature] = args as readonly [bigint, `0x${string}`, Hex]
-      const domain = claimDomain(f.target.vault, f.target.chainId)
-      expect(await recoverTypedDataAddress({ domain, types: CLAIM_TYPES, primaryType: 'Claim', message: { giftId, recipient }, signature })).toBe(addresses[0])
-      expect(giftId).toBe(gift)
-      for (const read of reads) expect(read.body).not.toContain(signature.slice(2))
-    }
-    expect(simulation?.method).toBe('eth_simulateV1')
+      expect(await recoverTypedDataAddress({ ...claimTypedData(domain, giftId, recipient), signature: keySignature })).toBe(claimKey)
+      expect(await recoverTypedDataAddress({ ...approvalTypedData(domain, giftId, recipient, deadline, epoch), signature: approval })).toBe(approver)
+      for (const read of reads) {
+        expect(read.body).not.toContain(keySignature.slice(2))
+        expect(read.body).not.toContain(approval.slice(2))
+      }
+
+      // Exactly the three stand-in words, at the slots forge inspect gives, with the live epoch and stop flag kept.
+      const stopped = decodeFunctionResult({ abi: b20GiftVaultAbi, functionName: 'approverStopped', data: answerOf(f, 5) })
+      const written = Object.entries(block.stateOverrides?.[f.target.vault.toLowerCase()]?.stateDiff ?? block.stateOverrides?.[f.target.vault]?.stateDiff ?? {})
+      expect(written.map(([slot, value]) => ({ slot, value }))).toEqual(claimStandIns(giftId, claimKey, approver, epoch, stopped))
+      expect(simulation?.method).toBe('eth_simulateV1')
+    },
+  )
+
+  it('signs the approval for the epoch the vault reports and keeps that epoch in the approver word', async () => {
+    // Epoch 0 is what both vaults report today, so a reply moved to epoch 5 is what tells a live read from a fixed one.
+    const { f, node } = await rerun('base-claim_ok', (e) => [withAnswer(at(e, 0), 4, 5n), at(e, 1)])
+    const block = simulatedBlock(node.sent)
+    const [giftId, recipient, , approval, deadline] = decodeFunctionData({ abi: b20GiftVaultAbi, data: block.calls[0]?.data ?? '0x' }).args as readonly [bigint, `0x${string}`, Hex, Hex, bigint]
+    const approver = privateKeyToAccount(minted.keys[1] ?? '0x').address
+    const domain = moiDomain(f.target.chainId, f.target.vault)
+    expect(await recoverTypedDataAddress({ ...approvalTypedData(domain, giftId, recipient, deadline, 5n), signature: approval })).toBe(approver)
+    expect(await recoverTypedDataAddress({ ...approvalTypedData(domain, giftId, recipient, deadline, 0n), signature: approval })).not.toBe(approver)
+    const diff = Object.values(block.stateOverrides ?? {}).flatMap((o) => Object.entries(o.stateDiff))
+    expect(diff).toContainEqual([pad(toHex(13n), { size: 32 }), pad(toHex((5n << 160n) | hexToBigInt(approver)), { size: 32 })])
+  })
+
+  it.each(['base-decline_wrong_key', 'bnb-decline_wrong_key'])("%s: the hand-back is signed by a throwaway key that is not the gift's, and nothing is swapped in", async (name) => {
+    const { f, node } = await rerun(name)
+    expect(minted.keys).toHaveLength(1)
+    const block = simulatedBlock(node.sent)
+    expect(block.stateOverrides).toBeUndefined()
+    const decoded = decodeFunctionData({ abi: f.target.chain === 'base' ? b20GiftVaultAbi : bStockGiftVaultAbi, data: block.calls[0]?.data ?? '0x' })
+    expect(decoded.functionName).toBe('decline')
+    const [giftId, signature] = decoded.args as readonly [bigint, Hex]
+    const signer = await recoverTypedDataAddress({ ...declineTypedData(moiDomain(f.target.chainId, f.target.vault), giftId), signature })
+    expect(signer).toBe(privateKeyToAccount(minted.keys[0] ?? '0x').address)
+    expect(signer).not.toBe(recordedGift(f).claimKey)
+  })
+
+  it.each(['base-take_back_stranger', 'bnb-take_back_stranger'])('%s: the take-back comes from a wallet that is not the sender, with no key and nothing swapped in', async (name) => {
+    const { f, node } = await rerun(name)
+    expect(minted.keys).toHaveLength(0)
+    const block = simulatedBlock(node.sent)
+    expect(block.stateOverrides).toBeUndefined()
+    const decoded = decodeFunctionData({ abi: f.target.chain === 'base' ? b20GiftVaultAbi : bStockGiftVaultAbi, data: block.calls[0]?.data ?? '0x' })
+    expect(decoded).toMatchObject({ functionName: 'takeBack', args: [BigInt(f.target.giftId ?? 0)] })
+    expect(block.calls[0]?.from.toLowerCase()).not.toBe(recordedGift(f).sender.toLowerCase())
   })
 })
 
 describe('a blocked address is shown only when the token list says so (B4)', () => {
   it('pays an address the live list calls clear, even in the sanctioned scenario', async () => {
-    const { outcome } = await rerun('sepolia-claim_sanctioned-clear')
-    expect(outcome).toMatchObject({ result: 'paid', reason: null, recipient: '0x098B716B8Aaf21512996dC57EB0615e2383E2f96' })
+    const { outcome } = await rerun('base-claim_sanctioned-clear')
+    expect(outcome).toMatchObject({ result: 'paid', reason: null, recipient: '0x000000000000000000000000000000000000bEEF' })
     expect(outcome.note).toContain('does not block this address today')
   })
 
   it('never shows a list refusal the list does not back', async () => {
-    const refused = fixture('sepolia-claim_sanctioned').exchanges
-    const { outcome } = await rerun('sepolia-claim_sanctioned-clear', (e) => [at(e, 0), at(e, 1), at(e, 2), at(refused, 3)])
+    const refused = fixture('base-claim_sanctioned').exchanges
+    const { outcome } = await rerun('base-claim_sanctioned-clear', (e) => [at(e, 0), at(e, 1), at(e, 2), at(refused, 3)])
     expect(outcome.result).toBe('unavailable')
     expect(outcome.reason).toBe('disagreement')
   })
@@ -278,11 +402,13 @@ describe('unavailable, with a plain note, never a guess', () => {
     expect(fetchFn).not.toHaveBeenCalled()
   })
 
-  it.each(['bnb-gift15-claim_ok', 'base-gift1-claim_ok'])('%s: a gift that is no longer open is not simulated', async (name) => {
+  it.each([
+    ['base-gift3-claim_ok', 'Gift 3 was handed back to its sender, so there is nothing to run it on.'],
+    ['bnb-gift1-claim_ok', 'Gift 1 has already been claimed, so there is nothing to run it on.'],
+  ])('%s: a gift that is no longer open is not simulated', async (name, note) => {
     const { outcome, node } = await rerun(name)
-    expect(outcome).toMatchObject({ result: 'unavailable', reason: 'GiftNotOpen' })
+    expect(outcome).toMatchObject({ result: 'unavailable', reason: 'GiftNotOpen', note })
     expect(outcome.block).not.toBeNull()
-    expect(outcome.note).toContain('already been claimed')
     expect(node.sent.map((s) => s.method)).toEqual(['eth_call'])
   })
 
@@ -295,7 +421,7 @@ describe('unavailable, with a plain note, never a guess', () => {
     const byStatus = await rerun('bnb-claim_ok', () => [{ method: 'eth_call', status: 429, body: 'Too Many Requests' }])
     expect(byStatus.outcome.reason).toBe('rate_limited')
     // Base's public node, word for word, when it is over its limit.
-    const byCode = await rerun('sepolia-claim_ok', (e) => [at(e, 0), rpcError({ code: -32011, message: 'request limit reached' })])
+    const byCode = await rerun('base-claim_ok', (e) => [at(e, 0), rpcError({ code: -32011, message: 'request limit reached' })])
     expect(byCode.outcome.reason).toBe('rate_limited')
   })
 
@@ -322,12 +448,28 @@ describe('unavailable, with a plain note, never a guess', () => {
     expect(outcome.reason).toBe('wrong_chain')
   })
 
-  it('shows no refusal when its own stand-in key did not take', async () => {
-    // The vault's BadSigner (0x61330e93), the answer gift 14 gives a key that is not its own.
-    const badSigner = { ...at(recorded('bnb-claim_expired'), 1) }
-    badSigner.body = badSigner.body.replaceAll('0xb19ac4e3', '0x61330e93')
-    const { outcome } = await rerun('bnb-claim_ok', (e) => [at(e, 0), badSigner])
-    expect(outcome).toMatchObject({ result: 'unavailable', reason: 'stand_in_failed' })
+  it('shows no refusal when its own stand-in did not take', async () => {
+    const expiredReply = at(recorded('bnb-claim_expired'), 1)
+    for (const errorName of ['BadApproval', 'BadKeySignature', 'ApproverStopped']) {
+      const { outcome } = await rerun('bnb-claim_ok', (e) => [at(e, 0), withRevert(expiredReply, selector('GiftExpired'), selector(errorName))])
+      expect(outcome).toMatchObject({ result: 'unavailable', reason: 'stand_in_failed' })
+    }
+  })
+
+  it('carries a real stop into the simulation and shows the refusal it causes', async () => {
+    const stoppedReply = withRevert(at(recorded('base-claim_expired'), 1), selector('GiftExpired'), selector('ApproverStopped'))
+    const { outcome, node } = await rerun('base-claim_ok', (e) => [withAnswer(at(e, 0), 5, 1n), stoppedReply])
+    expect(outcome).toMatchObject({ result: 'refused', reason: 'ApproverStopped', moved: [] })
+    const diff = Object.values(simulatedBlock(node.sent).stateOverrides ?? {}).flatMap((o) => Object.entries(o.stateDiff))
+    expect(diff).toContainEqual([pad(toHex(14n), { size: 32 }), pad(toHex(1n << 224n), { size: 32 })])
+  })
+
+  it("never shows a stranger's take-back or a wrong key's hand-back as going through", async () => {
+    const success = at(recorded('base-refund_after_expiry'), 1)
+    for (const name of ['base-take_back_stranger', 'base-decline_wrong_key']) {
+      const { outcome } = await rerun(name, (e) => [at(e, 0), success])
+      expect(outcome).toMatchObject({ result: 'unavailable', reason: 'bad_answer' })
+    }
   })
 
   it('refuses an address that does not parse without calling the node', async () => {
@@ -365,14 +507,8 @@ describe('the one way out to the network (B1, B5)', () => {
 })
 
 describe('readBreakGift', () => {
-  // The block time the recorded first read reported: the second answer of its aggregate3 call.
-  const recordedBlockTime = (f: Fixture): bigint => {
-    const reply = JSON.parse(at(f.exchanges, 0).body) as { result: Hex }
-    const answers = decodeFunctionResult({ abi: aggregate3, functionName: 'aggregate3', data: reply.result })
-    const time = answers[1]
-    if (time === undefined) throw new Error('the recorded read has no block time')
-    return decodeFunctionResult({ abi: parseAbi(['function getCurrentBlockTimestamp() view returns (uint256 timestamp)']), functionName: 'getCurrentBlockTimestamp', data: time.returnData })
-  }
+  const recordedBlockTime = (f: Fixture): bigint =>
+    decodeFunctionResult({ abi: parseAbi(['function getCurrentBlockTimestamp() view returns (uint256 timestamp)']), functionName: 'getCurrentBlockTimestamp', data: answerOf(f, 1) })
 
   it('reads the BNB demo gift and its token at one block', async () => {
     const f = fixture('bnb-readBreakGift')
@@ -384,9 +520,10 @@ describe('readBreakGift', () => {
     const f = fixture('bnb-readBreakGift')
     vi.stubGlobal('fetch', replay(f.exchanges).fetchFn)
     const read = await readBreakGift('bnb')
-    // 06:35:30 UTC on 27 November 2026, the second the fixture was recorded.
-    expect(recordedBlockTime(f)).toBe(1_795_761_330n)
-    expect(read?.time).toBe(1_795_761_330n)
+    // 13:55:47 UTC on 30 November 2026, the second the fixture was recorded.
+    expect(recordedBlockTime(f)).toBe(1_796_046_947n)
+    expect(read?.time).toBe(1_796_046_947n)
+    expect(read?.state).toBe('Open')
   })
 
   it('is null, without a node call, on a chain with no demo gift (Base in this test config)', async () => {

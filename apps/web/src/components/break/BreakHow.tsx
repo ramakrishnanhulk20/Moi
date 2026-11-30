@@ -13,8 +13,9 @@ export function BreakHow() {
           nothing is sent, and no fee is paid.
         </p>
         <p>
-          A real gift can only be opened with the key in its link, and that key belongs to whoever has the link. So for each run this page makes a throwaway key and, inside the simulation
-          only, puts it where the gift&rsquo;s key is kept. The vault&rsquo;s code, the gift, the stock token and its sanctions list are all real.
+          A real gift can only be opened with the key in its link, and that key belongs to whoever has the link. So for each opening this page makes a throwaway key and, inside the
+          simulation only, puts it where the gift&rsquo;s key is kept. The take-back and hand-back tries use no such stand-in: they are sent from a stranger&rsquo;s wallet, or
+          signed by a wrong key, exactly as an attacker would. The vault&rsquo;s code, the gift, the stock token and its sanctions list are all real.
         </p>
         <p>The block number on each result is where it ran, so anyone can check it.</p>
         <p>

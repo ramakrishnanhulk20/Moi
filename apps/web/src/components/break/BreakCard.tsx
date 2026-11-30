@@ -15,23 +15,29 @@ type GiftRead =
 
 type Shown = Readonly<{ outcome: BreakOutcome; checked: CheckedAddress | null }>
 
-const SCENARIOS: readonly BreakScenario[] = ['claim_ok', 'claim_sanctioned', 'claim_expired', 'refund_after_expiry']
+const SCENARIOS: readonly BreakScenario[] = ['claim_ok', 'claim_sanctioned', 'claim_expired', 'take_back_stranger', 'decline_wrong_key', 'refund_after_expiry']
+
+// Every run but the two expiry runs leaves the vault's clock where the chain has it.
+const REAL_CLOCK: readonly BreakScenario[] = ['claim_ok', 'claim_sanctioned', 'take_back_stranger', 'decline_wrong_key']
 
 const ROWS: Readonly<Record<BreakScenario, Readonly<{ label: string; line: string }>>> = {
   claim_ok: { label: 'Open it to a normal address', line: 'A claim with a valid key to an ordinary wallet.' },
   claim_sanctioned: { label: 'Open it to a sanctioned address', line: 'The stock token’s own list decides.' },
   claim_expired: { label: 'Open it after it runs out', line: 'The clock is moved past the gift’s end.' },
+  take_back_stranger: { label: 'Take it back as a stranger', line: 'A wallet that did not send the gift asks for it back.' },
+  decline_wrong_key: { label: 'Hand it back without its key', line: 'A hand-back signed by a key that is not the gift’s.' },
   refund_after_expiry: { label: 'Let it run out, then take it back', line: 'Anyone may send this once the time is up.' },
 }
 
 /**
- * The chain's own clock as the page last saw it: the block time the gift was read at, replaced by the newest claim
- * run's time when that is later. Only the two claim runs read the chain's real time; the two expiry runs move the
- * clock past the gift's end, so they say nothing about it.
+ * The chain's own clock as the page last saw it: the block time the gift was read at, replaced by the newest run's
+ * time when that is later. Only runs that leave the clock alone read the chain's real time; the two expiry runs move
+ * the clock past the gift's end, so they say nothing about it.
  */
 export function chainClock(readTime: bigint | null, shown: Readonly<Record<BreakScenario, Shown | null>>): bigint | null {
   let latest = readTime
-  for (const entry of [shown.claim_ok, shown.claim_sanctioned]) {
+  for (const scenario of REAL_CLOCK) {
+    const entry = shown[scenario]
     const time = entry === null ? null : entry.outcome.blockTime
     if (time !== null && (latest === null || time > latest)) latest = time
   }
@@ -74,13 +80,13 @@ export function BreakFacts({ chain, read, chainTime, onAgain }: FactsProps) {
         {`Gift ${giftId === null ? '' : giftId.toString()} · ${formatAmount(gift.amount, gift.decimals)} ${gift.symbol} · sent by ${shortAddress(gift.sender)} · ${runOut ? 'ran out' : 'runs out'} ${utcDateTime(gift.expiry)}`}
       </p>
       {gift.state !== 'Open' ? (
-        <p className="break-facts">This demo gift is no longer open, so the vault refuses every claim on it. The real take-back below shows how it ended.</p>
+        <p className="break-facts">This demo gift is no longer open, so the vault refuses every claim on it. The real hand-back below shows how it ended.</p>
       ) : null}
     </>
   )
 }
 
-/** One chain's card: its gift read live from the chain, and the four runs a visitor can try on it. */
+/** One chain's card: its gift read live from the chain, and the six runs a visitor can try on it. */
 export function BreakCard({ chain }: Readonly<{ chain: BreakChain }>) {
   const target = BREAK_GIFTS[chain]
   const name = CHAIN_NAMES[chain]
@@ -89,7 +95,14 @@ export function BreakCard({ chain }: Readonly<{ chain: BreakChain }>) {
   // Bumped by "Try again" to make the card read the gift once more.
   const [attempt, setAttempt] = useState(0)
   const [running, setRunning] = useState<BreakScenario | null>(null)
-  const [shown, setShown] = useState<Readonly<Record<BreakScenario, Shown | null>>>({ claim_ok: null, claim_sanctioned: null, claim_expired: null, refund_after_expiry: null })
+  const [shown, setShown] = useState<Readonly<Record<BreakScenario, Shown | null>>>({
+    claim_ok: null,
+    claim_sanctioned: null,
+    claim_expired: null,
+    take_back_stranger: null,
+    decline_wrong_key: null,
+    refund_after_expiry: null,
+  })
   const [typed, setTyped] = useState('')
   const mounted = useRef(true)
 
