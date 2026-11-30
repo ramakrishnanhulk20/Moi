@@ -96,6 +96,11 @@ export type ProofCount = {
   chains: ChainCount[]
   /** Distinct recipients across every chain, by checksummed address, team wallets left out. */
   people: number
+  /**
+   * How many of `people` received at least one gift a team wallet sent, in any vault. Counted across every vault
+   * at once, so a person reached in two vaults is one, and the figure never exceeds `people`.
+   */
+  peopleFromTeamGifts: number
   teamWallets: number
   asOf: number
 }
@@ -235,6 +240,8 @@ return redis.call('HMGET', KEYS[1], unpack(ARGV))`,
   // KEYS[1] is everyone's people; then per chain: cursor, seen, claims, people, and one from-set per team wallet.
   // ARGV: chain count, team size, the team wallets, then each chain's latest block or ''. The latest block only
   // moves forward. The loop over the team's from-sets is bounded by claims of gifts the team itself sent.
+  // Reply: everyone's people, then five per chain (cursor, seen, claims, people, people from team gifts), then
+  // the people from team gifts across every chain, each person once however many vaults reached them.
   answer: `#!lua flags=allow-key-locking
 local chains = tonumber(ARGV[1])
 local size = tonumber(ARGV[2])
@@ -246,6 +253,7 @@ local function outside(key)
   return n
 end
 local out = { outside(KEYS[1]) }
+local everyFromTeam, everyCount = {}, 0
 for c = 0, chains - 1 do
   local base = 1 + c * (4 + size)
   local latest = ARGV[3 + size + c]
@@ -262,6 +270,10 @@ for c = 0, chains - 1 do
         fromTeam[members[i]] = true
         count = count + 1
       end
+      if not team[members[i]] and not everyFromTeam[members[i]] then
+        everyFromTeam[members[i]] = true
+        everyCount = everyCount + 1
+      end
     end
   end
   out[#out + 1] = redis.call('GET', KEYS[base + 1]) or ''
@@ -270,6 +282,7 @@ for c = 0, chains - 1 do
   out[#out + 1] = outside(KEYS[base + 4])
   out[#out + 1] = count
 end
+out[#out + 1] = everyCount
 return out`,
   recent: `#!lua flags=no-writes,allow-key-locking
 return redis.call('ZREVRANGE', KEYS[1], 0, tonumber(ARGV[1]) - 1, 'WITHSCORES')`,
@@ -745,9 +758,12 @@ async function countNow(deps: ProofDeps): Promise<ProofCount> {
   } catch {
     throw new ProofUnavailable('store_unavailable')
   }
-  if (!Array.isArray(reply) || reply.length !== 1 + 5 * deps.chains.length) throw new ProofUnavailable('store_unavailable')
+  if (!Array.isArray(reply) || reply.length !== 2 + 5 * deps.chains.length) throw new ProofUnavailable('store_unavailable')
   const people = countOf(reply[0])
   if (people === undefined) throw new ProofUnavailable('store_unavailable')
+  // A part larger than its whole means the store answered out of shape, so nothing is shown rather than a wrong split.
+  const peopleFromTeamGifts = countOf(reply[reply.length - 1])
+  if (peopleFromTeamGifts === undefined || peopleFromTeamGifts > people) throw new ProofUnavailable('store_unavailable')
 
   const chains = deps.chains.map((chain, i): ChainCount => {
     const [cursor, seen, claims, chainPeople, fromTeam] = reply.slice(1 + 5 * i, 6 + 5 * i) as unknown[]
@@ -773,7 +789,7 @@ async function countNow(deps: ProofDeps): Promise<ProofCount> {
   })
   const nothingStored = chains.every((chain, i) => blockOf((reply as unknown[])[1 + 5 * i]) === null && chain.reason === 'chain_unavailable')
   if (chains.length > 0 && nothingStored) throw new ProofUnavailable('chain_unavailable')
-  return { chains, people, teamWallets: team.length, asOf: now() }
+  return { chains, people, peopleFromTeamGifts, teamWallets: team.length, asOf: now() }
 }
 
 /** The last block a chain's scan has fully stored; null before its first chunk. */

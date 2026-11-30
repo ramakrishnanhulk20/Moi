@@ -67,5 +67,5 @@ for (const [i, chain] of deps.chains.entries()) {
     console.log(`    ${reserve.symbol.padEnd(10)} ${reserve.token}  ${held}  ${owed}  covered: ${reserve.covered ? 'yes' : 'NO'}`)
   }
 }
-console.log(`\nPeople across every chain: ${count.people}`)
+console.log(`\nPeople across every chain: ${count.people}, of whom from team gifts ${count.peopleFromTeamGifts}`)
 console.log(`Published team wallets: ${details.teamWallets.length}`)

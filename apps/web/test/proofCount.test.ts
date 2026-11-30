@@ -127,6 +127,7 @@ class FakeRedis {
       const team = new Set(args.slice(2, 2 + size))
       const outside = (key: string) => [...this.setOf(key)].filter((member) => !team.has(member)).length
       const out: unknown[] = [outside(keys[0] as string)]
+      const everyFromTeam = new Set<string>()
       for (let c = 0; c < chains; c += 1) {
         const first = c * (4 + size) + 1
         const latest = args[2 + size + c] as string
@@ -134,9 +135,16 @@ class FakeRedis {
         const seen = this.read(seenKey)
         if (latest !== '' && (seen === null || BigInt(latest) > BigInt(seen))) this.strings.set(seenKey, { value: latest })
         const fromTeam = new Set<string>()
-        for (let t = 1; t <= size; t += 1) for (const person of this.setOf(keys[first + 3 + t] as string)) if (!team.has(person)) fromTeam.add(person)
+        for (let t = 1; t <= size; t += 1) {
+          for (const person of this.setOf(keys[first + 3 + t] as string)) {
+            if (team.has(person)) continue
+            fromTeam.add(person)
+            everyFromTeam.add(person)
+          }
+        }
         out.push(this.read(keys[first] as string) ?? '', this.read(seenKey) ?? '', this.zsets.get(keys[first + 2] as string)?.size ?? 0, outside(keys[first + 3] as string), fromTeam.size)
       }
+      out.push(everyFromTeam.size)
       return out
     }
     throw new Error('unknown script')
@@ -382,6 +390,42 @@ describe('readProofCount', () => {
       [8453, BASE_ESCROW_VAULT, 1, 1, '1290'],
     ])
     expect(count.people).toBe(1)
+  })
+
+  it('a person reached by team gifts in two vaults counts once in the overall team figure', async () => {
+    const first = fakeChain(1_200n)
+    const escrow = fakeChain(1_200n)
+    first.senders.set(1n, TEAM_SENDER)
+    escrow.senders.set(4n, TEAM_SENDER)
+    first.logs.push(claimLog('base', { giftId: 1n, recipient: ALICE, block: 1_010n, tx: 'a1' }))
+    escrow.logs.push(claimLog('base', { giftId: 4n, recipient: ALICE, block: 1_020n, tx: 'e4', from: BASE_ESCROW_VAULT }))
+    const count = await readProofCount(deps([baseChain(first), baseChain(escrow, { vault: BASE_ESCROW_VAULT })]))
+    expect(count.chains.map((chain) => [chain.vault, chain.people, chain.peopleFromTeamGifts])).toEqual([
+      [BASE_VAULT, 1, 1],
+      [BASE_ESCROW_VAULT, 1, 1],
+    ])
+    expect(count).toMatchObject({ people: 1, peopleFromTeamGifts: 1 })
+  })
+
+  it('the overall team figure never exceeds people', async () => {
+    const first = fakeChain(1_200n)
+    const escrow = fakeChain(1_200n)
+    first.senders.set(1n, TEAM_SENDER)
+    first.logs.push(claimLog('base', { giftId: 1n, recipient: ALICE, block: 1_010n, tx: 'a1' }))
+    escrow.logs.push(claimLog('base', { giftId: 1n, recipient: BOB, block: 1_020n, tx: 'b1', from: BASE_ESCROW_VAULT }))
+    const chains = () => [baseChain(first), baseChain(escrow, { vault: BASE_ESCROW_VAULT })]
+    const count = await readProofCount(deps(chains()))
+    expect(count.chains.map((chain) => chain.peopleFromTeamGifts)).toEqual([1, 0])
+    expect(count).toMatchObject({ people: 2, peopleFromTeamGifts: 1 })
+
+    // A store that answers a team figure above people is out of shape, so the call refuses rather than show it.
+    const answer = redis.eval.bind(redis)
+    redis.eval = async (script, keys, args) => {
+      const reply = await answer(script, keys, args)
+      if (script === PROOF_SCRIPTS.answer && Array.isArray(reply)) reply[reply.length - 1] = 3
+      return reply
+    }
+    await expect(readProofCount(deps(chains()))).rejects.toMatchObject({ code: 'store_unavailable' })
   })
 
   it('a new vault claim decodes on both chains', async () => {
