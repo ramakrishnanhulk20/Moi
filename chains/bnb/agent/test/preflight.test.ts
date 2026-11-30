@@ -1,6 +1,7 @@
 // Not covered here: the real Binance App settings screen, and whether a signed-in baw 1.10.0
-// prints these fields (the live `npm run moi -- status` run checks the signed-out case only; the
-// left-quota and dated expiresAt shapes were read from the 1.10.0 bundle, not seen live).
+// prints these fields (the dated expiresAt shape was read from the 1.10.0 bundle, not seen live).
+// The daily trading limit is no longer read: the agent makes no Binance swap, and `baw wallet
+// left-quota` reports that trading limit only.
 import { describe, expect, it } from "vitest";
 import { BawError } from "../src/baw.ts";
 import { preflight } from "../src/preflight.ts";
@@ -15,17 +16,14 @@ function wallet(settingsReply: unknown, quotaReply: unknown = leftQuota()) {
   });
 }
 
-const QUOTA_UNREAD = /could not read how much of today's limits you have left/;
-
 describe("preflight", () => {
-  it("is ready for a connected wallet with room for the gift, and only reads", async () => {
+  it("is ready for a connected wallet with room for the gift, and only reads status, address and settings", async () => {
     const { runner, calls } = wallet(settings());
     expect(await preflight(runner, { giftUsd: "5" })).toEqual({ address: WALLET, ready: true, problems: [] });
     expect(calls).toEqual([
       ["wallet", "status"],
       ["wallet", "address"],
       ["wallet", "settings"],
-      ["wallet", "left-quota"],
     ]);
   });
 
@@ -41,25 +39,23 @@ describe("preflight", () => {
     expect(await preflight(runner, { giftUsd: "5" })).toEqual({ address: WALLET, ready: true, problems: [] });
   });
 
-  it("names each shortfall in what is left today: daily and Developer Mode", async () => {
-    const { runner } = wallet(
-      settings({ x402QuotaLeft: 0.02, developerModeQuotaUsed: 8, devMode: { enabled: true, expiresAt: bawDate(Date.now() + 3_600_000), dailyLimit: 10 } }),
-      leftQuota(3),
-    );
-    const { ready, problems } = await preflight(runner, { giftUsd: "5" });
-    expect(ready).toBe(false);
-    expect(problems).toEqual([
-      expect.stringMatching(/Today you have 3 USD of your daily limit left, less than this 5 USD gift/),
-      expect.stringMatching(/Today you have 2 USD of Developer Mode allowance left, less than this 5 USD gift/),
-    ]);
+  it("is ready with no daily trading limit left, because the agent makes no Binance swap", async () => {
+    const { runner } = wallet(settings({ dailyLimit: 0, quotaLeft: 0 }), leftQuota(0));
+    expect(await preflight(runner, { giftUsd: "5" })).toEqual({ address: WALLET, ready: true, problems: [] });
   });
 
-  it("falls back to the limits, plus one line, when left-quota fails or has an unknown shape", async () => {
-    for (const quotaReply of [() => Promise.reject(new BawError("wallet left-quota", "UNKNOWN")), { used: 1 }]) {
-      const { runner } = wallet(settings({ dailyLimit: 3 }), quotaReply);
-      const { ready, problems } = await preflight(runner, { giftUsd: "5" });
+  it("names a shortfall in the Developer Mode allowance left today, which signing and approving draw on", async () => {
+    const { runner } = wallet(settings({ developerModeQuotaUsed: 8, devMode: { enabled: true, expiresAt: bawDate(Date.now() + 3_600_000), dailyLimit: 10 } }));
+    const { ready, problems } = await preflight(runner, { giftUsd: "5" });
+    expect(ready).toBe(false);
+    expect(problems).toEqual([expect.stringMatching(/Today you have 2 USD of Developer Mode allowance left, less than this 5 USD gift/)]);
+  });
+
+  it("fails closed when the Developer Mode allowance or its use today cannot be read", async () => {
+    for (const devFields of [{ developerModeQuotaUsed: "lots" }, { devMode: { enabled: true, expiresAt: bawDate(Date.now() + 3_600_000), dailyLimit: 1e-7 } }]) {
+      const { ready, problems } = await preflight(wallet(settings(devFields)).runner, { giftUsd: "5" });
       expect(ready).toBe(false);
-      expect(problems).toEqual([expect.stringMatching(QUOTA_UNREAD), expect.stringMatching(/The daily limit is 3 USD, below this 5 USD gift/)]);
+      expect(problems).toEqual([expect.stringMatching(/could not read how much Developer Mode allowance you have left today/)]);
     }
   });
 
@@ -70,22 +66,18 @@ describe("preflight", () => {
     expect((await preflight(wallet(settings({ devMode: docsFuture })).runner)).ready).toBe(true);
   });
 
-  it("stops at a signed-out wallet without asking for its address, settings or quota", async () => {
+  it("stops at a signed-out wallet without asking for its address or settings", async () => {
     const { runner, calls } = fakeBaw({ "wallet status": { status: "UNCONNECTED" } });
     const result = await preflight(runner);
     expect(result).toEqual({ address: null, ready: false, problems: [expect.stringMatching(/not signed in/)] });
     expect(calls).toHaveLength(1);
   });
 
-  it("fails closed on settings it cannot read", async () => {
-    const { runner } = wallet(settings({ devMode: "on", dailyLimit: 1e-7 }), { used: 1 });
+  it("fails closed on a Developer Mode setting it cannot read", async () => {
+    const { runner } = wallet(settings({ devMode: "on" }));
     const { ready, problems } = await preflight(runner, { giftUsd: "5" });
     expect(ready).toBe(false);
-    expect(problems).toEqual([
-      expect.stringMatching(/could not read whether Developer Mode is on/),
-      expect.stringMatching(QUOTA_UNREAD),
-      expect.stringMatching(/could not read your daily limit/),
-    ]);
+    expect(problems).toEqual([expect.stringMatching(/could not read whether Developer Mode is on/)]);
   });
 
   it("explains a missing baw install in plain English", async () => {

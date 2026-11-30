@@ -1,113 +1,18 @@
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { bStockGiftVaultAbi } from "@moi/bnb/escrow/abi";
-import { giftVaultAbi } from "@moi/bnb/src/generated/giftVaultAbi.ts";
-import { buildLink, claimKeyMatches, parseClaimKey } from "@moi/bnb/src/gift.ts";
-import { readGift } from "@moi/bnb/src/vault.ts";
 import { parseAddress, vaultByAddress } from "@moi/escrow/registry";
 import { giftState } from "@moi/escrow/state";
-import { getAddress, isAddressEqual, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
+import { isAddressEqual, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
 import { privateKeyToAddress } from "viem/accounts";
 import { z } from "zod";
 import { GiftError } from "./errors.ts";
-import type { GiftDeps } from "./gift.ts";
+import { linkFor } from "./giftV3.ts";
 import { saveNewLink } from "./linkfile.ts";
 
-/** First line of a key file whose createGift has been sent for approval but may not exist yet. */
-export const PENDING_MARKER = "# not created yet: approve this gift in the Binance App, then run `npm run moi -- status`";
-
-const PENDING_NAME = /^pending-(0x[0-9a-f]{40})\.txt$/;
 const MAX_KEY_FILE_BYTES = 4_096;
-// Bounds on what one `moi status` reads: a person has at most a few gifts waiting at once, and a
-// gift approved in the App lands within the latest few hundred gifts of the vault.
+// A person has at most a few gifts waiting at once, so one `moi status` reads at most this many saved keys.
 const MAX_PENDING_FILES = 20;
-const MAX_GIFTS_SCANNED = 1_000n;
-const SCAN_BATCH = 25n;
-
-/**
- * Saves the claim key, before the createGift transaction can exist, as
- * `${linkDir}/pending-<claim key address>.txt` with mode 0600. WHY: if the Binance App holds the
- * transaction for the sender's approval, or the process dies before the receipt, the gift can
- * still be made later, and without this file its key would be gone.
- */
-export async function savePendingKey(linkDir: string, claimKey: Hex, claimKeyAddress: Address): Promise<string> {
-  await mkdir(linkDir, { recursive: true, mode: 0o700 });
-  const file = path.join(linkDir, `pending-${claimKeyAddress.toLowerCase()}.txt`);
-  await writeFile(file, `${PENDING_MARKER}\n${claimKey}\n`, { mode: 0o600, flag: "wx" });
-  return file;
-}
-
-export async function removePendingKey(file: string): Promise<void> {
-  await rm(file, { force: true });
-}
-
-/** The pending key files in `linkDir`, at most 20, oldest name first. */
-export async function listPendingKeys(linkDir: string): Promise<string[]> {
-  let names: string[];
-  try {
-    names = await readdir(linkDir);
-  } catch {
-    return [];
-  }
-  return names
-    .filter((n) => PENDING_NAME.test(n))
-    .sort()
-    .slice(0, MAX_PENDING_FILES)
-    .map((n) => path.join(linkDir, n));
-}
-
-async function findGiftId(client: PublicClient, vault: Address, claimKeyAddress: Address): Promise<bigint | null> {
-  const next = await client.readContract({ address: vault, abi: giftVaultAbi, functionName: "nextGiftId" });
-  const lowest = next - MAX_GIFTS_SCANNED > 1n ? next - MAX_GIFTS_SCANNED : 1n;
-  for (let high = next - 1n; high >= lowest; high -= SCAN_BATCH) {
-    const ids: bigint[] = [];
-    for (let id = high; id > high - SCAN_BATCH && id >= lowest; id -= 1n) ids.push(id);
-    const gifts = await Promise.all(ids.map((id) => readGift(client, vault, id)));
-    const found = gifts.findIndex((g) => g.claimKey === claimKeyAddress);
-    if (found >= 0) return ids[found] ?? null;
-  }
-  return null;
-}
-
-/**
- * For `moi status`: for each pending key file, asks the vault whether that claim key has been
- * used. If so, finds the gift id among the latest 1,000 gifts, saves the link file, and only then
- * deletes the pending file. A file that is damaged, or whose
- * key does not match its name, is left untouched. Never prints the key.
- */
-export async function resolvePendingGifts(deps: Pick<GiftDeps, "client" | "pinned" | "linkDir" | "log">): Promise<void> {
-  const { client, pinned, log } = deps;
-  for (const file of await listPendingKeys(deps.linkDir)) {
-    const text = await readFile(file, "utf8");
-    const [first, keyLine] = text.split("\n");
-    const named = getAddress(PENDING_NAME.exec(path.basename(file))?.[1] ?? "");
-    let claimKey: Hex;
-    try {
-      claimKey = parseClaimKey(keyLine ?? "");
-    } catch {
-      log(`${file} is damaged, so Moi left it alone.`);
-      continue;
-    }
-    if (text.length > MAX_KEY_FILE_BYTES || first !== PENDING_MARKER || !claimKeyMatches(claimKey, named)) {
-      log(`${file} is damaged, so Moi left it alone.`);
-      continue;
-    }
-    const used = await client.readContract({ address: pinned.vault, abi: giftVaultAbi, functionName: "claimKeyUsed", args: [named] });
-    if (!used) {
-      log(`A gift is still waiting for your OK in the Binance App; its key is kept in ${file}. If you turned it down there, you can delete that file.`);
-      continue;
-    }
-    const giftId = await findGiftId(client, pinned.vault, named);
-    if (giftId === null) {
-      log(`The gift whose key is in ${file} was made, but Moi could not find its number among the latest gifts. Keep that file.`);
-      continue;
-    }
-    const link = buildLink(pinned.linkOrigin, giftId, claimKey);
-    const linkFile = await saveNewLink(deps.linkDir, giftId, `${link}\n`);
-    await removePendingKey(file);
-    log(`Gift ${giftId} was made after your approval. Its link is saved in ${linkFile}. Send it to your friend.`);
-  }
-}
 
 /**
  * The saved key of a gift being bought into BNB Chain's version 3 vault, written before the sender's first
@@ -183,6 +88,11 @@ export async function savePendingRecord(linkDir: string, record: PendingRecord):
   return file;
 }
 
+/** Deletes a saved key record. A file already gone is not an error. */
+export async function removePendingRecord(file: string): Promise<void> {
+  await rm(file, { force: true });
+}
+
 async function readRecord(file: string): Promise<PendingRecord | null> {
   try {
     if ((await stat(file)).size > MAX_KEY_FILE_BYTES) return null;
@@ -200,7 +110,7 @@ async function readRecord(file: string): Promise<PendingRecord | null> {
 /**
  * The saved key records in `linkDir`, at most 20, oldest name first. `record` is null for a damaged file: too large,
  * not the record's shape, naming a vault that is not Moi's version 3 BNB vault, or holding a key other than the one
- * its name says. A missing folder has no records. The old vault's pending-<address>.txt files are never read here.
+ * its name says. A missing folder has no records.
  */
 export async function listPendingRecords(linkDir: string): Promise<ReadonlyArray<Readonly<{ file: string; record: PendingRecord | null }>>> {
   let names: string[];
@@ -349,4 +259,44 @@ export async function settle(record: PendingRecord, client: Pick<PublicClient, "
   }
   const making: MakingGift = { vault, sender: record.sender, claimKey: record.key, firstId: record.firstId, landsBefore: record.landsBefore };
   return recoverBuy(making, escrowReads(client), block);
+}
+
+export type SettleDeps = Readonly<{
+  client: Pick<PublicClient, "getBlock" | "readContract">;
+  linkDir: string;
+  /** The origin gift links are written for (MOI_PUBLIC_ORIGIN). */
+  linkOrigin: string;
+  log: (line: string) => void;
+}>;
+
+/**
+ * What `npm run moi -- status` does with the saved keys in `linkDir`: settles each one by settle() and says what came
+ * of it, one line each. 'found': the gift's link is written to gift-<id>.txt, and only then is the record deleted.
+ * 'drop': the key was never used and its time is up, so the record is deleted. 'waiting' and 'unknown': it stays.
+ * A damaged file is left alone. Reads nothing when no key is saved. No line ever holds a key or a link.
+ */
+export async function settlePendingRecords(deps: SettleDeps): Promise<void> {
+  for (const { file, record } of await listPendingRecords(deps.linkDir)) {
+    if (record === null) {
+      deps.log(`${file} is damaged, so Moi left it alone.`);
+      continue;
+    }
+    const outcome = await settle(record, deps.client);
+    if (outcome.kind === "found") {
+      try {
+        const linkFile = await saveNewLink(deps.linkDir, outcome.giftId, `${linkFor(deps.linkOrigin, record.vault, outcome.giftId, record.key)}\n`);
+        await removePendingRecord(file);
+        deps.log(`Gift ${outcome.giftId} was made. Its link is saved in ${linkFile}. Send it to your friend.`);
+      } catch {
+        deps.log(`Gift ${outcome.giftId} was made, but Moi could not save its link, so it keeps the key in ${file}. Run status again.`);
+      }
+    } else if (outcome.kind === "drop") {
+      await removePendingRecord(file);
+      deps.log(`The purchase for the key in ${file} never landed and its time is up, so Moi removed that file. No gift was made with it.`);
+    } else if (outcome.kind === "waiting") {
+      deps.log(`A purchase may still land for the key in ${file}, so Moi keeps it. Run \`npm run moi -- status\` again in a few minutes.`);
+    } else {
+      deps.log(`Moi could not tell yet what happened to the purchase for the key in ${file}, so it keeps that file. Try again in a minute.`);
+    }
+  }
 }

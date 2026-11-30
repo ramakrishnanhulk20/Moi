@@ -1,15 +1,17 @@
-// Not covered here: the live vault and node, file modes on Windows (which has no 0600), and the old vault's
-// pending key files (gift.test.ts covers those). The chain is a stand-in that records each read; the decision rule
-// is the website's recoverBuy, ported, and apps/web/test/buyRecovery.test.ts covers its every branch in depth.
-import { mkdtempSync, readdirSync, statSync, writeFileSync } from "node:fs";
+// Not covered here: the live vault and node, and file modes on Windows (which has no 0600). The old vault's
+// pending-<address>.txt files are gone with their code: none existed on this machine when it was removed. The chain
+// is a stand-in that records each read; the decision rule is the website's recoverBuy, ported, and
+// apps/web/test/buyRecovery.test.ts covers its every branch in depth.
+import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { parseGiftLink } from "@moi/escrow/link";
 import { loadBnbEscrowRecord, loadBnbGiftVaultRecord } from "@moi/escrow/records";
 import { getAddress, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
 import { privateKeyToAddress } from "viem/accounts";
 import { describe, expect, it } from "vitest";
 import { GiftError } from "../src/errors.ts";
-import { KEY_DROP_MARGIN_SECONDS, listPendingRecords, RECOVERY_WALK_MOST, savePendingRecord, settle, type PendingRecord } from "../src/pending.ts";
+import { KEY_DROP_MARGIN_SECONDS, listPendingRecords, RECOVERY_WALK_MOST, savePendingRecord, settle, settlePendingRecords, type PendingRecord } from "../src/pending.ts";
 import { escrowGift, WALLET, type EscrowGift } from "./fakes.ts";
 
 const VAULT = loadBnbEscrowRecord().address as Address;
@@ -174,5 +176,54 @@ describe("settle", () => {
     const busy = node({ time: LANDS_BEFORE + 1, used: true, next: 10_000n });
     expect(await settle({ ...RECORD, firstId: "1" }, busy.client)).toEqual({ kind: "unknown" });
     expect(BigInt(busy.seen.giftsRead.length)).toBe(RECOVERY_WALK_MOST);
+  });
+});
+
+describe("settlePendingRecords, what npm run moi -- status does with saved keys", () => {
+  const LINK_ORIGIN = "https://moigift.example";
+  const DROP_KEY: Hex = `0x${"e7".repeat(32)}`;
+  const WAIT_KEY: Hex = `0x${"e8".repeat(32)}`;
+
+  it("saves the link of a gift that landed and removes its record, drops one whose time is up, keeps one that may land", async () => {
+    const dir = freshDir();
+    const landed = await savePendingRecord(dir, RECORD);
+    const lapsed = await savePendingRecord(dir, { ...RECORD, key: DROP_KEY });
+    const waiting = await savePendingRecord(dir, { ...RECORD, key: WAIT_KEY, landsBefore: LANDS_BEFORE + 10_000 });
+    const damaged = path.join(dir, `pending-${privateKeyToAddress(`0x${"e9".repeat(32)}`).toLowerCase()}.json`);
+    writeFileSync(damaged, "{ not json");
+    const lines: string[] = [];
+    const chain = node({ time: LANDS_BEFORE + 301, used: true, gifts: new Map([[12n, { sender: SENDER, claimKey: KEY_ADDRESS }]]) });
+    await settlePendingRecords({ client: chain.client, linkDir: dir, linkOrigin: LINK_ORIGIN, log: (line) => lines.push(line) });
+
+    const linkFile = path.join(dir, "gift-12.txt");
+    const back = parseGiftLink(readFileSync(linkFile, "utf8").trim());
+    expect(back?.vault.address).toBe(VAULT);
+    expect(back?.giftId).toBe(12n);
+    expect(back?.claimKey).toBe(KEY);
+    expect([landed, lapsed, waiting, damaged].map((file) => existsSync(file))).toEqual([false, false, true, true]);
+    expect(lines).toHaveLength(4);
+    expect(lines).toContain(`Gift 12 was made. Its link is saved in ${linkFile}. Send it to your friend.`);
+    expect(lines).toContain(`${damaged} is damaged, so Moi left it alone.`);
+    expect(lines.find((line) => line.includes(lapsed))).toMatch(/never landed/);
+    expect(lines.find((line) => line.includes(waiting))).toMatch(/may still land/);
+    const said = lines.join("\n").toLowerCase();
+    for (const key of [KEY, DROP_KEY, WAIT_KEY]) expect(said).not.toContain(key.slice(2));
+  });
+
+  it("keeps every record when the chain does not answer, and says so", async () => {
+    const dir = freshDir();
+    const file = await savePendingRecord(dir, RECORD);
+    const lines: string[] = [];
+    await settlePendingRecords({ client: node({ time: LANDS_BEFORE + 10_000, fails: "getBlock" }).client, linkDir: dir, linkOrigin: LINK_ORIGIN, log: (line) => lines.push(line) });
+    expect(existsSync(file)).toBe(true);
+    expect(lines).toEqual([expect.stringMatching(/could not tell yet/)]);
+  });
+
+  it("says nothing and reads nothing when no key is saved", async () => {
+    const lines: string[] = [];
+    const chain = node({ time: LANDS_BEFORE });
+    await settlePendingRecords({ client: chain.client, linkDir: path.join(freshDir(), "missing"), linkOrigin: LINK_ORIGIN, log: (line) => lines.push(line) });
+    expect(lines).toEqual([]);
+    expect(chain.seen.blocks).toBe(0);
   });
 });

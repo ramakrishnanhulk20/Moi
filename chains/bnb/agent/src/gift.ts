@@ -1,104 +1,102 @@
+import { MAX_SEALED_TEXT_BYTES } from "@moi/base/note";
+import { bStockGiftVaultAbi } from "@moi/bnb/escrow/abi";
+import { checkBnbOrder } from "@moi/bnb/escrow/orderCheck";
+import { offeredForPurchase } from "@moi/bnb/escrow/value";
+import { escrowVault } from "@moi/bnb/escrow/vault";
 import { parseAmount } from "@moi/bnb/src/amounts.ts";
-import { balanceOf, rawToShares, readTokenInfo } from "@moi/bnb/src/chain.ts";
+import { rawToShares, readTokenInfo } from "@moi/bnb/src/chain.ts";
+import { decimalBig, hexBytes } from "@moi/escrow/orderCommon";
+import { PAYER_PROOF_LIFETIME_SECONDS, payerProofTypedData, payerProofTypes, type PayerProofTypedData } from "@moi/escrow/payerProof";
+import { parseAddress } from "@moi/escrow/registry";
+import { BNB_USDT, PERMIT2, moiDomain, type GiftTerms } from "@moi/escrow/typedData";
 import {
-  buildApproveVaultTx,
-  buildCreateGiftTx,
-  defaultExpiry,
-  MAX_GIFT_USD,
-  readGiftIdFromReceipt,
-  type UnsignedTx,
-} from "@moi/bnb/src/create.ts";
-import { buildLink, MAX_NOTE_PLAINTEXT_BYTES, newClaimKey, sealNote, signKeyProof } from "@moi/bnb/src/gift.ts";
-import { readGift, readListedTokens } from "@moi/bnb/src/vault.ts";
-import { formatUnits, getAddress, type Address, type Hex, type PublicClient, type TransactionReceipt } from "viem";
+  decodeErrorResult,
+  encodeFunctionData,
+  erc20Abi,
+  formatUnits,
+  getAddress,
+  isHex,
+  maxUint256,
+  maxUint64,
+  zeroAddress,
+  type Address,
+  type Hex,
+  type PublicClient,
+  type TransactionReceipt,
+} from "viem";
+import { privateKeyToAddress } from "viem/accounts";
 import { z } from "zod";
 import type { BawRunner } from "./baw.ts";
-import { sameAddress, shown, sleep } from "./checks.ts";
-import { GiftCancelled, GiftError } from "./errors.ts";
+import { makeBuyClient, type BuyClient } from "./buyClient.ts";
+import { sameAddress, shown } from "./checks.ts";
+import { GiftCancelled, GiftError, moiRefusalWords } from "./errors.ts";
+import { keyProofFor, linkFor, newClaimKey, readBoughtGift, sealNoteFor } from "./giftV3.ts";
 import { saveNewLink } from "./linkfile.ts";
-import { removePendingKey, savePendingKey } from "./pending.ts";
-import type { Pinned } from "./pinned.ts";
+import { removePendingRecord, savePendingRecord, type PendingRecord } from "./pending.ts";
+import type { EscrowPinned } from "./pinned.ts";
 import { preflight } from "./preflight.ts";
+import { signTypedData } from "./sign.ts";
 
 export { GiftCancelled, GiftError } from "./errors.ts";
 
 export type GiftDeps = {
   baw: BawRunner;
   client: PublicClient;
-  pinned: Pinned;
+  pinned: EscrowPinned;
+  /** Stands in for the global fetch on Moi's routes. */
   fetchImpl: typeof fetch;
+  /** The vault approver every ServerOk must recover to: BNB_APPROVER, from the deploy record, unless a test names its own. */
+  approver: Address;
   linkDir: string;
   confirm: (summary: string) => Promise<boolean>;
   log: (line: string) => void;
 };
 
-/**
- * `usd` buys that many US dollars of the stock first. `useHeld` instead gifts that many tokens of
- * the stock already in the wallet (a decimal in the token's own units). Exactly one is given.
- */
-export type GiftInput = { ticker: string; usd?: string; useHeld?: string; note: string; days?: number };
+/** `usd` is the dollars of USDT the gift buys, such as "5" or "12.50". `days` is how long it waits to be opened. */
+export type GiftInput = { ticker: string; usd: string; note: string; days?: number };
 
 export type GiftResult = { giftId: bigint; linkFile: string; txs: Hex[] };
 
-const CHAIN = "56";
-const MIN_GIFT_USD = "1";
-// WHY a lower floor for held stock: the 1 dollar minimum exists because Binance will not sell less;
-// stock already held has no such limit, and a 1 dollar buy arrives worth slightly less after fees.
-const MIN_HELD_GIFT_USD = "0.5";
-const MAX_DAYS = 90;
-// The vault's list is owner-curated and short; a far longer one means something is wrong, and
-// reading each symbol is one RPC call.
-const MAX_LISTED_TOKENS = 100;
-const POLL_MS = 3_000;
-const SWAP_DEADLINE_MS = 180_000;
-// A node behind by a block can still show the old balance right after Binance says FINISHED.
-const BALANCE_READS = 5;
-// The order list's bookTime is Binance's clock and the swap start is this machine's; a minute of
-// slack keeps a skewed clock from hiding the order. An older identical order would also need the
-// same pay amount and pair to be mistaken for this one, and even then only the log is affected.
-const CLOCK_SKEW_MS = 60_000;
-const RECENT_ORDERS = "20";
-const SERVER_TIMEOUT_MS = 15_000;
-const MAX_STOCKS_BODY = 256 * 1024;
-const PRICE_TEXT = /^\d{1,40}(\.\d{1,40})?$/;
-const RECEIPT_TIMEOUT_MS = 120_000;
-const SIMULATION_OK = "000000000";
+/** The website's own words for a stock Moi does not sell on BNB Chain, SPYB and QQQB among them. */
+export const NOT_SOLD_WORDS = "Moi does not sell this stock on BNB Chain. Pick another stock.";
 
+const CHAIN_ID = 56;
+// Room for Moi's clock to run ahead of the chain time the agent reads (buyCommon.ts PAYER_PROOF_SKEW_SECONDS).
+const PAYER_PROOF_SKEW_SECONDS = 60n;
+const MAX_DAYS = 90;
+const DEFAULT_DAYS = 30;
+const DAY_SECONDS = 86_400n;
+// How long a saved key waits before the quote names a deadline (buyCommon.ts LANDS_BEFORE_START_SECONDS): longer
+// than any order window, so a purchase sent in that time can still land before its key is let go.
+const LANDS_BEFORE_START_SECONDS = 900n;
+// The send page's bounds for a gift to one person; Moi's server holds the same ones when it signs.
+const MIN_GIFT_USD = 1n;
+const MAX_GIFT_USD = 100n;
+// The send page keeps dollars in millionths; BSC-USD counts in 18 places.
+const DOLLAR_PLACES = 6;
+const BSC_USD_DECIMALS = 18;
+// The send page shows 98 percent of the quote as "at least": the purchase's own floor is 99 percent at signing, so
+// the figure holds through a price move of about 1 percent (sendBuy.ts DISPLAY_FLOOR_PERCENT).
+const DISPLAY_FLOOR_PERCENT = 98n;
+const SHARE_PLACES = 4;
+const SHARE_FINEST = 12;
+// The vault's list is owner-curated and short; a far longer one means something is wrong, and reading each symbol
+// is one RPC call.
+const MAX_LISTED_TOKENS = 100;
 const TICKER_TEXT = /^[A-Za-z][A-Za-z0-9.]{0,11}$/;
+const UNREACHABLE_WORDS = "Moi's server did not answer, so the agent stopped. Nothing was spent. Try again in a minute.";
+const BSC_USD = getAddress(BNB_USDT);
+const PERMIT2_ADDRESS = getAddress(PERMIT2);
+const RECEIPT_TIMEOUT_MS = 120_000;
+// The least time left on the order for Moi to send it (bnbBuyRun.ts RELAY_LEAST_SECONDS): its relayer may wait 15 s
+// for its send lock, and a purchase sent later reverts on the vault.
+const RELAY_LEAST_SECONDS = 15n;
+const SIMULATION_OK = "000000000";
 const ID_TEXT = /^[A-Za-z0-9_-]{1,128}$/;
 const TX_HASH = /^0x[0-9a-fA-F]{64}$/;
-const DECIMAL_TEXT = /^\d{1,40}(\.\d{1,40})?$/;
 
 const lower = (a: Address) => a.toLowerCase();
 
-// baw 1.10.0 prints no minimum for market quotes; minReceive is read if a later version adds one.
-const quoteSchema = z.object({ toCoinAmount: z.string().regex(DECIMAL_TEXT), minReceive: z.string().regex(DECIMAL_TEXT).optional() }).loose();
-// When the quote gives no minimum, the floor is the quoted amount less 1 percent.
-const QUOTE_FLOOR_PERCENT = 99n;
-
-/** A decimal string in `decimals` base units, digits past `decimals` dropped (rounds down). */
-function decimalUnits(text: string, decimals: number): bigint {
-  const [whole = "0", fraction = ""] = text.split(".");
-  return BigInt(whole) * 10n ** BigInt(decimals) + BigInt(fraction.slice(0, decimals).padEnd(decimals, "0") || "0");
-}
-const swapSchema = z.object({ orderId: z.union([z.string(), z.number().int().nonnegative()]) }).loose();
-// Fields as the 1.10.0 bundle prints a market order; bookTime is when Binance booked it.
-const orderSchema = z
-  .object({
-    orderId: z.union([z.string(), z.number()]),
-    status: z.string().max(32),
-    txHash: z.string().nullable().optional(),
-    fromToken: z.string().max(64).optional(),
-    toToken: z.string().max(64).optional(),
-    fromTokenQty: z.string().max(90).optional(),
-    bookTime: z.string().max(64).nullable().optional(),
-  })
-  .loose();
-type Order = z.infer<typeof orderSchema>;
-const orderListSchema = z.object({ list: z.array(orderSchema).max(100) }).loose();
-const stocksSchema = z
-  .object({ stocks: z.array(z.object({ address: z.string().max(64), priceUsd: z.string().max(64).nullable() }).loose()).max(100) })
-  .loose();
 const riskSchema = z.object({ title: z.string().max(500), description: z.string().max(2_000).optional() }).loose();
 const previewSchema = z
   .object({
@@ -113,88 +111,369 @@ const executeSchema = z.object({ status: z.string().max(32), txHash: z.string().
 type Stock = { address: Address; symbol: string; decimals: number; uiMultiplier: bigint | null };
 
 /**
- * C22: the stock comes only from the vault's on-chain list, matched on each token's own symbol()
- * read from chain. "NVDA" matches the symbol NVDA or NVDAB. No match, or more than one, refuses.
+ * C22: the stock comes only from the version 3 vault's on-chain list, matched on each token's own symbol() read
+ * from chain. "NVDA" matches the symbol NVDA or NVDAB. No match, or more than one, refuses.
  */
 async function resolveStock(client: PublicClient, vault: Address, ticker: string): Promise<Stock> {
   const wanted = ticker.toUpperCase();
-  const listed = await readListedTokens(client, vault);
+  const listed = await escrowVault(client, vault).listedTokens();
   if (listed.length > MAX_LISTED_TOKENS) throw new GiftError("The vault lists more tokens than Moi will read, so Moi stopped.");
   const tokens = await Promise.all(listed.map(async (address) => ({ address, ...(await readTokenInfo(address, client)) })));
   const matches = tokens.filter((t) => {
     const symbol = t.symbol.toUpperCase();
     return symbol === wanted || symbol === `${wanted}B`;
   });
-  if (matches.length === 0) throw new GiftError(`${wanted} is not a stock Moi can gift. Only stocks listed in the Moi vault can be gifted.`);
-  if (matches.length > 1) throw new GiftError(`${wanted} matches more than one stock in the Moi vault, so Moi will not guess. Use the full symbol.`);
+  if (matches.length === 0) throw new GiftError(`${wanted} is not a stock Moi can gift. Only stocks listed in Moi's BNB Chain vault can be gifted.`);
+  if (matches.length > 1) throw new GiftError(`${wanted} matches more than one stock in Moi's BNB Chain vault, so Moi will not guess. Use the full symbol.`);
   const [stock] = matches as [(typeof matches)[number]];
-  return { address: stock.address, symbol: shown(stock.symbol, 16), decimals: stock.decimals, uiMultiplier: stock.uiMultiplier };
+  return { address: getAddress(stock.address), symbol: shown(stock.symbol, 16), decimals: stock.decimals, uiMultiplier: stock.uiMultiplier };
 }
 
-/** The transaction was mined and reverted, so it changed nothing. */
-class TxFailed extends GiftError {}
+/**
+ * The gift's USDT in BSC-USD's 18 decimals, from dollars written as the send page keeps them: at most six decimal
+ * places (millionths of a dollar), from MIN_GIFT_USD to MAX_GIFT_USD. `usdText` is the same amount written back.
+ */
+function giftAmount(usd: string): { amountIn: bigint; usdText: string } {
+  let micro: bigint;
+  try {
+    micro = parseAmount(usd, DOLLAR_PLACES);
+  } catch {
+    throw new GiftError("The amount must be a plain number of US dollars, such as 5 or 12.50.");
+  }
+  if (micro < MIN_GIFT_USD * 10n ** BigInt(DOLLAR_PLACES) || micro > MAX_GIFT_USD * 10n ** BigInt(DOLLAR_PLACES)) {
+    throw new GiftError(`A gift must be from ${MIN_GIFT_USD} to ${MAX_GIFT_USD} US dollars.`);
+  }
+  return { amountIn: micro * 10n ** BigInt(BSC_USD_DECIMALS - DOLLAR_PLACES), usdText: formatUnits(micro, DOLLAR_PLACES) };
+}
 
-/** Binance's contract-call answered PENDING_CONFIRMATION: the Binance App holds the transaction. */
-class HeldInApp extends GiftError {}
+/**
+ * A token amount as a share count, as the send page writes one (giftView.ts sharesText): up to four decimal places,
+ * cut and never rounded up; an amount too small for four keeps its first two digits that are not zero.
+ */
+function sharesText(units: bigint, decimals: number): string {
+  const digits = units.toString().padStart(decimals + 1, "0");
+  const whole = BigInt(digits.slice(0, digits.length - decimals));
+  const fraction = digits.slice(digits.length - decimals).padEnd(SHARE_FINEST, "0").slice(0, SHARE_FINEST);
+  let keep = SHARE_PLACES;
+  if (whole === 0n && fraction.startsWith("0".repeat(SHARE_PLACES))) {
+    const first = fraction.search(/[1-9]/);
+    if (first === -1) return "0";
+    keep = Math.min(SHARE_FINEST, first + 2);
+  }
+  const cut = fraction.slice(0, keep).replace(/0+$/, "");
+  const wholeText = whole.toLocaleString("en-US");
+  return cut === "" ? wholeText : `${wholeText}.${cut}`;
+}
 
-type CallTexts = {
-  question: string;
-  /** Said when the sender answers no, or anything fails, before the transaction is sent. */
-  stopped: string;
-  /** Said when the Binance App holds the transaction for the sender's approval. */
-  waiting: () => string;
-  /** Runs after the sender says yes and before the transaction can exist. */
-  beforeExecute?: () => Promise<void>;
+/** Moi's words for a refusal from its routes, with its code after them; before payment, saying nothing was spent. */
+function refusedWords(code: string, relay: boolean): string {
+  const words = moiRefusalWords(code, relay);
+  const spent = relay || words.includes("Nothing was spent") ? words : `${words} Nothing was spent.`;
+  return `${spent} (Moi: ${shown(code, 64)})`;
+}
+
+/** The agent wallet's address once preflight finds nothing to fix; otherwise every problem, one line each. */
+async function readyWallet(deps: Pick<GiftDeps, "baw" | "log">, need: { giftUsd?: string } = {}): Promise<Address> {
+  deps.log("Checking your Binance agent wallet.");
+  const check = await preflight(deps.baw, need);
+  if (!check.ready || check.address === null) {
+    throw new GiftError(["Your Binance agent wallet is not ready:", ...check.problems.map((p) => `- ${p}`)].join("\n"));
+  }
+  return check.address;
+}
+
+/**
+ * Buys `input.usd` dollars of a listed stock through Moi's BNB routes, exactly as the send page does, into the version
+ * 3 vault as a gift for one person, and saves its link. In order: the input is whole; the agent wallet is ready
+ * (preflight); the stock is on the vault's on-chain list and offered for purchase (never SPYB or QQQB); Moi's price,
+ * shown as "at least N shares", and the sender's yes; a fresh claim key, its key proof and the sealed note, and the
+ * key's record saved with landsBefore at chain time plus 900 seconds, before any signature; the payer proof (the
+ * challenge checked, then signed by Binance); the quote, judged by the shared checkBnbOrder against what the agent
+ * asked for, and the record moved to the order's deadline; an approval of exactly the gift's USDT to Permit2 only
+ * when the order says the allowance is short, then the allowance read again on chain; the checked order's own Permit2
+ * message signed by Binance; Moi's relay; the gift read back from the receipt and the vault; the link written to
+ * `${linkDir}/gift-<id>.txt`, and only then the record deleted. A stop before the Permit2 signature deletes the record,
+ * a stop from it on keeps it and says where (C12: the key and the link never reach `log` or a thrown message).
+ * Throws GiftError with a plain-English reason; GiftCancelled when `confirm` answers no.
+ */
+export async function sendGift(deps: GiftDeps, input: GiftInput): Promise<GiftResult> {
+  if (typeof input.ticker !== "string" || !TICKER_TEXT.test(input.ticker)) {
+    throw new GiftError("That is not a stock ticker. Use letters such as NVDA.");
+  }
+  if (typeof input.note !== "string" || new TextEncoder().encode(input.note).length > MAX_SEALED_TEXT_BYTES) {
+    throw new GiftError(`The note is too long. Keep it to ${MAX_SEALED_TEXT_BYTES} bytes or fewer.`);
+  }
+  if (input.days !== undefined && (!Number.isSafeInteger(input.days) || input.days < 1 || input.days > MAX_DAYS)) {
+    throw new GiftError(`The gift must last a whole number of days from 1 to ${MAX_DAYS}.`);
+  }
+  const { client, pinned } = deps;
+  const vault = pinned.vault;
+
+  const { amountIn, usdText } = giftAmount(input.usd);
+  const days = input.days ?? DEFAULT_DAYS;
+
+  const wallet = await readyWallet(deps, { giftUsd: usdText });
+  const stock = await resolveStock(client, vault, input.ticker);
+  if (!offeredForPurchase(stock.address)) throw new GiftError(NOT_SOLD_WORDS);
+
+  const buy = makeBuyClient({ origin: pinned.serverOrigin, fetch: deps.fetchImpl });
+  const price = await buy.price({ vault, token: stock.address, slots: 1, amountIn });
+  if (price.kind !== "price") throw new GiftError(price.kind === "refused" ? refusedWords(price.code, false) : UNREACHABLE_WORDS);
+  const shares = sharesText(rawToShares((price.stockOut * DISPLAY_FLOOR_PERCENT) / 100n, stock.uiMultiplier), stock.decimals);
+  deps.log(`For ${usdText} USDT, your friend gets at least ${shares} shares of ${stock.symbol}.`);
+  const question = `Buy at least ${shares} shares of ${stock.symbol} with ${usdText} USDT from your Binance agent wallet ${wallet}, as a gift that waits up to ${days} days to be opened?`;
+  if (!(await deps.confirm(question))) throw new GiftCancelled("Stopped before buying. Nothing was spent.");
+
+  const { key } = newClaimKey();
+  try {
+    const claimKey = privateKeyToAddress(key);
+    const keyProof = await keyProofFor(key, vault, wallet);
+    const note = await sealNoteFor(input.note, key, vault);
+    const [now, firstId] = await Promise.all([chainTime(client), escrowNextGiftId(client, vault)]);
+    const terms: GiftTerms = { token: stock.address, slots: 1, opensAt: 0n, expiry: now + BigInt(days) * DAY_SECONDS, gateToken: zeroAddress, gateMin: 0n, claimKey };
+    const record: PendingRecord = { key, vault, sender: wallet, landsBefore: Number(now + LANDS_BEFORE_START_SECONDS), firstId: firstId.toString(), createdAt: Number(now) };
+    const recordFile = await savePendingRecord(deps.linkDir, record);
+    return await pay(deps, { buy, wallet, stock, amountIn, usdText, key, keyProof, note, terms, record, recordFile });
+  } catch (err) {
+    throw withoutKey(err, key);
+  }
+}
+
+type Buying = {
+  buy: BuyClient;
+  wallet: Address;
+  stock: Stock;
+  amountIn: bigint;
+  usdText: string;
+  key: Hex;
+  keyProof: Hex;
+  note: Hex;
+  terms: GiftTerms;
+  record: PendingRecord;
+  recordFile: string;
 };
 
 /**
- * Previews `tx` through Binance's contract-call, shows the result, asks, executes and waits for a
- * successful receipt from the sender's wallet to `tx.to` whose mined calldata is exactly `tx.data`
- * (C48). The calldata is always built in this process by create.ts; nothing from a server reaches
- * here (C27). Throws HeldInApp with `texts.waiting()` when the Binance App holds the transaction,
- * and sends nothing after that.
+ * Everything after the key's record is saved. Until the Permit2 signature is asked for, a stop deletes the record:
+ * nothing can be paid without that signature. From then on every stop keeps it, because money may move, and says
+ * where it is. Anything that throws on the way keeps it too, as the send page keeps a saved key on the unexpected.
  */
-async function contractCall(
-  deps: GiftDeps,
-  wallet: Address,
-  tx: UnsignedTx,
-  texts: CallTexts,
-): Promise<{ hash: Hex; receipt: TransactionReceipt }> {
-  const { question, stopped } = texts;
-  const reply = previewSchema.safeParse(
-    await deps.baw(["contract-call", "preview", "--binanceChainId", CHAIN, "--from", lower(wallet), "--to", lower(tx.to), "--inputData", tx.data.toLowerCase()]),
-  );
-  if (!reply.success) throw new GiftError(`Binance's preview came back in a shape Moi does not recognise, so nothing was signed. ${stopped}`);
-  const preview = reply.data;
-  const code = preview.simulationResult?.simulationCode;
-  if (code !== undefined && code !== null && code !== "" && code !== SIMULATION_OK) {
-    throw new GiftError(`Binance's simulation says this transaction would fail (code ${shown(code, 16)}), so nothing was signed. ${stopped}`);
-  }
-  deps.log(`Binance previewed it: the simulation passed${preview.requireConfirmation === true ? ", and the Binance App will ask you to approve it" : ""}.`);
-  for (const risk of preview.risks?.riskDetails ?? []) {
-    deps.log(`Binance flags a risk: ${shown(risk.title)}${risk.description === undefined ? "" : `: ${shown(risk.description, 300)}`}`);
-  }
-  if (!(await deps.confirm(question))) throw new GiftCancelled(stopped);
-  await texts.beforeExecute?.();
+async function pay(deps: GiftDeps, p: Buying): Promise<GiftResult> {
+  const paying = { now: false };
+  const stops = new WeakSet<object>();
+  const kept = () => `The gift's key is kept in ${p.recordFile}. Run \`npm run moi -- status\` in a few minutes: if the purchase landed, it saves the gift's link then.`;
+  const fail = async (err: GiftError): Promise<never> => {
+    const stop = paying.now ? new GiftError(`${err.message} ${kept()}`) : err;
+    if (!paying.now) await removePendingRecord(p.recordFile);
+    stops.add(stop);
+    throw stop;
+  };
+  const { buy, wallet } = p;
+  const { client, pinned } = deps;
+  const vault = pinned.vault;
+  try {
+    deps.log("Proving to Moi that this wallet is yours: a free signature that moves nothing.");
+    const challenge = await buy.challenge(vault, wallet);
+    if (challenge.kind !== "challenge") return await fail(new GiftError(challenge.kind === "refused" ? refusedWords(challenge.code, false) : UNREACHABLE_WORDS));
+    const proof = payerProofFrom(challenge.typedData, vault, wallet, await chainTime(client));
+    if (typeof proof === "string") {
+      return await fail(new GiftError(`Moi's ownership check did not match this wallet (${proof}), so your wallet was not asked to sign it. Nothing was spent.`));
+    }
+    let proofSignature: Hex;
+    try {
+      proofSignature = await signTypedData(deps.baw, wallet, proof, { label: "Moi payer proof" });
+    } catch (err) {
+      if (err instanceof GiftError) return await fail(err);
+      throw err;
+    }
 
-  const executed = executeSchema.safeParse(await deps.baw(["contract-call", "execute", "--requestId", preview.requestId]));
-  if (!executed.success) throw new GiftError(`Binance's reply to sending the transaction was unreadable. Check your wallet in the Binance App. ${stopped}`);
-  if (executed.data.status === "PENDING_CONFIRMATION") throw new HeldInApp(texts.waiting());
-  if (executed.data.status !== "BROADCASTED" || executed.data.txHash === null) {
-    throw new GiftError(`Binance reported the transaction as ${shown(executed.data.status, 32)}, not sent, so Moi stopped here. ${stopped}`);
+    deps.log("Asking Moi for the purchase order.");
+    const ask = { vault, payer: wallet, terms: p.terms, note: p.note, amountIn: p.amountIn, keyProof: p.keyProof, path: "permit2" as const };
+    const order = await buy.quote({ ...ask, payerProof: { nonce: proof.message.nonce, signature: proofSignature } });
+    if (order.kind !== "order") return await fail(new GiftError(order.kind === "refused" ? refusedWords(order.code, false) : UNREACHABLE_WORDS));
+    // The order is judged by the same shared check the send page runs, against what the agent itself asked for and
+    // chain time read after the reply; only the checked order's own Permit2 copy ever reaches the wallet.
+    const checked = await checkBnbOrder(order, { ...ask, nowSeconds: await chainTime(client) }, deps.approver);
+    if (typeof checked === "string") {
+      return await fail(new GiftError(`Moi's answer did not match the gift the agent asked for (${checked}), so your wallet was not asked to pay. Nothing was spent.`));
+    }
+    await savePendingRecord(deps.linkDir, { ...p.record, landsBefore: Number(checked.deadline) });
+
+    const txs: Hex[] = [];
+    if (order.permit2Allowance.current < p.amountIn) {
+      deps.log(`Your wallet lets Permit2 spend less than this gift, so it first approves exactly ${p.usdText} USDT to Permit2. This one costs a small BNB fee.`);
+      const approve: Call = { to: BSC_USD, data: encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [PERMIT2_ADDRESS, p.amountIn] }) };
+      try {
+        const approved = await contractCall(deps, wallet, approve, {
+          question: `Let Permit2, the payment contract Moi's vault takes USDT through, spend exactly ${p.usdText} USDT from your wallet ${wallet}?`,
+          stopped: "Stopped before the approval. Nothing was spent.",
+          waiting: () => "The approval is waiting for your OK in the Binance App, so Moi stopped here and signed no payment. Once you approve it there, run the gift command again.",
+        });
+        txs.push(approved.hash);
+      } catch (err) {
+        if (err instanceof GiftError) return await fail(err);
+        throw err;
+      }
+      let allowed: bigint | null;
+      try {
+        allowed = await client.readContract({ address: BSC_USD, abi: erc20Abi, functionName: "allowance", args: [wallet, PERMIT2_ADDRESS] });
+      } catch {
+        allowed = null;
+      }
+      if (allowed === null || allowed < p.amountIn) {
+        return await fail(
+          new GiftError(
+            allowed === null
+              ? "Moi could not read what your wallet lets Permit2 spend after the approval, so it stopped before the payment signature. No USDT was spent. Run the gift command again."
+              : "The approval went through, but your wallet still lets Permit2 spend less than this gift, so Moi stopped before the payment signature. No USDT was spent.",
+          ),
+        );
+      }
+    }
+
+    // From the payment signature on, a stop keeps the key: Binance may have signed even when its answer is lost.
+    paying.now = true;
+    deps.log(`Signing the payment: a free signature that lets Moi's vault take exactly ${p.usdText} USDT for this gift.`);
+    let permitSignature: Hex;
+    try {
+      permitSignature = await signTypedData(deps.baw, wallet, checked.typedData, { label: "Moi purchase" });
+    } catch (err) {
+      if (err instanceof GiftError) return await fail(err);
+      throw err;
+    }
+    if (checked.deadline - (await chainTime(client)) < RELAY_LEAST_SECONDS) {
+      return await fail(new GiftError("Moi's price ran out of time before the purchase was sent, so the agent did not send it. Nothing was spent. Run the gift command again for a fresh price."));
+    }
+
+    deps.log("Moi is sending the purchase privately and paying its network fee.");
+    const relayed = await buy.relay({
+      vault,
+      terms: p.terms,
+      note: p.note,
+      keyProof: p.keyProof,
+      buy: { payer: wallet, amountIn: p.amountIn, minStockOut: checked.minStockOut, deadline: checked.deadline },
+      routeHash: checked.routeHash,
+      permitNonce: checked.nonce,
+      permitSignature,
+      serverOk: checked.serverOk,
+    });
+    if (relayed.kind !== "sent") {
+      return await fail(
+        new GiftError(relayed.kind === "refused" ? refusedWords(relayed.code, true) : "Moi did not answer after the purchase was handed to it, so the agent cannot tell whether it was sent."),
+      );
+    }
+    txs.push(relayed.hash);
+    const found = await readBoughtGift(client, vault, relayed.hash, p.terms.claimKey);
+    if (typeof found === "string") {
+      return await fail(new GiftError(`Moi sent the purchase in transaction ${relayed.hash}, but the agent could not read the gift back from BNB Chain (${found}).`));
+    }
+    if (found.token !== p.stock.address || found.slots !== 1) {
+      return await fail(new GiftError(`Gift ${found.giftId} in transaction ${relayed.hash} is not the gift the agent asked for, so it saved no link.`));
+    }
+
+    const link = linkFor(pinned.linkOrigin, vault, found.giftId, p.key);
+    const linkFile = await saveNewLink(deps.linkDir, found.giftId, `${link}\n`);
+    await removePendingRecord(p.recordFile);
+    deps.log(`Gift ${found.giftId} is ready. The link is saved in ${linkFile}. Send it to your friend.`);
+    return { giftId: found.giftId, linkFile, txs };
+  } catch (err) {
+    if (typeof err === "object" && err !== null && stops.has(err)) throw err;
+    const reason = withoutKey(err, p.key);
+    const said = reason instanceof GiftError ? reason.message : `Something unexpected went wrong (${shown(reason instanceof Error ? reason.message : "no detail", 200)}), so Moi stopped here.`;
+    throw new GiftError(`${said} ${kept()}`);
   }
-  const hash = executed.data.txHash.toLowerCase() as Hex;
-  const receipt = await deps.client.waitForTransactionReceipt({ hash, timeout: RECEIPT_TIMEOUT_MS });
-  if (receipt.status !== "success") throw new TxFailed(`Transaction ${hash} failed on chain. ${stopped}`);
-  // WHY (C48): the wallet is Binance's, not this process's, so the only proof that it signed what
-  // was previewed is the chain's own copy of the transaction: same sender, same target, and the
-  // very bytes create.ts built. A receipt alone says nothing about the calldata.
-  const mined = await deps.client.getTransaction({ hash });
-  const sameCall = typeof mined.input === "string" && mined.input.toLowerCase() === tx.data.toLowerCase();
-  if (!sameCall || !sameAddress(receipt.from, wallet) || receipt.to === null || !sameAddress(receipt.to, getAddress(tx.to))) {
-    throw new GiftError(`Transaction ${hash} is not the one Moi asked Binance to send, so Moi stopped. ${stopped}`);
+}
+
+/** How a take-back ended: the vault's own event for this gift and the agent wallet, in transaction `hash`. */
+export type TakenBack = { giftId: bigint; hash: Hex; event: "GiftTakenBack" | "DropClosed" };
+
+export type TakeBackDeps = Pick<GiftDeps, "baw" | "client" | "pinned" | "confirm" | "log">;
+
+// Why a version 3 vault undoes a take-back, by its own error's name (the send page's sentWords.ts VAULT_BACK_WORDS).
+const BACK_WORDS: Readonly<Record<string, string>> = {
+  NotSender: "Only the wallet that sent this gift can take it back.",
+  GiftExpired: "This gift has run out, so it can't be taken back now. Any wallet can return it to the wallet that sent it with the vault's refund.",
+  PayoutMismatch: "The stock token moved a different amount than asked, so nothing changed. Try again in a minute.",
+  BalanceReadGasTooLow: "The wallet set too little gas for this. Try again and let the wallet set the fee.",
+  GiftNotOpen: "This gift is no longer open, so there is nothing left to take back.",
+  GiftNotExpired: "This gift has not run out of time yet.",
+  NotADrop: "This gift is for one person, so it is taken back, not closed.",
+  NotPersonalGift: "This is a drop, so the wallet that sent it closes it.",
+};
+
+/**
+ * The revert data in an eth_call failure, from any error in its cause chain, or null when there is none (the node
+ * did not answer, say). Read by shape, not by class: the agent's node client is built in @moi/bnb, whose viem copy
+ * is not this package's, so an instanceof test on viem's BaseError would miss every real revert.
+ */
+function revertDataOf(error: unknown): Hex | null {
+  let node: unknown = error;
+  for (let depth = 0; depth < 10 && typeof node === "object" && node !== null; depth += 1) {
+    const data: unknown = (node as { data?: unknown }).data;
+    const found: unknown = typeof data === "object" && data !== null ? (data as { data?: unknown }).data : data;
+    if (typeof found === "string" && isHex(found, { strict: true })) return found;
+    node = (node as { cause?: unknown }).cause;
   }
-  return { hash, receipt };
+  return null;
+}
+
+/**
+ * Takes one of the agent wallet's own gifts back from the version 3 vault: takeBack(giftId) for a gift to one person,
+ * close(giftId) for a drop. In order: the wallet must be ready (preflight); getGift must show the gift Open and sent
+ * by the agent wallet; the call is run unsent from that wallet (eth_call), and a revert stops it with the vault's
+ * error by name, before Binance is asked anything. A failed read of that kind lets Binance's own preview judge the
+ * call, as the send page lets the wallet judge it, so Moi's node being down never blocks a sender's way back. Then
+ * the contractCall path, and the take-back counts as done only when its receipt holds the vault's own GiftTakenBack
+ * (or DropClosed) for this gift and this sender. Throws GiftError with a plain-English reason.
+ */
+export async function takeBackGift(deps: TakeBackDeps, giftId: bigint): Promise<TakenBack> {
+  if (typeof giftId !== "bigint" || giftId < 1n || giftId > maxUint256) throw new GiftError("A gift number is a whole number such as 41.");
+  const wallet = await readyWallet(deps);
+  const vault = escrowVault(deps.client, deps.pinned.vault);
+  const gift = await vault.getGift(giftId);
+  if (gift.state !== "Open") throw new GiftError(`Gift ${giftId} is not open in Moi's BNB Chain vault, so there is nothing to take back.`);
+  if (!sameAddress(gift.sender, wallet)) throw new GiftError(`Gift ${giftId} was not sent by your Binance agent wallet ${wallet}, so the agent cannot take it back.`);
+
+  const drop = gift.slots > 1;
+  const call: Call = { to: vault.address, data: encodeFunctionData({ abi: bStockGiftVaultAbi, functionName: drop ? "close" : "takeBack", args: [giftId] }) };
+  let undone: Hex | null = null;
+  try {
+    await deps.client.call({ account: wallet, to: call.to, data: call.data });
+  } catch (err) {
+    undone = revertDataOf(err);
+  }
+  if (undone !== null) {
+    let name: string | undefined;
+    try {
+      name = decodeErrorResult({ abi: bStockGiftVaultAbi, data: undone }).errorName;
+    } catch {
+      name = undefined;
+    }
+    const words = name !== undefined && Object.hasOwn(BACK_WORDS, name) ? (BACK_WORDS[name] as string) : "The chain turned that down.";
+    throw new GiftError(`Moi's vault would turn this down (${name ?? "an error it did not name"}): ${words} Nothing was sent.`);
+  }
+
+  const { hash, receipt } = await contractCall(deps, wallet, call, {
+    question: `${drop ? "Close" : "Take back"} gift ${giftId} and return its unopened stock from Moi's vault to your Binance agent wallet ${wallet}?`,
+    stopped: "Stopped before taking the gift back. Nothing was sent.",
+    waiting: () => "Taking the gift back is waiting for your OK in the Binance App, so Moi stopped here. Once you approve it there, the stock comes back to your wallet.",
+  });
+  const event = drop ? "DropClosed" : "GiftTakenBack";
+  let recorded = false;
+  try {
+    recorded = receipt.logs.some((log) => {
+      const decoded = vault.decodeEvent(log);
+      if (decoded === null || (decoded.eventName !== "GiftTakenBack" && decoded.eventName !== "DropClosed")) return false;
+      return decoded.eventName === event && decoded.args.giftId === giftId && sameAddress(decoded.args.sender, wallet);
+    });
+  } catch {
+    recorded = false;
+  }
+  if (!recorded) {
+    throw new GiftError(`Transaction ${hash} went through, but Moi's vault did not record taking gift ${giftId} back to your wallet. Look the gift up before trying again.`);
+  }
+  deps.log(`Gift ${giftId} is back in your Binance agent wallet ${wallet}. Transaction ${hash}.`);
+  return { giftId, hash, event };
 }
 
 // C12: whatever went wrong, an error that carries the claim key in any form is replaced.
@@ -211,343 +490,129 @@ function withoutKey(err: unknown, claimKey: Hex): unknown {
   return err;
 }
 
-type SwapWatch = {
-  wallet: Address;
-  stock: Stock;
-  usdt: Address;
-  pay: bigint;
-  usdtDecimals: number;
-  before: bigint;
-  floor: bigint;
-  orderId: string;
-  startedMs: number;
+/** A call to one contract with no coin, built in this process from pinned addresses only. */
+type Call = Readonly<{ to: Address; data: Hex }>;
+
+/** The transaction was mined and reverted, so it changed nothing. */
+class TxFailed extends GiftError {}
+
+/** Binance's contract-call answered PENDING_CONFIRMATION: the Binance App holds the transaction. */
+class HeldInApp extends GiftError {}
+
+type CallTexts = {
+  question: string;
+  /** Said when the sender answers no, or anything fails, before the transaction is sent. */
+  stopped: string;
+  /** Said when the Binance App holds the transaction for the sender's approval. */
+  waiting: () => string;
 };
 
-const sameAmount = (text: string | undefined, decimals: number, amount: bigint) =>
-  typeof text === "string" && DECIMAL_TEXT.test(text) && decimalUnits(text, decimals) === amount;
-
 /**
- * The order for this swap: by the id the swap returned, and when the list does not know that id
- * (it has differed from the listed one for other builders and in Moi's first live run), the one
- * recent order for the same pair and pay amount booked after the swap started. Two candidates is
- * no answer. Never throws: a failed read is no answer either.
+ * Previews `tx` through Binance's contract-call, shows the result, asks, executes and waits for a
+ * successful receipt from the sender's wallet to `tx.to` whose mined calldata is exactly `tx.data`
+ * (C48). The calldata is always built in this process from pinned addresses; nothing from a server
+ * reaches here (C27). Throws HeldInApp with `texts.waiting()` when the Binance App holds the
+ * transaction, and sends nothing after that.
  */
-async function lookupOrder(baw: BawRunner, watch: SwapWatch): Promise<Order | undefined> {
-  try {
-    const byId = orderListSchema.safeParse(await baw(["market-order", "list", "--orderId", watch.orderId]));
-    const own = byId.success ? byId.data.list.find((o) => String(o.orderId) === watch.orderId) : undefined;
-    if (own !== undefined) return own;
-  } catch {
-    // Fall through to the recent orders.
+async function contractCall(
+  deps: Pick<GiftDeps, "baw" | "client" | "confirm" | "log">,
+  wallet: Address,
+  tx: Call,
+  texts: CallTexts,
+): Promise<{ hash: Hex; receipt: TransactionReceipt }> {
+  const { question, stopped } = texts;
+  const reply = previewSchema.safeParse(
+    await deps.baw(["contract-call", "preview", "--binanceChainId", String(CHAIN_ID), "--from", lower(wallet), "--to", lower(tx.to), "--inputData", tx.data.toLowerCase()]),
+  );
+  if (!reply.success) throw new GiftError(`Binance's preview came back in a shape Moi does not recognise, so nothing was signed. ${stopped}`);
+  const preview = reply.data;
+  const code = preview.simulationResult?.simulationCode;
+  if (code !== undefined && code !== null && code !== "" && code !== SIMULATION_OK) {
+    throw new GiftError(`Binance's simulation says this transaction would fail (code ${shown(code, 16)}), so nothing was signed. ${stopped}`);
   }
-  const since = watch.startedMs - CLOCK_SKEW_MS;
-  try {
-    const recent = orderListSchema.safeParse(
-      await baw(["market-order", "list", "--binanceChainId", CHAIN, "--startTime", String(since), "--pageSize", RECENT_ORDERS]),
-    );
-    if (!recent.success) return undefined;
-    const matches = recent.data.list.filter((o) => {
-      const booked = typeof o.bookTime === "string" ? Date.parse(o.bookTime) : Number.NaN;
-      return (
-        sameAddress(o.fromToken, watch.usdt) &&
-        sameAddress(o.toToken, watch.stock.address) &&
-        sameAmount(o.fromTokenQty, watch.usdtDecimals, watch.pay) &&
-        Number.isFinite(booked) &&
-        booked >= since
-      );
-    });
-    return matches.length === 1 ? matches[0] : undefined;
-  } catch {
-    return undefined;
+  deps.log(`Binance previewed it: the simulation passed${preview.requireConfirmation === true ? ", and the Binance App will ask you to approve it" : ""}.`);
+  for (const risk of preview.risks?.riskDetails ?? []) {
+    deps.log(`Binance flags a risk: ${shown(risk.title)}${risk.description === undefined ? "" : `: ${shown(risk.description, 300)}`}`);
   }
+  if (!(await deps.confirm(question))) throw new GiftCancelled(stopped);
+
+  const executed = executeSchema.safeParse(await deps.baw(["contract-call", "execute", "--requestId", preview.requestId]));
+  if (!executed.success) throw new GiftError(`Binance's reply to sending the transaction was unreadable. Check your wallet in the Binance App. ${stopped}`);
+  if (executed.data.status === "PENDING_CONFIRMATION") throw new HeldInApp(texts.waiting());
+  if (executed.data.status !== "BROADCASTED" || executed.data.txHash === null) {
+    throw new GiftError(`Binance reported the transaction as ${shown(executed.data.status, 32)}, not sent, so Moi stopped here. ${stopped}`);
+  }
+  const hash = executed.data.txHash.toLowerCase() as Hex;
+  const receipt = await deps.client.waitForTransactionReceipt({ hash, timeout: RECEIPT_TIMEOUT_MS });
+  if (receipt.status !== "success") throw new TxFailed(`Transaction ${hash} failed on chain. ${stopped}`);
+  // WHY (C48): the wallet is Binance's, not this process's, so the only proof that it signed what
+  // was previewed is the chain's own copy of the transaction: same sender, same target, and the
+  // very bytes built here. A receipt alone says nothing about the calldata.
+  const mined = await deps.client.getTransaction({ hash });
+  const sameCall = typeof mined.input === "string" && mined.input.toLowerCase() === tx.data.toLowerCase();
+  if (!sameCall || !sameAddress(receipt.from, wallet) || receipt.to === null || !sameAddress(receipt.to, getAddress(tx.to))) {
+    throw new GiftError(`Transaction ${hash} is not the one Moi asked Binance to send, so Moi stopped. ${stopped}`);
+  }
+  return { hash, receipt };
 }
 
-/**
- * Waits for the swap and returns what arrived, decided by the chain, not by the order list
- * (Moi's first live run: the list never showed the returned id as FINISHED while the stock had
- * landed). Each round reads the order (lookupOrder) and the wallet's on-chain stock balance.
- * Done when the balance has grown by at least `floor` in shares. Refuses at once when the order is
- * FAILED and nothing arrived. When the order is FINISHED, a grown balance is final and a flat one
- * gets a few more reads in case the node is a block behind. After 3 minutes without either, stops.
- */
-async function waitForSwap(deps: GiftDeps, watch: SwapWatch): Promise<{ received: bigint; swapTx: Hex | null }> {
-  const { stock } = watch;
-  const deadline = Date.now() + SWAP_DEADLINE_MS;
-  let swapTx: Hex | null = null;
-  let listedId: string | null = null;
-  let flatAfterFinished = 0;
-  let finished = false;
-  let received = 0n;
-  for (;;) {
-    const order = await lookupOrder(deps.baw, watch);
-    if (order !== undefined) {
-      const id = String(order.orderId);
-      if (listedId === null && ID_TEXT.test(id)) {
-        listedId = id;
-        deps.log(
-          id === watch.orderId
-            ? `Binance's order list shows the purchase as order ${id}.`
-            : `Binance's order list shows the purchase as order ${id}, not order ${watch.orderId} as the purchase reply said.`,
-        );
-      }
-      if (typeof order.txHash === "string" && TX_HASH.test(order.txHash)) swapTx = order.txHash.toLowerCase() as Hex;
-    }
-    try {
-      received = (await balanceOf(stock.address, watch.wallet, deps.client)) - watch.before;
-    } catch {
-      // An RPC hiccup is not an answer; the previous reading stands until the next round.
-    }
-    if (received > 0n && rawToShares(received, stock.uiMultiplier) >= watch.floor) return { received, swapTx };
-    if (order?.status === "FAILED" && received <= 0n) throw new GiftError("Binance reports the purchase failed, and no stock arrived. Nothing was locked.");
-    if (order?.status === "FINISHED") {
-      finished = true;
-      if (received > 0n) break;
-      flatAfterFinished += 1;
-      if (flatAfterFinished >= BALANCE_READS) break;
-    }
-    if (Date.now() + POLL_MS > deadline) break;
-    await sleep(POLL_MS);
-  }
-  if (received <= 0n && finished) {
-    throw new GiftError(`Binance says the purchase finished, but no ${stock.symbol} arrived in your wallet on chain. Moi stopped before locking anything.`);
-  }
-  if (received <= 0n) {
-    throw new GiftError("The purchase was still processing after 3 minutes, so Moi stopped before locking anything. Check your wallet in the Binance App.");
-  }
-  return { received, swapTx };
+type ProofFault = "bad_shape" | "wrong_domain" | "wrong_types" | "wrong_payer" | "expired" | "too_far";
+
+// Exactly these keys and no others, so nothing the agent did not check can ride along to the wallet.
+function hasKeys(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const own = Object.keys(value);
+  return own.length === keys.length && keys.every((key) => Object.hasOwn(value, key));
+}
+
+function proofTypesMatch(types: unknown): boolean {
+  if (!hasKeys(types, ["PayerProof"])) return false;
+  const fields = types.PayerProof;
+  const want = payerProofTypes.PayerProof;
+  return (
+    Array.isArray(fields) &&
+    fields.length === want.length &&
+    want.every((field, index) => {
+      const given: unknown = fields[index];
+      return hasKeys(given, ["name", "type"]) && given.name === field.name && given.type === field.type;
+    })
+  );
 }
 
 /**
- * The stock's US dollar price per whole token, as the Moi server's /api/stocks reports it (the
- * keyed RWA price the server holds; the agent holds no API key). It only bounds a --use-held gift
- * between the gift limits; it never picks an amount, a token or a payee. Fails closed.
+ * The send page's check on a buy challenge (buyCommon.ts payerProofLooksRight), so a server that is not Moi's cannot
+ * get the wallet's signature over anything else, a Permit2 payment above all. The domain must be "Moi" version 3 on
+ * chain 56 for `vault`; the types exactly PayerProof(address payer, bytes32 nonce, uint64 expires); the payer this
+ * wallet; the nonce 32 bytes; `expires`, decimal text, after `nowSeconds` (chain time read after the reply) and at
+ * most the server's 300-second lifetime plus 60 seconds of clock room after it. Addresses on both sides go through
+ * the registry's one parser. Answers the agent's own copy, built by @moi/escrow's payerProofTypedData from the
+ * checked nonce and expiry, or the first rule broken.
  */
-async function readPriceUsd(deps: GiftDeps, stock: Stock): Promise<bigint> {
-  const unreadable = new GiftError("Moi could not read the stock's price from its server, so it cannot check the gift's dollar value. Nothing was sent.");
-  let body: unknown;
+function payerProofFrom(typedData: unknown, vault: Address, payer: Address, nowSeconds: bigint): PayerProofTypedData | ProofFault {
+  if (!hasKeys(typedData, ["domain", "types", "primaryType", "message"])) return "bad_shape";
+  const { domain, types, primaryType, message } = typedData;
+  if (!hasKeys(domain, ["name", "version", "chainId", "verifyingContract"]) || !hasKeys(message, ["payer", "nonce", "expires"])) return "bad_shape";
+  const ownVault = parseAddress(vault);
+  if (domain.name !== "Moi" || domain.version !== "3" || domain.chainId !== CHAIN_ID || ownVault === null || parseAddress(domain.verifyingContract) !== ownVault) {
+    return "wrong_domain";
+  }
+  if (primaryType !== "PayerProof" || !proofTypesMatch(types)) return "wrong_types";
+  const ownPayer = parseAddress(payer);
+  if (ownPayer === null || parseAddress(message.payer) !== ownPayer) return "wrong_payer";
+  let nonce: Hex;
+  let expires: bigint;
   try {
-    const res = await deps.fetchImpl(`${deps.pinned.serverOrigin}/api/stocks`, {
-      method: "GET",
-      redirect: "error",
-      signal: AbortSignal.timeout(SERVER_TIMEOUT_MS),
-    });
-    const text = await res.text();
-    if (res.status !== 200 || text.length > MAX_STOCKS_BODY) throw unreadable;
-    body = JSON.parse(text);
+    nonce = hexBytes(message.nonce, 32);
+    expires = decimalBig(message.expires, maxUint64);
   } catch {
-    throw unreadable;
+    return "bad_shape";
   }
-  const parsed = stocksSchema.safeParse(body);
-  const rows = parsed.success ? parsed.data.stocks.filter((s) => sameAddress(s.address, stock.address)) : [];
-  const price = rows.length === 1 ? rows[0]?.priceUsd : null;
-  if (typeof price !== "string" || !PRICE_TEXT.test(price) || !/[1-9]/.test(price)) throw unreadable;
-  return decimalUnits(price, 18);
+  if (expires <= nowSeconds) return "expired";
+  if (expires - nowSeconds > PAYER_PROOF_LIFETIME_SECONDS + PAYER_PROOF_SKEW_SECONDS) return "too_far";
+  return payerProofTypedData(moiDomain(CHAIN_ID, ownVault), ownPayer, nonce, expires);
 }
 
-type Bought = { stock: Stock; wallet: Address; received: bigint; swapTx: Hex | null };
+const chainTime = async (client: PublicClient): Promise<bigint> => (await client.getBlock({ blockTag: "latest" })).timestamp;
 
-/**
- * Buys `input.usd` dollars of a listed stock with the sender's Binance Agentic Wallet, or takes
- * `input.useHeld` tokens of it the wallet already holds, then locks it in the Moi vault as a gift
- * and saves the gift link. The gift is finished once its link is saved: Moi pays the fee to open it.
- *
- * Order: the ticker is resolved against the vault's on-chain list (C22) and the amount parsed
- * before any baw call, then the wallet preflight must be ready. Buying: quote, confirm, swap, and
- * the received amount is the on-chain balance difference once it reaches the quote's floor
- * (waitForSwap). Holding: the amount must be above zero and at most the on-chain balance, and its
- * value at the server's RWA price between the gift limits; no quote or swap call is made. Then, for
- * both: claim key from the platform random source (C11), approve the vault for exactly that
- * amount, createGift, save the link. Every target, amount and token is built here or checked
- * against `deps.pinned` (C27): calldata comes from create.ts, never from a server.
- *
- * The link is saved to `${linkDir}/gift-<id>.txt` (mode 0600 where the OS supports it) as soon as
- * the vault's record of the gift checks out. The claim key and the link never reach `log`, stdout
- * or a thrown message (C12).
- * Throws GiftError with a plain-English reason; GiftCancelled when `confirm` answers no before
- * the gift exists.
- */
-export async function sendGift(deps: GiftDeps, input: GiftInput): Promise<GiftResult> {
-  if (typeof input.ticker !== "string" || !TICKER_TEXT.test(input.ticker)) {
-    throw new GiftError("That is not a stock ticker. Use letters such as NVDA.");
-  }
-  if (typeof input.note !== "string" || new TextEncoder().encode(input.note).length > MAX_NOTE_PLAINTEXT_BYTES) {
-    throw new GiftError(`The note is too long. Keep it under ${MAX_NOTE_PLAINTEXT_BYTES} bytes.`);
-  }
-  if (input.days !== undefined && (!Number.isSafeInteger(input.days) || input.days < 1 || input.days > MAX_DAYS)) {
-    throw new GiftError(`The gift must last a whole number of days from 1 to ${MAX_DAYS}.`);
-  }
-  if ((input.usd === undefined) === (input.useHeld === undefined)) {
-    throw new GiftError("Give either a dollar amount to buy, or --use-held with an amount of stock you already hold, not both.");
-  }
-
-  const stock = await resolveStock(deps.client, deps.pinned.vault, input.ticker);
-  const bought = input.useHeld === undefined ? await buy(deps, stock, input.usd ?? "") : await useHeld(deps, stock, input.useHeld);
-  return lockAndLink(deps, bought, input);
-}
-
-async function buy(deps: GiftDeps, stock: Stock, usd: string): Promise<Bought> {
-  const { baw, client, pinned, log } = deps;
-  const usdtDecimals = (await readTokenInfo(pinned.usdt, client)).decimals;
-  let amount: bigint;
-  try {
-    amount = parseAmount(usd, usdtDecimals);
-  } catch {
-    throw new GiftError("The amount must be a plain number of US dollars, such as 5 or 12.50.");
-  }
-  if (amount < parseAmount(MIN_GIFT_USD, usdtDecimals) || amount > parseAmount(MAX_GIFT_USD, usdtDecimals)) {
-    throw new GiftError(`A gift must be from ${MIN_GIFT_USD} to ${MAX_GIFT_USD} US dollars.`);
-  }
-  const qty = formatUnits(amount, usdtDecimals);
-
-  log("Checking your Binance agent wallet.");
-  const check = await preflight(baw, { giftUsd: qty });
-  if (!check.ready || check.address === null) {
-    throw new GiftError(["Your Binance agent wallet is not ready:", ...check.problems.map((p) => `- ${p}`)].join("\n"));
-  }
-  const wallet = check.address;
-
-  const tradeFlags = ["--fromTokenQty", qty, "--fromToken", lower(pinned.usdt), "--toToken", lower(stock.address), "--binanceChainId", CHAIN];
-  const quote = quoteSchema.safeParse(await baw(["market-order", "quote", ...tradeFlags]));
-  if (!quote.success || !/[1-9]/.test(quote.data.toCoinAmount)) {
-    throw new GiftError("Binance's quote came back in a shape Moi does not recognise, so nothing was bought.");
-  }
-  log(`Binance quotes about ${quote.data.toCoinAmount} ${stock.symbol} (${stock.address}) for ${qty} USDT (${pinned.usdt}).`);
-  if (!(await deps.confirm(`Buy about ${quote.data.toCoinAmount} ${stock.symbol} for ${qty} USDT with your Binance agent wallet ${wallet}?`))) {
-    throw new GiftCancelled("Stopped before buying. Nothing was spent.");
-  }
-  // baw prints a bStock quote in shares (token amount times the token's multiplier, read from the
-  // 1.10.0 bundle), so the on-chain amount is turned into shares with the token's own on-chain
-  // multiplier before the two are compared.
-  const quoted = decimalUnits(quote.data.toCoinAmount, stock.decimals);
-  const floor = quote.data.minReceive === undefined ? (quoted * QUOTE_FLOOR_PERCENT) / 100n : decimalUnits(quote.data.minReceive, stock.decimals);
-
-  const before = await balanceOf(stock.address, wallet, client);
-  const startedMs = Date.now();
-  const swap = swapSchema.safeParse(await baw(["market-order", "swap", ...tradeFlags]));
-  const orderId = swap.success ? String(swap.data.orderId) : "";
-  if (!ID_TEXT.test(orderId)) {
-    throw new GiftError("Binance accepted the purchase but its reply had no readable order number. Check your wallet in the Binance App; Moi locked nothing.");
-  }
-  log(`Binance took the purchase as order ${orderId}. Waiting for the stock to arrive in your wallet.`);
-  const { received, swapTx } = await waitForSwap(deps, { wallet, stock, usdt: pinned.usdt, pay: amount, usdtDecimals, before, floor, orderId, startedMs });
-
-  const receivedShares = rawToShares(received, stock.uiMultiplier);
-  if (receivedShares < floor) {
-    throw new GiftError(
-      `Binance delivered less than it quoted: ${formatUnits(receivedShares, stock.decimals)} ${stock.symbol} in shares arrived, ` +
-        `below the minimum of ${formatUnits(floor, stock.decimals)} from its quote of ${quote.data.toCoinAmount}. ` +
-        `The ${formatUnits(received, stock.decimals)} ${stock.symbol} is in your wallet ${wallet}. Moi stopped before approving the vault, so nothing was locked.`,
-    );
-  }
-  log(`Bought ${formatUnits(received, stock.decimals)} ${stock.symbol}.`);
-  return { stock, wallet, received, swapTx };
-}
-
-async function useHeld(deps: GiftDeps, stock: Stock, heldText: string): Promise<Bought> {
-  let held: bigint;
-  try {
-    held = parseAmount(heldText, stock.decimals);
-  } catch {
-    throw new GiftError(`--use-held must be a plain number of ${stock.symbol} tokens above zero, such as 0.0042.`);
-  }
-  // The value bound uses 18-decimal US dollar units throughout, so no float touches an amount.
-  const valueUsd = (held * (await readPriceUsd(deps, stock))) / 10n ** BigInt(stock.decimals);
-  if (valueUsd < parseAmount(MIN_HELD_GIFT_USD, 18) || valueUsd > parseAmount(MAX_GIFT_USD, 18)) {
-    throw new GiftError(`${heldText} ${stock.symbol} is worth about ${formatUnits(valueUsd, 18).slice(0, 8)} US dollars; a gift must be from ${MIN_HELD_GIFT_USD} to ${MAX_GIFT_USD}.`);
-  }
-
-  deps.log("Checking your Binance agent wallet.");
-  const check = await preflight(deps.baw, { giftUsd: formatUnits(valueUsd, 18), buying: false });
-  if (!check.ready || check.address === null) {
-    throw new GiftError(["Your Binance agent wallet is not ready:", ...check.problems.map((p) => `- ${p}`)].join("\n"));
-  }
-  const wallet = check.address;
-  const balance = await balanceOf(stock.address, wallet, deps.client);
-  if (held > balance) {
-    throw new GiftError(`Your wallet ${wallet} holds ${formatUnits(balance, stock.decimals)} ${stock.symbol}, less than the ${heldText} to gift. Nothing was sent.`);
-  }
-  deps.log(`Gifting ${formatUnits(held, stock.decimals)} ${stock.symbol} you already hold; nothing will be bought.`);
-  return { stock, wallet, received: held, swapTx: null };
-}
-
-async function lockAndLink(deps: GiftDeps, from: Bought, input: GiftInput): Promise<GiftResult> {
-  const { client, pinned, log } = deps;
-  const { stock, wallet, received, swapTx } = from;
-  const bought = `${formatUnits(received, stock.decimals)} ${stock.symbol}`;
-
-  const key = newClaimKey();
-  try {
-    const keyProof = await signKeyProof(key.privateKey, pinned.vault, pinned.chainId, wallet);
-    const sealedNote = await sealNote(key.privateKey, input.note);
-    const startedAt = (await client.getBlock({ blockTag: "latest" })).timestamp;
-    const expiry = input.days === undefined ? defaultExpiry(startedAt) : startedAt + BigInt(input.days) * 86_400n;
-
-    const approveTx = buildApproveVaultTx({ token: stock.address, amount: received, vault: pinned.vault });
-    const approved = await contractCall(deps, wallet, approveTx, {
-      question: `Let the Moi vault ${pinned.vault} take exactly ${bought} for this gift?`,
-      stopped: `Stopped before the approval. The ${bought} stays in your wallet.`,
-      waiting: () =>
-        `Approving the Moi vault is waiting for your OK in the Binance App, so Moi stopped here and sent nothing further. ` +
-        `You hold the ${bought} in your wallet ${wallet}, and no gift was made.`,
-    });
-
-    const nowSeconds = (await client.getBlock({ blockTag: "latest" })).timestamp;
-    const createTx = buildCreateGiftTx({
-      vault: pinned.vault,
-      token: stock.address,
-      amount: received,
-      claimKeyAddress: key.address,
-      expiry,
-      sealedNote,
-      keyProof,
-      nowSeconds,
-    });
-    // A holder object, because the file is set inside a callback that TypeScript cannot follow.
-    const pending: { file: string | null } = { file: null };
-    let created: { hash: Hex; receipt: TransactionReceipt };
-    try {
-      created = await contractCall(deps, wallet, createTx, {
-        question: `Lock ${bought} in the Moi vault ${pinned.vault} as a gift until ${new Date(Number(expiry) * 1000).toISOString().slice(0, 10)}?`,
-        stopped: `Stopped before locking the gift. The ${bought} stays in your wallet.`,
-        waiting: () =>
-          `Locking the gift is waiting for your OK in the Binance App, so Moi stopped here and sent nothing further. ` +
-          `You hold the ${bought} in your wallet ${wallet} until you approve it there; then it moves into the vault as the gift. ` +
-          `After you approve it, run \`npm run moi -- status\` to check the gift and save its link. The gift key is kept in ${pending.file} until then.`,
-        beforeExecute: async () => {
-          pending.file = await savePendingKey(deps.linkDir, key.privateKey, key.address);
-        },
-      });
-    } catch (err) {
-      // A reverted createGift made nothing, so its key is worthless; in every other case after
-      // sending, the gift may still appear, so the key file stays.
-      if (pending.file !== null && err instanceof TxFailed) await removePendingKey(pending.file);
-      else if (pending.file !== null && !(err instanceof HeldInApp)) {
-        throw new GiftError(
-          `${err instanceof Error ? err.message : "Locking the gift did not finish."} The gift key is kept in ${pending.file}; ` +
-            "run `npm run moi -- status` to check whether the gift was made.",
-        );
-      }
-      throw err;
-    }
-    const giftId = readGiftIdFromReceipt(created.receipt, pinned.vault);
-    // WHY (C48): the link is only worth sending if the vault really holds this stock under this
-    // key. Read back from the vault, not from the receipt, before any link exists. The pending
-    // key file stays, so nothing about the gift is lost while the sender looks into it.
-    const stored = await readGift(client, pinned.vault, giftId);
-    if (stored.state !== "Open" || getAddress(stored.claimKey) !== key.address || stored.token !== stock.address) {
-      throw new GiftError(
-        `Gift ${giftId} was made, but the vault's record of it is not the gift Moi asked for, so Moi saved no link. ` +
-          `${pending.file === null ? "" : `The gift key is kept in ${pending.file}. `}As the sender, you can take the gift back after it expires.`,
-      );
-    }
-
-    const link = buildLink(pinned.linkOrigin, giftId, key.privateKey);
-    const linkFile = await saveNewLink(deps.linkDir, giftId, `${link}\n`);
-    if (pending.file !== null) await removePendingKey(pending.file);
-    log(`Gift ${giftId} is ready. The link is saved in ${linkFile}. Send it to your friend.`);
-    const txs = [swapTx, approved.hash, created.hash].filter((h): h is Hex => h !== null);
-    return { giftId, linkFile, txs };
-  } catch (err) {
-    throw withoutKey(err, key.privateKey);
-  }
-}
+const escrowNextGiftId = (client: PublicClient, vault: Address): Promise<bigint> =>
+  client.readContract({ address: vault, abi: bStockGiftVaultAbi, functionName: "nextGiftId" });

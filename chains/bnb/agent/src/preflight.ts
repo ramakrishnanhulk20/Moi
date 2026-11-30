@@ -33,9 +33,6 @@ type Settings = z.infer<typeof settingsSchema>;
 const devModeSchema = z
   .object({ enabled: z.boolean(), expiresAt: z.union([z.number(), z.string().max(64)]).nullable().optional(), dailyLimit: z.unknown() })
   .loose();
-// `wallet left-quota` is in no doc page. This shape, {quotaUsed, quotaLeft, dailyLimit, date}, is
-// what the @binance/agentic-wallet 1.10.0 bundle prints with --json.
-const leftQuotaSchema = z.object({ quotaLeft: z.unknown() }).loose();
 
 const USD_TEXT = /^\d{1,20}(\.\d{1,18})?$/;
 
@@ -54,9 +51,6 @@ function usdUnits(value: unknown): bigint | null {
 
 const usd = (units: bigint) => formatUnits(units, 18);
 
-// What is left can dip below zero in baw's own float subtraction; that means nothing is left.
-const leftUnits = (value: unknown) => (typeof value === "number" && value < 0 ? 0n : usdUnits(value));
-
 /**
  * When Developer Mode expires, in milliseconds. The docs give Unix seconds, but baw 1.10.0 itself
  * prints a local date such as "2026-10-08T14:00:00+05:30", so both are read. Null when neither.
@@ -70,29 +64,16 @@ function expiryMs(value: unknown): number | null {
   return null;
 }
 
-type Remaining = { daily: bigint; devMode: bigint | null };
-
 /**
- * Today's remaining amounts, or null when any needed figure cannot be read. The daily figure comes
- * from `wallet left-quota`; the Developer Mode figure is devMode.dailyLimit minus
- * developerModeQuotaUsed from `wallet settings`. `dev` is null when Developer Mode is off, so its
- * figure is not needed.
+ * What is left today of the Developer Mode daily limit: devMode.dailyLimit minus developerModeQuotaUsed, both from
+ * `wallet settings`. Null when either cannot be read.
  */
-async function readRemaining(baw: BawRunner, settings: Settings, dev: { limit: unknown } | null): Promise<Remaining | null> {
-  let daily: bigint | null;
-  try {
-    const parsed = leftQuotaSchema.safeParse(await baw(["wallet", "left-quota"]));
-    daily = parsed.success ? leftUnits(parsed.data.quotaLeft) : null;
-  } catch {
-    daily = null;
-  }
-  if (daily === null) return null;
-  if (dev === null) return { daily, devMode: null };
+function devModeLeft(settings: Settings, limit: unknown): bigint | null {
   // baw prints null for Developer Mode use when none is recorded today, so null counts as none used.
   const used = settings.developerModeQuotaUsed === null ? 0n : usdUnits(settings.developerModeQuotaUsed);
-  const limit = usdUnits(dev.limit);
-  if (used === null || limit === null) return null;
-  return { daily, devMode: limit > used ? limit - used : 0n };
+  const most = usdUnits(limit);
+  if (used === null || most === null) return null;
+  return most > used ? most - used : 0n;
 }
 
 function failureLine(what: string, err: unknown): string {
@@ -104,23 +85,21 @@ function failureLine(what: string, err: unknown): string {
 }
 
 /**
- * Reads `wallet status`, `wallet address`, `wallet settings` and `wallet left-quota` and lists, in
- * plain English, everything the sender must change or wait for before a gift can go through:
+ * Reads `wallet status`, `wallet address` and `wallet settings` and lists, in plain English,
+ * everything the sender must change or wait for before a gift can go through:
  * - the wallet is not signed in (or still being created);
- * - Developer Mode is off or expired (contract calls need it);
- * - when `need.giftUsd` is given, what is left today of the daily limit and of the Developer Mode
- *   limit is below the gift (the daily limit is skipped when `need.buying` is false, because a
- *   gift of stock already held makes no swap);
- * - the token scope is Limited (tradeAllTokens false), which may refuse the stock.
- * The x402 payment limit is not checked: a gift makes no x402 payment.
- * When the remaining amounts cannot be read, it says so in one problem line and checks the limits
- * themselves instead. A field that is missing or unreadable is a problem too (fail closed). It
- * never changes a setting; the CLI cannot. Never throws for a wallet error: each becomes a line.
+ * - Developer Mode is off or expired: Binance's agent wallet signs a typed message (sign-message)
+ *   and sends a contract call (contract-call) only in Developer Mode, and a gift needs both;
+ * - when `need.giftUsd` is given, what is left today of the Developer Mode daily limit is below
+ *   the gift, or cannot be read;
+ * - the token scope is Limited (tradeAllTokens false), which may refuse the gift's USDT or stock.
+ * Not checked: the daily trading limit (`wallet left-quota`, which baw describes as "daily trading
+ * limit usage" and counts Binance's own swaps) and the x402 payment limit, because a gift makes
+ * neither a Binance swap nor an x402 payment. A field that is missing or unreadable is a problem
+ * (fail closed). It never changes a setting; the CLI cannot. Never throws for a wallet error: each
+ * becomes a line.
  */
-export async function preflight(
-  baw: BawRunner,
-  need: { giftUsd?: string; buying?: boolean } = {},
-): Promise<PreflightResult> {
+export async function preflight(baw: BawRunner, need: { giftUsd?: string } = {}): Promise<PreflightResult> {
   const problems: string[] = [];
   const done = (address: Address | null): PreflightResult => ({ address, ready: problems.length === 0, problems });
 
@@ -170,7 +149,7 @@ export async function preflight(
   if (!devMode.success) {
     problems.push("Moi could not read whether Developer Mode is on. Check it in the Binance App and try again.");
   } else if (!devMode.data.enabled) {
-    problems.push(`Developer Mode is off. Moi needs it to lock the gift in the vault. Turn it on in the ${SETTINGS_PATH}, Developer Mode.`);
+    problems.push(`Developer Mode is off. Moi needs it to sign for the gift. Turn it on in the ${SETTINGS_PATH}, Developer Mode.`);
   } else {
     // Enabled with no readable expiry is treated as lapsed rather than guessed to be fine.
     const expires = expiryMs(devMode.data.expiresAt);
@@ -181,41 +160,23 @@ export async function preflight(
     }
   }
 
-  const gift = need.giftUsd === undefined ? undefined : usdUnits(need.giftUsd);
-  // A gift of stock already held makes no swap, so the daily trading limit does not apply to it.
-  const buying = need.buying !== false;
-  const remaining = await readRemaining(baw, settings, devModeOn ? { limit: devMode.data?.dailyLimit } : null);
-
-  if (remaining !== null) {
-    if (buying && gift !== undefined && (gift === null || remaining.daily < gift)) {
+  if (need.giftUsd !== undefined && devModeOn) {
+    const gift = usdUnits(need.giftUsd);
+    const left = devModeLeft(settings, devMode.data?.dailyLimit);
+    if (left === null || gift === null) {
       problems.push(
-        `Today you have ${usd(remaining.daily)} USD of your daily limit left, less than this ${need.giftUsd} USD gift. Raise the Daily limit in the ${SETTINGS_PATH}, or wait for it to refill.`,
+        `Moi could not read how much Developer Mode allowance you have left today, so it cannot promise this gift fits. Check it in the ${SETTINGS_PATH}, Developer Mode, and try again.`,
       );
-    }
-    if (gift !== undefined && remaining.devMode !== null && (gift === null || remaining.devMode < gift)) {
+    } else if (left < gift) {
       problems.push(
-        `Today you have ${usd(remaining.devMode)} USD of Developer Mode allowance left, less than this ${need.giftUsd} USD gift, and locking the gift is a Developer Mode transaction. Raise the Developer Mode daily limit in the ${SETTINGS_PATH}, or wait for it to refill.`,
+        `Today you have ${usd(left)} USD of Developer Mode allowance left, less than this ${need.giftUsd} USD gift, and the agent wallet signs and approves for the gift in Developer Mode. Raise the Developer Mode daily limit in the ${SETTINGS_PATH}, or wait for it to refill.`,
       );
-    }
-  } else {
-    problems.push(
-      `Moi could not read how much of today's limits you have left, so it cannot promise this gift fits. Check your remaining limits in the ${SETTINGS_PATH} and try again.`,
-    );
-    if (buying && gift !== undefined) {
-      const dailyLimit = usdUnits(settings.dailyLimit);
-      if (dailyLimit === null || gift === null) {
-        problems.push(`Moi could not read your daily limit. Check it in the ${SETTINGS_PATH}.`);
-      } else if (dailyLimit < gift) {
-        problems.push(
-          `The daily limit is ${String(settings.dailyLimit)} USD, below this ${need.giftUsd} USD gift. Raise it in the ${SETTINGS_PATH}, Daily limit.`,
-        );
-      }
     }
   }
 
   if (settings.tradeAllTokens !== true) {
     problems.push(
-      `Your token scope is Limited, so the Binance App may refuse to buy the stock. In the ${SETTINGS_PATH}, allow all tokens or add the stock to the allowed list.`,
+      `Your token scope is Limited, so the Binance App may refuse the gift's USDT or stock. In the ${SETTINGS_PATH}, allow all tokens or add USDT and the stock to the allowed list.`,
     );
   }
 

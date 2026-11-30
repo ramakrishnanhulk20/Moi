@@ -1,20 +1,7 @@
-import { USDT } from "@moi/bnb/src/chain.ts";
 import { giftLink } from "@moi/escrow/link";
 import { loadBnbEscrowRecord } from "@moi/escrow/records";
-import { getAddress, zeroAddress, type Address, type Hex } from "viem";
+import type { Address, Hex } from "viem";
 import { z } from "zod";
-
-/**
- * The only values the sender agent trusts (C27). Every amount and address the agent signs or
- * approves is compared with these, never with a value from a server reply or model text.
- */
-export type Pinned = {
-  chainId: 56;
-  vault: Address;
-  usdt: Address;
-  serverOrigin: string;
-  linkOrigin: string;
-};
 
 /** Names the environment variables that are missing or malformed, never their values. */
 export class PinnedConfigError extends Error {
@@ -24,65 +11,6 @@ export class PinnedConfigError extends Error {
     this.name = "PinnedConfigError";
     this.variables = variables;
   }
-}
-
-const nonZeroAddress = z
-  .string()
-  .refine((a) => {
-    try {
-      return getAddress(a) !== zeroAddress;
-    } catch {
-      return false;
-    }
-  })
-  .transform((a) => getAddress(a));
-
-// Plain http only on localhost, where a developer runs the server. The standard URL parser decides
-// scheme and host, and the value must be an origin only, so `${origin}/api/...` can never be
-// steered by a path, query or user name hidden in the setting.
-const origin = z
-  .string()
-  .refine((u) => {
-    try {
-      const url = new URL(u);
-      const schemeOk = url.protocol === "https:" || (url.protocol === "http:" && url.hostname === "localhost");
-      return schemeOk && url.href === `${url.origin}/`;
-    } catch {
-      return false;
-    }
-  })
-  .transform((u) => new URL(u).origin);
-
-const schema = z.object({
-  MOI_VAULT_ADDRESS: nonZeroAddress,
-  MOI_SERVER_ORIGIN: origin,
-  MOI_PUBLIC_ORIGIN: origin,
-});
-
-/**
- * Reads the agent's pinned values from `env`: MOI_VAULT_ADDRESS (the vault), MOI_SERVER_ORIGIN
- * (where the agent reads a stock's price for a --use-held gift) and MOI_PUBLIC_ORIGIN (printed in
- * gift links). Both origins must be https, or http://localhost, with no path. USDT is a constant.
- * Every address goes through getAddress, and a zero address is refused.
- * Throws PinnedConfigError naming the failing variables only.
- */
-export function loadPinned(env: Record<string, string | undefined>): Pinned {
-  const blankToUndefined = (v: string | undefined) => (v === "" ? undefined : v);
-  const parsed = schema.safeParse({
-    MOI_VAULT_ADDRESS: blankToUndefined(env.MOI_VAULT_ADDRESS),
-    MOI_SERVER_ORIGIN: blankToUndefined(env.MOI_SERVER_ORIGIN),
-    MOI_PUBLIC_ORIGIN: blankToUndefined(env.MOI_PUBLIC_ORIGIN),
-  });
-  if (!parsed.success) {
-    throw new PinnedConfigError([...new Set(parsed.error.issues.map((i) => String(i.path[0] ?? "unknown")))]);
-  }
-  return {
-    chainId: 56,
-    vault: parsed.data.MOI_VAULT_ADDRESS,
-    usdt: getAddress(USDT),
-    serverOrigin: parsed.data.MOI_SERVER_ORIGIN,
-    linkOrigin: parsed.data.MOI_PUBLIC_ORIGIN,
-  };
 }
 
 /**
