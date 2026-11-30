@@ -1,8 +1,24 @@
 // Not covered here: the Lua scripts themselves (the fake store below runs a copy of each in TypeScript; the live run
 // of scratchpad/s12a/common/store-live.mjs runs the real ones on Upstash), Next.js and Vercel, the route files that
 // will use this frame (S12a-Base and S12a-BNB), each chain's own event reader and vault reader, and a real smart
-// wallet (the ERC-1271 tests answer through viem's own client over a scripted node).
-import { createPublicClient, custom, getAddress, keccak256, toHex, zeroAddress, type Address, type Hex } from 'viem'
+// wallet (the ERC-1271 and ERC-6492 tests answer through viem's own client over a scripted node that stands in for
+// the wallet and the validator; scratchpad/s12e/erc6492-live.mjs checks a real undeployed wallet on Base).
+import {
+  createPublicClient,
+  custom,
+  decodeAbiParameters,
+  decodeFunctionData,
+  erc6492SignatureValidatorByteCode,
+  getAddress,
+  hashTypedData,
+  keccak256,
+  parseAbi,
+  serializeErc6492Signature,
+  toHex,
+  zeroAddress,
+  type Address,
+  type Hex,
+} from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { escrowSlotStore } from '@moi/base/escrow/slotStore'
@@ -497,6 +513,94 @@ describe('ERC-1271', () => {
     await expect(makeErc1271Verifier(8453, clientOn(56, () => '0x6080604052'))(check)).rejects.toThrow('another chain')
     expect(await answering(magic as Hex)({ ...check, chainId: 56 })).toBe(false)
     expect(await answering(magic as Hex)({ ...check, signature: '0xabc' as Hex })).toBe(false)
+  })
+
+  type Call = Readonly<{ to?: string; data: Hex }>
+  const callOf = (params: readonly unknown[]) => params[0] as Call
+  const isValidSignatureAbi = parseAbi(['function isValidSignature(bytes32 hash, bytes signature) view returns (bytes4)'])
+  const inner = `0x${'cd'.repeat(120)}` as Hex
+  const wrap = (signature: Hex) => serializeErc6492Signature({ address: addressOf('wallet factory'), data: '0x3ffba36f0000000000000000', signature })
+  const TRUE_WORD = `0x${'0'.repeat(63)}1`
+  const FALSE_WORD = `0x${'0'.repeat(64)}`
+  // What the deployless validator is built with: viem's own bytecode, then (signer, hash, signature) as its arguments.
+  const validatorArgs = (data: Hex) =>
+    data.startsWith(erc6492SignatureValidatorByteCode)
+      ? decodeAbiParameters([{ type: 'address' }, { type: 'bytes32' }, { type: 'bytes' }], `0x${data.slice(erc6492SignatureValidatorByteCode.length)}`)
+      : undefined
+
+  it("an undeployed smart wallet's ERC-6492 payer proof passes", async () => {
+    const asked: Array<Readonly<{ method: string; call?: Call }>> = []
+    const signed = wrap(inner)
+    let digest: Hex = '0x'
+    // The node stands in for the validator: true only for this wallet, this digest and this exact wrapper.
+    const node: Node = (method, params) => {
+      asked.push(method === 'eth_call' ? { method, call: callOf(params) } : { method })
+      if (method === 'eth_getCode') return '0x'
+      const args = validatorArgs(callOf(params).data)
+      return args !== undefined && args[0] === wallet && args[1] === digest && args[2] === signed.toLowerCase() ? TRUE_WORD : FALSE_WORD
+    }
+    const { store } = fakeStore()
+    const deps: PayerProofDeps = {
+      payerProofStore: payerProofStore(store),
+      verifyErc1271: makeErc1271Verifier(8453, clientOn(8453, node)),
+      identityHashKey: generatePrivateKey(),
+      serverClock: () => 1_800_000_000n,
+    }
+    const session = 'S'.repeat(43)
+    const answerWith = async (signature: Hex) => {
+      const typed = await issuePayerProof(deps, { chainId: 8453, vault: BASE_VAULT, payer: wallet, session })
+      if (typeof typed === 'string') throw new Error(`issuePayerProof answered ${typed}`)
+      digest = hashTypedData(typed)
+      return takePayerProof(deps, { chainId: 8453, vault: BASE_VAULT, payer: wallet, session, nonce: typed.message.nonce, signature })
+    }
+    expect(await answerWith(signed)).toBe('ok')
+    expect(asked.map((a) => a.method)).toEqual(['eth_getCode', 'eth_call'])
+    expect(asked[1]?.call?.to).toBeUndefined()
+
+    // The same wrapper around another signature is what the wallet would refuse.
+    expect(await answerWith(wrap(`0x${'ce'.repeat(120)}`))).toBe('bad_signature')
+  })
+
+  it('a 6492 signature whose factory call fails is refused', async () => {
+    const undeployed = (reply: () => unknown) =>
+      makeErc1271Verifier(
+        8453,
+        clientOn(8453, (method) => (method === 'eth_getCode' ? '0x' : reply())),
+      )
+    const wrapped = { ...check, signature: wrap(inner) }
+    expect(await undeployed(() => TRUE_WORD)(wrapped)).toBe(true)
+    const revert = () => {
+      throw Object.assign(new Error('execution reverted'), { code: 3, data: '0x' })
+    }
+    expect(await undeployed(revert)(wrapped)).toBe(false)
+    expect(await undeployed(() => FALSE_WORD)(wrapped)).toBe(false)
+    expect(await undeployed(() => '0x1234')(wrapped)).toBe(false)
+    expect(await undeployed(() => '0x')(wrapped)).toBe(false)
+    // The chain check comes before any wrapper is run.
+    expect(await undeployed(() => TRUE_WORD)({ ...wrapped, chainId: 56 })).toBe(false)
+    await expect(makeErc1271Verifier(8453, clientOn(56, () => '0x'))(wrapped)).rejects.toThrow('another chain')
+  })
+
+  it('a deployed wallet still uses isValidSignature', async () => {
+    const calls: Call[] = []
+    const deployed = (accepts: Hex) =>
+      makeErc1271Verifier(
+        8453,
+        clientOn(8453, (method, params) => {
+          if (method === 'eth_getCode') return '0x6080604052'
+          const call = callOf(params)
+          calls.push(call)
+          if (call.to?.toLowerCase() !== wallet.toLowerCase()) return FALSE_WORD
+          const { args } = decodeFunctionData({ abi: isValidSignatureAbi, data: call.data })
+          return args[0] === check.digest && args[1].toLowerCase() === accepts.toLowerCase() ? magic : FALSE_WORD
+        }),
+      )
+    expect(await deployed(check.signature)(check)).toBe(true)
+    // A wallet deployed since it signed is asked about the signature inside its ERC-6492 wrapper, and only that.
+    expect(await deployed(inner)({ ...check, signature: wrap(inner) })).toBe(true)
+    expect(await deployed(`0x${'ef'.repeat(65)}`)({ ...check, signature: wrap(inner) })).toBe(false)
+    expect(calls).toHaveLength(3)
+    expect(calls.every((call) => call.to?.toLowerCase() === wallet.toLowerCase())).toBe(true)
   })
 })
 

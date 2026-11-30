@@ -53,9 +53,10 @@ export type PayerProofStore = Readonly<{
 export type Erc1271Check = Readonly<{ chainId: number; payer: Address; digest: Hex; signature: Hex }>
 
 /**
- * The chain's own ERC-1271 check for a contract wallet: true only when `payer` has code on chain `chainId` and its
- * isValidSignature accepts `signature` over `digest` at the latest block. False for an address with no code, so it
- * never stands in for plain ECDSA. Throws on an RPC failure.
+ * The chain's own check for a smart wallet: true only when `payer`'s isValidSignature accepts `signature` over
+ * `digest` at the latest block, or, for a wallet not deployed yet, when an ERC-6492 wrapper's factory call deploys it
+ * in simulation and it then accepts. False for a plain address, so it never stands in for plain ECDSA. Throws on an
+ * RPC failure.
  */
 export type Erc1271Verifier = (check: Erc1271Check) => Promise<boolean>
 
