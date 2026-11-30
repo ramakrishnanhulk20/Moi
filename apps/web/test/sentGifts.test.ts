@@ -235,6 +235,18 @@ describe('gifts that were sent', () => {
     expect(sealEnded({ '8453:41': 'refunded' })).toBe(true)
     expect(storage.held.get('moi:sent')).not.toContain(KEY.slice(2))
   })
+
+  it('ends a gift its sender took back as taken_back, erases its key, and reads that final back', () => {
+    keepSent(sent({ vault: BASE_V3 }))
+    expect(sealEnded({ [`8453:${BASE_V3}:41`]: 'taken_back' })).toBe(true)
+    expect(listSent()).toEqual([sent({ vault: BASE_V3, claimKey: null, final: 'taken_back' })])
+    expect(storage.held.get('moi:sent')).not.toContain(KEY.slice(2))
+    storage.held.set('moi:sent', JSON.stringify([{ ...sent({ vault: BASE_V3 }), final: 'taken_back' }, { ...sent({ giftId: '42' }), final: 'given_up' }]))
+    expect(listSent().map((entry) => [entry.giftId, entry.final, entry.claimKey])).toEqual([
+      ['42', null, KEY],
+      ['41', 'taken_back', null],
+    ])
+  })
 })
 
 describe('gifts in two vaults on one chain', () => {

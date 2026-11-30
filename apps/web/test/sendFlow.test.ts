@@ -733,6 +733,9 @@ describe('what the sent list says', () => {
       expect(backRevertWords(name)).not.toBe(backRevertWords(undefined))
     }
     expect(backRevertWords('SomethingNew')).toBe(backRevertWords(undefined))
+    for (const inherited of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+      expect(backRevertWords(inherited), inherited).toBe(backRevertWords(undefined))
+    }
     expect(backFaultWords('refused', 'ETH')).toContain('said no')
     expect(backFaultWords('no_fee', 'BNB')).toContain('enough BNB')
     expect(backFaultWords('failed', 'ETH')).toContain('Nothing changed')

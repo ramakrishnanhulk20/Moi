@@ -1,14 +1,19 @@
 import { giftVaultAbi } from '@moi/base/abi/giftVault'
 import { withBuilderCode } from '@moi/base/builderCode'
+import { b20GiftVaultAbi } from '@moi/base/escrow/abi'
 import { GiftState, type Gift } from '@moi/base/vault'
+import { bStockGiftVaultAbi } from '@moi/bnb/escrow/abi'
 import { giftVaultAbi as bnbGiftVaultAbi } from '@moi/bnb/generated/giftVaultAbi'
 import type { Gift as BnbGift } from '@moi/bnb/vault'
-import { encodeFunctionData, type Address, type Hex } from 'viem'
-import type { FinalState } from './sentGifts.ts'
+import type { GiftState as EscrowGiftState } from '@moi/escrow/state'
+import { encodeFunctionData, type Abi, type Address, type Hex } from 'viem'
+import type { FinalState, SentGift } from './sentGifts.ts'
+import { giftIdInRange, v3VaultAddress, type TakeBackEvent, type VaultChainId, type VaultGift } from './vaultGiftRead.ts'
 
-// How a sender gets an unopened gift back. The vault has three doors, and which one fits depends on the gift:
-// a gift for one person goes back on the word of its key, a drop is closed by the wallet that sent it, and any
-// gift past its time can be returned by anyone. None of them needs Moi's permission.
+// How a sender gets an unopened gift back. The first vaults have three doors, and which one fits depends on the
+// gift: a gift for one person goes back on the word of its key, a drop is closed by the wallet that sent it, and any
+// gift past its time can be returned by anyone. A version 3 vault adds a fourth: the sender's own wallet takes a
+// personal gift back before it runs out, with no key at all. None of them needs Moi's permission.
 
 /** 'decline': by the gift's key. 'close': by the sender's wallet. 'refund': by any wallet, once the gift's time is up. */
 export type TakeBackWay = 'decline' | 'close' | 'refund'
@@ -43,14 +48,49 @@ export function finalOf(gift: Pick<Gift, 'state'>): FinalState | null {
   }
 }
 
-/** The vault's close(giftId): the drop's sender takes back every share nobody has opened. Only the sender's wallet can send it. */
-export function closeCall(vault: Address, giftId: bigint): WalletCall {
-  return { to: vault, data: withBuilderCode(encodeFunctionData({ abi: giftVaultAbi, functionName: 'close', args: [giftId] })) }
+const V3_ABIS: Readonly<Record<VaultChainId, Abi>> = Object.freeze({ 8453: b20GiftVaultAbi, 56: bStockGiftVaultAbi })
+
+// A version 3 call names its vault through the registry, so a call meant for one vault can never be built for the
+// first vault or for a vault Moi does not run. Base calls carry Moi's Builder Code after them as every Base call
+// this page sends does; on BNB Chain that code is a Base attribution and means nothing, so those calls are plain.
+function vaultCall(chainId: VaultChainId, vault: Address, functionName: 'takeBack' | 'close' | 'refund', giftId: bigint): WalletCall {
+  const to = v3VaultAddress(chainId, vault)
+  if (to === null) throw new RangeError("This is not one of Moi's version 3 vaults on that chain.")
+  if (!giftIdInRange(giftId)) throw new RangeError('A gift id runs from 1 to the largest number a vault can hold.')
+  const data = encodeFunctionData({ abi: V3_ABIS[chainId], functionName, args: [giftId] })
+  return { to, data: chainId === 8453 ? withBuilderCode(data) : data }
 }
 
-/** The vault's refund(giftId): returns an expired gift to its sender. Any wallet can send it. */
-export function refundCall(vault: Address, giftId: bigint): WalletCall {
-  return { to: vault, data: withBuilderCode(encodeFunctionData({ abi: giftVaultAbi, functionName: 'refund', args: [giftId] })) }
+/**
+ * A version 3 vault's takeBack(giftId): the sender's own wallet takes a personal gift back before it runs out. Only
+ * that wallet can send it. Throws RangeError for a vault that is not one of Moi's version 3 vaults on `chainId`, or
+ * a gift id outside 1 to uint256.
+ */
+export function takeBackCall(chainId: VaultChainId, vault: Address, giftId: bigint): WalletCall {
+  return vaultCall(chainId, vault, 'takeBack', giftId)
+}
+
+/**
+ * The vault's close(giftId): the drop's sender takes back every share nobody has opened. Only the sender's wallet can
+ * send it. With a chain id first, the call is a version 3 vault's, built as takeBackCall builds its own and refused
+ * the same way; without one, it is the first Base vault's.
+ */
+export function closeCall(vault: Address, giftId: bigint): WalletCall
+export function closeCall(chainId: VaultChainId, vault: Address, giftId: bigint): WalletCall
+export function closeCall(first: Address | VaultChainId, second: Address | bigint, third?: bigint): WalletCall {
+  if (typeof first === 'number') return vaultCall(first, second as Address, 'close', third as bigint)
+  return { to: first, data: withBuilderCode(encodeFunctionData({ abi: giftVaultAbi, functionName: 'close', args: [second as bigint] })) }
+}
+
+/**
+ * The vault's refund(giftId): returns an expired gift to its sender. Any wallet can send it. With a chain id first,
+ * the call is a version 3 vault's, as closeCall; without one, it is the first Base vault's.
+ */
+export function refundCall(vault: Address, giftId: bigint): WalletCall
+export function refundCall(chainId: VaultChainId, vault: Address, giftId: bigint): WalletCall
+export function refundCall(first: Address | VaultChainId, second: Address | bigint, third?: bigint): WalletCall {
+  if (typeof first === 'number') return vaultCall(first, second as Address, 'refund', third as bigint)
+  return { to: first, data: withBuilderCode(encodeFunctionData({ abi: giftVaultAbi, functionName: 'refund', args: [second as bigint] })) }
 }
 
 /** The vault's decline(giftId, keySignature), for a wallet to send itself when Moi does not pay the fee for it. */
@@ -79,4 +119,81 @@ export function bnbFinalOf(gift: Pick<BnbGift, 'state'>): FinalState | null {
  */
 export function bnbRefundCall(vault: Address, giftId: bigint): WalletCall {
   return { to: vault, data: encodeFunctionData({ abi: bnbGiftVaultAbi, functionName: 'refund', args: [giftId] }) }
+}
+
+/**
+ * The ways back for a gift in a version 3 vault. 'moi_decline': Moi sends the hand-back the gift's key signs and pays
+ * its fee. 'take_back': the sending wallet takes a personal gift back before it runs out. 'close': the sending wallet
+ * ends a drop. 'refund': any wallet returns a gift that has run out.
+ */
+export type VaultTakeBackWay = 'moi_decline' | 'take_back' | 'close' | 'refund'
+
+/**
+ * Who sends each way and pays its fee, and the vault's own event that counts it as done (ruling K): a way is done only
+ * when that event, for this gift and its sender, is in a receipt from Moi's reader.
+ */
+export const VAULT_WAYS: Readonly<Record<VaultTakeBackWay, Readonly<{ payer: 'moi' | 'sender' | 'any_wallet'; event: 'GiftDeclined' | TakeBackEvent }>>> = Object.freeze({
+  moi_decline: Object.freeze({ payer: 'moi', event: 'GiftDeclined' }),
+  take_back: Object.freeze({ payer: 'sender', event: 'GiftTakenBack' }),
+  close: Object.freeze({ payer: 'sender', event: 'DropClosed' }),
+  refund: Object.freeze({ payer: 'any_wallet', event: 'GiftRefunded' }),
+})
+
+/**
+ * What decides the ways back. `holdsKey`: this browser still holds the gift's key. `sponsored`: Moi pays the fee on
+ * this gift (slotSponsored). `chainNow`: the chain's own clock, in seconds. `isDrop`: the gift has two or more slots,
+ * the vault's own test for a drop.
+ */
+export type VaultWayContext = Readonly<{ holdsKey: boolean; sponsored: boolean; chainNow: bigint; isDrop: boolean }>
+
+/**
+ * The ways back for a version 3 gift, in order (rulings I and J). The first is the one to offer; any after it is what
+ * the row falls back to when Moi will not send the first. A personal gift goes back by Moi's paid hand-back when this
+ * browser holds its key and Moi sponsors it, and by the sending wallet otherwise: takeBack before its expiry, refund
+ * from it on. A drop is closed by its sending wallet, and from its expiry on may also be refunded. A gift that is not
+ * Open has no way back. Anything but a plain true for `holdsKey` or `sponsored` counts as false.
+ */
+export function vaultTakeBackWays(gift: Pick<VaultGift, 'state' | 'expiry'>, { holdsKey, sponsored, chainNow, isDrop }: VaultWayContext): VaultTakeBackWay[] {
+  if (gift.state !== 'Open') return []
+  const expired = chainNow >= gift.expiry
+  if (isDrop) return expired ? ['close', 'refund'] : ['close']
+  const wallet: VaultTakeBackWay = expired ? 'refund' : 'take_back'
+  return holdsKey === true && sponsored === true ? ['moi_decline', wallet] : [wallet]
+}
+
+/**
+ * The servers' $0.50 a slot below which Moi pays no fee to hand a gift back (SPONSOR_GAS_FLOOR_USD8 in dollars with 8
+ * decimals), here in millionths of a dollar, the unit a saved gift's usdcIn is in. A test holds the two equal.
+ */
+export const SPONSOR_FLOOR_MICRO_USD = 500_000n
+
+const DOLLARS = /^(0|[1-9][0-9]{0,77})$/
+
+/**
+ * True when one slot of a saved gift was worth at least $0.50 when it was made, counted as the dollars paid split
+ * between its people (Q5). A record with no figure, the first BNB site's '0' among them, or one that does not read,
+ * is not sponsored. Only a guess at which way to offer first: Moi's server prices the gift again before it pays.
+ */
+export function slotSponsored(sent: Pick<SentGift, 'usdcIn' | 'people'>): boolean {
+  if (typeof sent.usdcIn !== 'string' || !DOLLARS.test(sent.usdcIn)) return false
+  if (!Number.isSafeInteger(sent.people) || sent.people < 1) return false
+  return BigInt(sent.usdcIn) >= SPONSOR_FLOOR_MICRO_USD * BigInt(sent.people)
+}
+
+/** How a version 3 gift ended, from its state's name, or null while it can still change. */
+export function vaultFinalOf(state: EscrowGiftState<'v3'>): FinalState | null {
+  switch (state) {
+    case 'Claimed':
+      return 'claimed'
+    case 'Declined':
+      return 'declined'
+    case 'TakenBack':
+      return 'taken_back'
+    case 'Closed':
+      return 'closed'
+    case 'Refunded':
+      return 'refunded'
+    default:
+      return null
+  }
 }

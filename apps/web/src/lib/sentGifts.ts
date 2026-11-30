@@ -51,7 +51,7 @@ export type MakingGift = Readonly<{
 }>
 
 /** How a gift ended. Once it has, nothing about it can change. */
-export type FinalState = 'claimed' | 'declined' | 'closed' | 'refunded'
+export type FinalState = 'claimed' | 'declined' | 'taken_back' | 'closed' | 'refunded'
 
 /** A gift that is on the chain. `claimKey` is null once the gift has ended: the key has done its job and is erased. */
 export type SentGift = Readonly<{
@@ -79,7 +79,7 @@ const KEY = /^0x[0-9a-fA-F]{64}$/
 const HEX = /^0x(?:[0-9a-fA-F]{2})*$/
 const DIGITS = /^(0|[1-9][0-9]{0,77})$/
 const GIFT_ID = /^[1-9][0-9]{0,77}$/
-const FINALS: readonly string[] = ['claimed', 'declined', 'closed', 'refunded']
+const FINALS: readonly string[] = ['claimed', 'declined', 'taken_back', 'closed', 'refunded']
 
 const watchers = new Set<() => void>()
 let version = 0

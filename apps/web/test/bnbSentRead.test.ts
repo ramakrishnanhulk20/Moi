@@ -15,6 +15,7 @@ import type { MakingGift, SentGift } from '../src/lib/sentGifts.ts'
 import { endedAccordingTo, mergeSentSources, type ChainReading } from '../src/lib/sentRead.ts'
 import { BNB_SENT_WORDS, BNB_TAKE_BACK_WORDS, bnbFactsLine, bnbSentChip, bnbSentStanding, sentChip, TAKE_BACK_WORDS } from '../src/lib/sentWords.ts'
 import { bnbFinalOf, bnbRefundCall, bnbTakeBackWay, refundCall } from '../src/lib/takeBack.ts'
+import { currentVaultOn } from '../src/lib/vaults.ts'
 
 const SENDER = getAddress('0x96e854abddc5c618ca843956d1303017b586ab75')
 const OTHER = getAddress('0x1111111111111111111111111111111111111111')
@@ -209,6 +210,27 @@ describe('reading BNB Chain gifts with the BNB vault', () => {
     expect(endedAccordingTo(sent({ giftId: '99' }), readings(3))).toBeNull()
     expect(endedAccordingTo(sent(), 'silent')).toBeNull()
     expect(endedAccordingTo(sent(), undefined)).toBeNull()
+  })
+
+  it('never ends a gift of the version 3 BNB vault, or of Base, by what the first BNB vault says of the same number', () => {
+    const byId: BnbSentReadings['byId'] = new Map([['14', { ...rawGift({ state: 3 }), state: 'Refunded' }]])
+    const first: ChainReading = { chain: 'bnb', readings: { vault: BNB_VAULT, chainNow: NOW, byId } }
+    const v3 = currentVaultOn(56)?.address
+    if (v3 === undefined) throw new Error('The vault list has no version 3 BNB vault.')
+    expect(endedAccordingTo(sent({ vault: BNB_VAULT }), first)).toBe('refunded')
+    expect(endedAccordingTo(sent({ vault: v3 }), first)).toBeNull()
+    expect(endedAccordingTo(sent({ chainId: 8453 }), first)).toBeNull()
+    expect(endedAccordingTo(sent(), { chain: 'bnb', readings: { vault: v3, chainNow: NOW, byId } })).toBeNull()
+  })
+
+  it('lists the same gift number of the first and the version 3 BNB vault as two gifts', () => {
+    const v3 = currentVaultOn(56)?.address
+    if (v3 === undefined) throw new Error('The vault list has no version 3 BNB vault.')
+    const list = mergeSentSources([sent({ vault: v3, claimKey: KEY_B })], [], { making: [], sent: [oldSent({ giftId: '14' })] })
+    expect(list.gifts.map(({ sent: gift, fromOldSite }) => [gift.vault, fromOldSite])).toEqual([
+      [v3, false],
+      [undefined, true],
+    ])
   })
 })
 
