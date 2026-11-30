@@ -106,7 +106,7 @@ A gift has four parts: the sender buys a share, a vault on BNB Chain holds it, a
 9. Claim. Moi's relayer sends the claim to the vault and pays the gas. The vault checks the signature, the expiry and the original sender's standing with the stock's own compliance contract, then pays the friend.
 10. If nobody claims before the expiry, anyone can call `refund`, and the share goes back to the sender stored in the gift.
 
-On the agent path, steps 4 and 5 run through the Binance Agentic Wallet command line, `baw`: `market-order quote` and `swap` buy the stock, and `contract-call preview` and `execute` approve the vault and call `createGift`.
+On the agent path, steps 4 and 5 ran through the Binance Agentic Wallet command line, `baw`, when this entry was judged. Since 30 November 2026 the agent buys every gift through Moi's BNB Chain buy routes into the new vault instead, as the [main README](../../README.md) describes.
 
 Moi does not call the Binance Transaction broadcast endpoint. Transactions go to BNB Chain from the sender's wallet and from Moi's relayer.
 
@@ -268,14 +268,14 @@ Copy `.env.example` to `.env` at the repo root and fill it in. Never commit it. 
 | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | The shared store for claim records, locks and judge handouts. Set both or neither. | A free Upstash Redis database, region Singapore or Frankfurt |
 | `MOI_WRAP_PRICE_USD`, `MOI_PAYOUT_ADDRESS` | Read only by `npm run check:b402 --workspace=@moi/bnb`, a check of the retired wrap payment against b402. The server takes no wrap fee and reads neither. | You choose them |
 | `MOI_PUBLIC_ORIGIN` | The site address printed in gift links. https in production. | Your site address |
-| `MOI_SERVER_ORIGIN` | Where the sender agent reads a stock's price for a `--use-held` gift. | Your site address |
+| `MOI_SERVER_ORIGIN` | The Moi site whose BNB Chain buy routes the sender agent buys every gift through. | Your site address |
 | `MOI_JUDGE_SEED`, `MOI_JUDGE_POOL` | A secret 32-byte seed (0x and 64 hex characters) the server derives judge claim keys from, and the pool of gifts it may hand out. | Any secure random generator; the pool is printed by `npm run judge-gifts --workspace=@moi/bnb` |
 | `MOI_JUDGE_COUNT`, `MOI_JUDGE_STOCK`, `MOI_JUDGE_USD_EACH`, `MOI_JUDGE_START` | How many judge gifts to make, which stock token, dollars each, and the key index to resume from. | You choose them |
 | `MOI_JUDGE_CODE` | The code judges type on the judge button. | You choose it |
 | `BSC_RPC_URL` | Optional. A BNB Smart Chain node, https only. Default `https://bsc-dataseed.bnbchain.org`. | Any BNB Chain node provider |
 | `MOI_ALLOW_MEMORY_STORE`, `MOI_DEV_COUNTRY`, `MOI_DEV_ALLOW_UNKNOWN_COUNTRY`, `PORT` | Local development only: run without Upstash in one process, the country a local request claims, and the port for `npm run serve`. | You choose them |
 
-To run the sender agent, install the Binance Agentic Wallet command line with `npm install -g @binance/agentic-wallet@1.10.0`, put the four agent settings in `.env` (`MOI_VAULT_ADDRESS`, `MOI_SERVER_ORIGIN`, `MOI_PUBLIC_ORIGIN` and the optional `BSC_RPC_URL`), and run `npm run moi -- signin`. The commands are `status`, `signin`, `gift <TICKER> <USD>` and `gift <TICKER> --use-held <AMOUNT>`, with the flags `--note`, `--days` and `--yes`. [The agent page](https://moi-gift.vercel.app/docs/agent) has the rest.
+To run the sender agent, install the Binance Agentic Wallet command line with `npm install -g @binance/agentic-wallet@1.10.0`, put the three agent settings in `.env` (`MOI_SERVER_ORIGIN`, `MOI_PUBLIC_ORIGIN` and the optional `BSC_RPC_URL`), and run `npm run moi -- signin`. The agent has no vault setting: it buys every gift through Moi's BNB Chain buy routes into the new vault named in its deploy record. The commands are `status`, `signin`, `gift <TICKER> <USD>` and `take-back <GIFT_ID>`, with the flags `--note`, `--days` and `--yes`. [The agent page](https://moi-gift.vercel.app/docs/agent) has the rest.
 
 ## Contracts and API
 
@@ -369,7 +369,7 @@ The rules the code keeps are numbered C1 to C61 in [docs/security/threat-model.m
 - Nobody, the owner included, can move a gift. The vault has no upgrade path and the owner cannot renounce.
 - The vault refuses to release a gift whose original sender the stock's own compliance contract now refuses.
 - The claim key never reaches Moi's server. In the scripted claim run, every request the claim page's flow made to Moi and to the chain node was recorded, and the key appeared in none of their addresses, headers or bodies. In the server attack run of 26 November 2026, 22 secrets were searched for in 96 responses and 57 log lines and none was found.
-- Every transaction handed to a sender is checked before it is handed over, and the sender agent signs only values it pinned itself.
+- Every transaction handed to a sender is checked before it is handed over, and the sender agent signs only what it has checked against the gift it asked for.
 
 The attack record is 51 attacks, all refused: 19 against the live vault's code on a mainnet fork and 32 against the server in process. Rules C13 and C29 cannot be scripted and are marked not run, and the Google sign-in leg of C12 needs a real browser. [docs/security/attacks/README.md](docs/security/attacks/README.md) lists every rule, the attack, where it ran and what came back, with the raw output in [contract.txt](docs/security/attacks/contract.txt) and [server-2026-11-26.txt](docs/security/attacks/server-2026-11-26.txt). The 8 October server run, wrap attacks included, stays in [server.txt](docs/security/attacks/server.txt).
 

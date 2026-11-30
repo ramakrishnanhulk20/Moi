@@ -21,8 +21,8 @@ import { WRAP_ASSETS, WRAP_NETWORK, type PaymentRequirementsV2 } from "../wrap.t
 export const PERMIT2_ADDRESS: Address = getAddress("0x000000000022D473030F116dDEE9F6B43aC78BA3");
 
 /**
- * The most the website will pay to wrap one gift, in US dollars. Moi's price is 0.05; the sender
- * agent pins the same ceiling (chains/bnb/agent/src/pinned.ts).
+ * The most the website will pay to wrap one gift, in US dollars. Moi's price is 0.05. The sender
+ * agent pays no wrap fee, so it keeps no copy of this ceiling.
  */
 export const WRAP_FEE_CEILING_USD = "0.10";
 

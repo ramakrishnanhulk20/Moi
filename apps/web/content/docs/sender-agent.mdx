@@ -1,11 +1,11 @@
 ---
 title: Sender agent
-description: A command-line tool that lets a Binance agent wallet buy a BNB Chain stock and lock it as a Moi gift, and the checks it makes before it signs anything.
+description: A command-line tool that lets a Binance agent wallet buy a BNB Chain stock through Moi as a gift in the new vault, and the checks it makes before Binance signs anything.
 ---
 
-The sender agent is a small command-line program. It drives the Binance Agentic Wallet, a wallet that an agent can use under limits you set in the Binance app, to buy a stock on BNB Chain, lock it in Moi's vault as a gift, and save the link in a file. It works on BNB Chain only. It is `@moi/agent` in `chains/bnb/agent`, and you run it from the project's root folder as `npm run moi -- <command>`.
+The sender agent is a small command-line program. It drives the Binance Agentic Wallet, a wallet that an agent can use under limits you set in the Binance app, to buy a stock on BNB Chain as a Moi gift and save the gift's link in a file. It buys every gift through Moi's BNB Chain buy routes, the same ones the send page uses, into the new vault, `0x550B6Daa1559D044440dCb64403047698B7fDB37`. It works on BNB Chain only. It is `@moi/agent` in `chains/bnb/agent`, and you run it from the project's root folder as `npm run moi -- <command>`.
 
-The agent makes gifts in Moi's first BNB Chain vault; the website sends new gifts to the new vault. The agent buys the stock into its own wallet first and then locks it, the way the first vault works, so none of the new vault's purchase checks or its private send apply to it. Its gifts open, and come back, by the first vault's rules on the [BNB Chain](/docs/bnb-chain) page.
+A gift asks the wallet for two free signatures: one that proves the wallet is yours, and one for the payment. Before the payment signature it sends one approval, for exactly the gift's USDT, and only when Permit2, the payment contract the vault takes USDT through, may spend less than the gift. Moi then sends the purchase privately and pays its network fee, as the [BNB Chain](/docs/bnb-chain) page describes for every purchase. Moi charges nothing for it. The flow is built and tested.
 
 ## Before you start
 
@@ -16,69 +16,77 @@ The agent makes gifts in Moi's first BNB Chain vault; the website sends new gift
    ```
 
 2. Clone the project and run `npm install` in its root folder. The agent needs Node 22 or newer.
-3. Put four settings in the `.env` file at the project root. The last one is optional.
+3. Put three settings in the `.env` file at the project root. The last one is optional.
 
    ```text
-   MOI_VAULT_ADDRESS=0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C
    MOI_SERVER_ORIGIN=https://your-moi-site
    MOI_PUBLIC_ORIGIN=https://your-moi-site
    BSC_RPC_URL=
    ```
 
-   `MOI_VAULT_ADDRESS` is the first BNB Chain vault. `MOI_SERVER_ORIGIN` is the site the agent reads a stock's price from, for a gift of stock you already hold. `MOI_PUBLIC_ORIGIN` is the address written into gift links. Both origins must be `https`, or `http://localhost`, with no path. The agent reads only these settings from the file and does not copy them into the environment that `baw` inherits, so no key in that file ever reaches Binance's program.
+   `MOI_SERVER_ORIGIN` is the Moi site whose BNB Chain buy routes the agent buys every gift through. `MOI_PUBLIC_ORIGIN` is the address written into gift links. Both must be `https`, or `http` on `localhost` or `127.0.0.1`, with no path. `BSC_RPC_URL` is a BNB Smart Chain node, `https` only. Left empty, the agent uses the public node `https://bsc-dataseed.bnbchain.org`. There is no vault setting: the agent always uses the vault named in Moi's BNB Chain deploy record, so no setting can point it at another. The agent reads only these settings from the file and does not copy them into the environment that `baw` inherits, so no key in that file ever reaches Binance's program.
 
 4. Run `npm run moi -- signin`. It prints a pairing code and a link. Scan the code with the Binance app, check that the code matches, and approve. The agent waits up to 5 minutes.
+5. Set up the agent wallet in the Binance app, under Agentic Wallet, Settings. The agent only reads these settings and never changes one.
+   - Developer Mode must be on and not expired. Binance's agent wallet signs the gift's two messages, and sends an approval or a take-back, only in Developer Mode.
+   - What is left today of the Developer Mode daily limit must be at least the gift's value. The daily trading limit is not checked, because a gift makes no Binance swap.
+   - The token scope must not be Limited. Allow all tokens, or add USDT and the stock to the allowed list.
 
-## What to set in the Binance app
-
-The agent only reads these settings and never changes one. They are under Binance App, Agentic Wallet, Settings.
-
-- Developer Mode must be on and not expired, because locking a gift is a contract call.
-- What is left today of the daily limit, and of the Developer Mode allowance, must be at least the gift's value. The daily limit is not checked for a gift of stock you already hold, since that makes no swap.
-- The token scope must not be Limited. Allow all tokens, or add the stock to the allowed list.
-
-`npm run moi -- status` reads all of this and says, in plain English, what still needs fixing.
+The wallet pays for a gift in USDT on BNB Chain, and needs a little BNB only to send an approval or a take-back. `npm run moi -- status` reads the wallet and says, in plain English, what still needs fixing.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `npm run moi -- status` | Says whether the wallet is signed in and ready, lists each problem if not, and turns any gift that was waiting for your approval in the Binance app into a link file. |
+| `npm run moi -- status` | Says whether the wallet is signed in and ready, and lists each problem if not. Then it settles any gift whose key is still saved: it writes the link file for a purchase that landed, and removes a key whose purchase can no longer land. |
 | `npm run moi -- signin` | Signs the wallet in through the Binance app. |
-| `npm run moi -- gift <TICKER> <USD> [--note text] [--days n] [--yes]` | Buys that many dollars of the stock, locks it as a gift and saves the link. |
-| `npm run moi -- gift <TICKER> --use-held <AMOUNT> [--note text] [--days n] [--yes]` | Gifts that many tokens of a stock the wallet already holds, with no purchase. |
+| `npm run moi -- gift <TICKER> <USD> [--note text] [--days n] [--yes]` | Buys that many dollars of the stock through Moi as a gift in the new vault and saves the link. |
+| `npm run moi -- take-back <GIFT_ID> [--yes]` | Takes one of your unopened gifts back from the vault to the agent wallet. |
 
 Examples:
 
 ```bash
 npm run moi -- gift NVDAB 5 --note "Happy birthday" --days 30
-npm run moi -- gift NVDAB --use-held 0.0042
+npm run moi -- take-back 41
 ```
 
-The ticker is the token's symbol, such as `NVDAB`, or the symbol without its final `B`. It must match exactly one of the vault's listed stocks, or the agent stops. A gift you buy is from 1 to 100 US dollars. A gift of stock you already hold must be worth from 0.50 to 100 US dollars at the price the site gives. `--note` is up to 483 bytes. `--days` is a whole number from 1 to 90, and the default is 30. `--yes` skips the yes-or-no questions.
+The ticker is the token's symbol, such as `NVDAB`, or the symbol without its final `B`. It must match exactly one stock on the new vault's on-chain list, or the agent stops. SPYB and QQQB are listed but Moi does not sell them, so the agent refuses them in the send page's words. A gift is from 1 to 100 US dollars of USDT. `--note` is up to 481 bytes, sealed with the gift's key so only the link opens it. `--days` is how long the gift waits to be opened, a whole number from 1 to 90, and the default is 30. `--yes` skips the yes-or-no questions.
+
+`take-back` works on a gift the agent wallet sent that is still open and has not run out. It first tries the call without sending it, and stops with the vault's own reason if the vault would refuse. Then Binance previews it, you say yes, and the wallet sends it and pays a small BNB fee. The agent counts it done only when the vault records the gift as taken back to this wallet. Once a gift has run out, any wallet can return it to the sender instead, as the [BNB Chain](/docs/bnb-chain) page says.
 
 ## What `gift` does, in order
 
-1. It checks the amount and the wallet against the settings above, and stops with the list of problems if the wallet is not ready.
-2. It asks Binance for a quote and shows it. Unless you gave `--yes`, it asks before buying.
-3. It places the swap, then waits up to 3 minutes for the stock to arrive, counted from the wallet's real balance. If less than the quote's minimum arrives, or 99 percent of the quote when it names none, the agent stops before approving the vault. The stock stays in your wallet.
-4. It makes the gift's key, the proof that ties it to your wallet, and the sealed note, and works out the expiry from the chain's latest block.
-5. It asks Binance to preview and then run the approval that lets the vault take exactly the amount you bought. The preview's simulation must come back as a success, and the agent prints any risk Binance flags and asks before it runs.
-6. It does the same for the call that creates the gift. The key is saved to a pending file before the call is run. If the Binance app holds the call for your approval, the agent stops and says so.
-7. It reads the gift's number from the receipt and reads the gift back from the vault. The gift must be open, under this key, in this stock. Only then does it write the link.
-8. It prints "Gift N is ready. The link is saved in the file. Send it to your friend." The key and the link are never printed in the terminal and never sent anywhere.
+1. It checks the ticker, the amount, the note and the days. It prints "Checking your Binance agent wallet." and stops with the list of problems if the wallet is not ready, with the Developer Mode allowance measured against this gift.
+2. It finds the stock on the new vault's on-chain list, and refuses a stock Moi does not sell.
+3. It asks Moi for the price and prints "For 5 USDT, your friend gets at least N shares of NVDAB." The "at least" figure is 98 percent of Moi's quote, so it holds through a price move of about 1 percent. Unless you gave `--yes`, it asks before buying.
+4. It makes the gift's key, the proof that ties the key to your wallet, signed by the key itself and never by Binance, and the sealed note. It saves the key to a pending file before any signature.
+5. It prints "Proving to Moi that this wallet is yours: a free signature that moves nothing." It checks Moi's message, then asks Binance to sign it.
+6. It prints "Asking Moi for the purchase order." It checks the order with the same code the send page runs, against the gift it asked for.
+7. Only when your wallet lets Permit2 spend less than the gift, it prints "Your wallet lets Permit2 spend less than this gift, so it first approves exactly 5 USDT to Permit2. This one costs a small BNB fee." Binance previews the approval, and its simulation must pass. The agent prints any risk Binance flags and asks before it sends. Afterwards it reads the allowance again on the chain. If the Binance app holds the approval for your OK, the agent stops and signs no payment: approve it there and run the gift command again.
+8. It prints "Signing the payment: a free signature that lets Moi's vault take exactly 5 USDT for this gift." Binance signs the order's Permit2 message, the copy the agent checked.
+9. If fewer than 15 seconds are left on Moi's price, it stops there and nothing is spent. Otherwise it prints "Moi is sending the purchase privately and paying its network fee." and hands the purchase to Moi.
+10. It reads the gift back from the purchase's receipt and from the vault: one gift, under this key, in this stock, for one person. Only then does it write the link file, delete the pending file, and print "Gift N is ready. The link is saved in `<file>`. Send it to your friend."
 
-There is no payment step. Moi charges no fee on BNB Chain, so the old `wrap` command and the setting for a payout address are gone.
+If the agent stops before the payment signature, it deletes the pending file, because nothing can be paid without that signature. From the payment signature on, it keeps the file and says where it is. Run `npm run moi -- status` a few minutes later: if the purchase landed, it saves the gift's link then.
+
+## What it checks before Binance signs
+
+- Moi's ownership message must be the one the vault expects: named "Moi", version 3, on chain 56, for the new vault, with exactly the fields of a payer proof, naming this wallet, and running out within six minutes. Otherwise Binance is never asked.
+- The purchase order goes through the send page's own check: the amount, the gift's terms and note, a deadline from 1 to 10 minutes away, a minimum of at least 99 percent of the quote, Moi's approver's signature over this purchase, and a Permit2 message equal, field by field, to the one the agent builds itself. Only that checked copy reaches Binance.
+- Binance previews every message first. Any risk item, flagged address, risk behaviour or pre-check code in the preview makes the agent refuse to sign. So does any request for approval in the Binance app, which the agent does not expect.
+- A signature is used only when it recovers to the agent wallet over the agent's own hash of the message, in the strict form the vault accepts. If Binance gives no signature within 3 minutes, the agent stops waiting.
+- For an approval or a take-back, Binance's simulation must pass, and the mined transaction must come from the agent wallet, go to the right contract and carry exactly the call the agent built.
 
 ## Where things are saved
 
 - The link goes into `gifts/gift-<id>.txt` in the folder where you typed the command. The folder is created readable only by you, where the system allows it. A file is never overwritten: a name clash gives `gift-<id>-2.txt`, and so on.
-- While the Binance app holds the gift for your approval, the key waits in `gifts/pending-<claim key address>.txt`. After you approve the gift there, run `npm run moi -- status` and the agent checks the chain and writes the link file.
-- The link has the first form, `https://your-moi-site/g/<number>#<64 characters>`. That form keeps opening for ever, next to the newer forms that name the chain, and for the new vaults the vault too.
+- While a purchase is under way, the key waits in `gifts/pending-<claim key address>.json`. `npm run moi -- status` checks the chain and settles it.
+- The link has the new form, `https://your-moi-site/g/bnb/<vault>/<number>#<key>`, where the key is 43 characters, the same form the website writes.
 
 ## What the agent will not do
 
-- It builds every approval and gift call itself and never passes on transaction data from Moi's server. Every amount and address it signs is compared with its own settings, not with a server's reply.
+- It never makes a gift from stock the wallet already holds. Moi opens a gift in the new vault only by the value of the purchase that made it, so a gift of held stock could never be opened.
+- It never sends the purchase itself, and it never passes on transaction data from Moi's server. It builds every approval and take-back call from fixed addresses.
 - It starts `baw` with a list of arguments, never through a shell, and refuses a reply that is not the JSON it expects.
 - It never changes a limit in the Binance app.
-- It cleans any key out of an error message before it prints it.
+- It never prints the gift's key or link in the terminal, and it replaces any error message that holds the key before it prints it.

@@ -12,7 +12,7 @@ BNB Chain is one of the two chains Moi runs on, next to [Base](/docs/base). This
 - The new vault cannot be upgraded. Its owner, `0x96E854aBDdc5C618ca843956d1303017b586aB75`, can list or delist stocks, pause new gifts and purchases, stop the approver, schedule a new approver, which takes effect only 48 hours later, and send out tokens held above what open gifts owe. The owner cannot move shares that a gift owes. Ownership moves in two steps and cannot be given up.
 - Its approver, the key whose signature every purchase and every opening needs, is `0x0e07D888f6D2F7fF69c68282b3202EAfC707A39a`.
 - The vault takes no gift that would expire after 30 June 2027, 23:59:59 UTC.
-- Gifts made before 30 November 2026 stay in the first BNB Chain vault, `0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C`, also an exact match on [Sourcify](https://repo.sourcify.dev/56/0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C). It keeps serving them, and it has no end date. The [sender agent](/docs/sender-agent) makes its gifts in that first vault. The website sends new gifts to the new vault.
+- Gifts made before 30 November 2026 stay in the first BNB Chain vault, `0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C`, also an exact match on [Sourcify](https://repo.sourcify.dev/56/0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C). It keeps serving them, and it has no end date. The website and the [sender agent](/docs/sender-agent) send every new gift to the new vault.
 - There is no gift wrap fee. Moi once asked five cents when a gift was made in the first vault. That is gone, and the old address for it answers that the fee is retired.
 
 Every address is in [Contracts and addresses](/docs/contracts).
@@ -83,4 +83,4 @@ Gifts in the first vault were made differently: the sender's wallet bought the s
 
 ## Links
 
-A new gift's link is `/g/bnb/<vault>/<number>#<key>`, where the key is 43 characters. Links to gifts in the first vault, `/g/bnb/<number>#<key>` and the first form `/g/<number>#<64 characters>`, keep opening for ever, and the [sender agent](/docs/sender-agent) still writes that first form.
+A new gift's link is `/g/bnb/<vault>/<number>#<key>`, where the key is 43 characters. The website and the [sender agent](/docs/sender-agent) both write this form. Links to gifts in the first vault, `/g/bnb/<number>#<key>` and the first form `/g/<number>#<64 characters>`, keep opening for ever.

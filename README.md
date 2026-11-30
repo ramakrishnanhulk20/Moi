@@ -148,7 +148,7 @@ What Moi never does:
 
 - The [proof page](https://moigift.site/proof) counts the people who own a stock because of Moi, read from every vault's own events with the team's wallets left out. It also shows each vault's holdings next to what its open gifts owe, and links every opening's transaction.
 - The [docs](https://moigift.site/docs) live inside the site: fifteen pages, from a first send to the contract functions.
-- BNB Chain has a sender agent, `moi`, a command line tool that drives the Binance Agentic Wallet to buy a stock and lock it as a gift under limits set in the Binance app. It makes its gifts in the first BNB Chain vault. [The agent page](https://moigift.site/docs/sender-agent) has the commands.
+- BNB Chain has a sender agent, `moi`, a command line tool that drives the Binance Agentic Wallet to buy a stock as a gift under limits set in the Binance app. It buys every gift through Moi's BNB Chain buy routes into the new vault, with two free signatures and an approval of exactly the gift's USDT only when Permit2 may not yet spend it, and it can take an unopened gift back. [The agent page](https://moigift.site/docs/sender-agent) has the commands.
 - The source of all five vaults is verified on Sourcify as an exact match.
 
 ## How it fits together
@@ -365,7 +365,7 @@ The site is then at http://localhost:3000. Never commit `.env`. The tests do not
 | `BNB_PRIVATE_RPC` | Required for BNB Chain purchases: every purchase is sent through it, never the public mempool, and purchases are refused while it is empty. https only. | 48 Club's privacy RPC, `https://rpc.48.club`, documented at [docs.48.club/privacy-rpc](https://docs.48.club/privacy-rpc). |
 | `BNB_ESCROW_RELAYER_DAILY_CAP_WEI` | Optional. The most the BNB relayer may spend on the new vault's sends in one UTC day. Blank means 0.01 BNB. | You choose it. |
 | `MOI_RELAYER_MAX_GAS_PRICE_WEI`, `MOI_RELAYER_DAILY_CAP_WEI` | Optional limits on the BNB relayer. Defaults are a 3 gwei ceiling on every send, and 0.002 BNB a day for the first vault's claims. | You choose them. |
-| `MOI_PUBLIC_ORIGIN`, `MOI_SERVER_ORIGIN` | The site address printed in gift links, and where the sender agent reads a stock's price. https in production. | Your site address. |
+| `MOI_PUBLIC_ORIGIN`, `MOI_SERVER_ORIGIN` | The site address printed in gift links, and the Moi site whose BNB Chain buy routes the sender agent buys every gift through. https in production. | Your site address. |
 | `ETHERSCAN_API_KEY` | Read only by `chains/bnb/contracts/verify.sh`. | [etherscan.io/myapikey](https://etherscan.io/myapikey). The BscScan step needs a paid plan, and Sourcify needs no key. |
 | `MOI_JUDGE_SEED`, `MOI_JUDGE_POOL`, `MOI_JUDGE_COUNT`, `MOI_JUDGE_STOCK`, `MOI_JUDGE_USD_EACH`, `MOI_JUDGE_START`, `MOI_JUDGE_CODE` | The judge-gift scripts for BNB Chain, which pre-fund gifts for judges. | A secure random 32-byte seed, and values you choose. `.env.example` explains each. |
 | `MOI_ALLOW_MEMORY_STORE`, `MOI_DEV_COUNTRY`, `MOI_DEV_ALLOW_UNKNOWN_COUNTRY`, `PORT` | Local development only: run without Upstash in one process, the country a local request claims, and the port for `npm run serve --workspace=@moi/bnb`. | You choose them. |
@@ -373,7 +373,7 @@ The site is then at http://localhost:3000. Never commit `.env`. The tests do not
 
 `.env.example` holds the same names with the comments that explain each.
 
-The sender agent installs separately. Put `MOI_VAULT_ADDRESS`, `MOI_SERVER_ORIGIN`, `MOI_PUBLIC_ORIGIN` and, if you like, `BSC_RPC_URL` in `.env`, install the Binance Agentic Wallet command line with `npm install -g @binance/agentic-wallet@1.10.0`, and run `npm run moi -- status`.
+The sender agent installs separately. Put `MOI_SERVER_ORIGIN`, `MOI_PUBLIC_ORIGIN` and, if you like, `BSC_RPC_URL` in `.env`, install the Binance Agentic Wallet command line with `npm install -g @binance/agentic-wallet@1.10.0`, and run `npm run moi -- status`. The agent has no vault setting: it always uses the new BNB Chain vault named in its deploy record.
 
 ## API
 
@@ -490,7 +490,7 @@ Adding a chain means a new folder under `chains` with its own vault built on `Gi
 |---|---|
 | Chains | Base mainnet (8453) and Base Sepolia (84532) for practice, BNB Smart Chain mainnet (56) |
 | Contracts | Solidity 0.8.30 on Base and 0.8.28 on BNB Chain, OpenZeppelin Contracts v5.7.0, Foundry with forge-std v1.17.0, and `base-std`, Base's Solidity library for its B20 token and Policy Registry precompiles |
-| Server code | TypeScript 7.0.2, viem 2.57.20 (2.57.3 in the sender agent and the first BNB Chain site), zod 4.6.7 (4.6.5 for BNB Chain), jose 6.2.12, ox 1.8.18, Vitest 5.1.0 (5.0.3 for BNB Chain) |
+| Server code | TypeScript 7.0.2, viem 2.57.20 (2.57.3 in the first BNB Chain site), zod 4.6.7 (4.6.5 for BNB Chain), jose 6.2.12, ox 1.8.18, Vitest 5.1.0 (5.0.3 for BNB Chain) |
 | Site | Next.js 16.4.6, React 19.3.1, Tailwind CSS 4.3.5, Fumadocs 16.16.2 for `/docs`, Mermaid 12.1.0 for the diagrams, three.js 0.186.1 with React Three Fiber 9.8.1 and GSAP 3.15.0 for the hero |
 | Sign-in | Privy (`@privy-io/react-auth` 3.52.0): email or Google, with an embedded wallet |
 | Base services | Aero (formerly Aerodrome) for the swap, Chainlink price feeds, Coinbase's country stamp on the Ethereum Attestation Service, Coinbase's paymaster for passkey wallets, and Base Builder Codes |
