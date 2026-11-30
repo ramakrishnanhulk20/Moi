@@ -269,17 +269,14 @@ describe('escrowRelayer: the relayer @moi/escrow\'s gate is handed for the versi
     expect(w.redis.strings.has(recordKey)).toBe(false)
   })
 
-  it('relayDecline sends the v3 decline and is sent only with the vault\'s GiftDeclined for the gift\'s sender', async () => {
+  it('relayDecline sends the v3 decline for the gift\'s sender and refuses one naming anyone else before sending', async () => {
     const keySignature = `0x${'33'.repeat(65)}` as Hex
     const w = world({ receipt: () => ({ status: 'success', logs: [partyLog('GiftDeclined', SENDER)] }) })
     const relayer = escrowRelayer(depsOf(w))
     const decline = (sender: Address) => relayer.withRelayerLock((lock) => relayer.relayDecline(lock, { giftId: GIFT_ID, keySignature, sender }))
     expect(await decline(SENDER)).toMatchObject({ ran: true, value: { kind: 'sent', hash: TX_HASH } })
-    expect(await decline(RECIPIENT)).toMatchObject({ ran: true, value: { kind: 'refused', code: 'no_event' } })
-    expect(w.sent.map((s) => [s.functionName, s.args])).toEqual([
-      ['decline', [GIFT_ID, keySignature]],
-      ['decline', [GIFT_ID, keySignature]],
-    ])
+    expect(await decline(RECIPIENT)).toMatchObject({ ran: true, value: { kind: 'refused', code: 'simulation_failed', detail: 'sender_mismatch' } })
+    expect(w.sent.map((s) => [s.functionName, s.args])).toEqual([['decline', [GIFT_ID, keySignature]]])
   })
 })
 

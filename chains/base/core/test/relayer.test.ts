@@ -1487,19 +1487,30 @@ describe("relayVaultCall: one gift sender's share of the day for v3 claims and d
   })
 
   it('the sender share reads the sender from the chain, not the caller', async () => {
-    // The caller names `sender`; the vault names OTHER_SENDER, and only the vault's answer is counted.
-    const w = v3World(v3Calls.decline, { giftSender: OTHER_SENDER })
-    w.receipt = () => ({ status: 'success', logs: [escrowLog('GiftDeclined', GIFT_ID, OTHER_SENDER)], l1Fee: RECEIPT_L1 })
+    // A claim carries no sender at all; the vault names OTHER_SENDER at the block the claim is simulated at.
+    const w = v3World(v3Calls.claim, { giftSender: OTHER_SENDER })
     const c = fakeCounters()
-    expect(await sendV3(w, v3Calls.decline, undefined, c.counters)).toMatchObject({ kind: 'refused', code: 'no_event' })
+    expect((await sendV3(w, v3Calls.claim, undefined, c.counters)).kind).toBe('sent')
     expect([c.values.get(senderName(OTHER_SENDER)), c.values.has(senderName(sender))]).toEqual([REAL_COST, false])
+    expect(c.asked).toEqual([['sender', '2026-11-18', OTHER_SENDER]])
     expect(w.giftReads).toEqual([{ address: ESCROW_VAULT, functionName: 'getGift', args: [GIFT_ID], blockNumber: 2_000n }])
     expect(w.requests.slice(0, 2).map((r) => r.blockNumber)).toEqual([2_000n, 2_000n])
-    // A claim carries no sender at all, and is counted under the vault's too.
-    const claimed = v3World(v3Calls.claim, { giftSender: OTHER_SENDER })
+    // A decline that names the vault's sender is counted under that same sender.
+    const declined = v3World(v3Calls.decline)
     const d = fakeCounters()
-    expect((await sendV3(claimed, v3Calls.claim, undefined, d.counters)).kind).toBe('sent')
-    expect(d.asked).toEqual([['sender', '2026-11-18', OTHER_SENDER]])
+    expect((await sendV3(declined, v3Calls.decline, undefined, d.counters)).kind).toBe('sent')
+    expect(d.asked).toEqual([['sender', '2026-11-18', sender]])
+  })
+
+  it('a v3 decline naming another sender is refused before anything is reserved or signed', async () => {
+    // The caller names `sender`; the vault names OTHER_SENDER, so the vault's GiftDeclined could never match.
+    const w = v3World(v3Calls.decline, { giftSender: OTHER_SENDER })
+    const c = fakeCounters()
+    expect(await sendV3(w, v3Calls.decline, undefined, c.counters)).toEqual({ kind: 'refused', code: 'simulation_failed', detail: 'sender_mismatch' })
+    expect(refusedBeforeSend('simulation_failed')).toBe(true)
+    expect([w.sent, w.redis.strings.has(baseSpend), c.asked, w.logs]).toEqual([[], false, [], []])
+    expect(w.calls).not.toContain('estimateFeesPerGas')
+    expect(w.calls).not.toContain('writeContract')
   })
 
   it('a gift the vault names no sender for, or a gift read that fails, sends nothing; refunds and old calls take no share', async () => {

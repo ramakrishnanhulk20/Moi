@@ -440,7 +440,8 @@ export function makeRelayerWalletClient(network: Network, rpcUrl: string, relaye
  *    kind's GAS_RULES (gasLimitFor), and a limit over the kind's cap is refused ('simulation_failed', 'gas_cap').
  *    A version 3 claim or decline is simulated and estimated at the latest block's number, read just before, and
  *    its gift's sender is read from the vault's getGift at that same block ('rpc_unavailable' when either read
- *    fails, 'simulation_failed' with 'no_gift' for a gift with no sender);
+ *    fails, 'simulation_failed' with 'no_gift' for a gift with no sender, and with 'sender_mismatch' for a decline
+ *    whose `expect.sender` is not that sender);
  * 4. maxFeePerGas from estimateFeesPerGas, refused above limits.maxFeePerGasWei ('gas_price_ceiling'), with
  *    the priority fee at RELAYER_PRIORITY_FEE_WEI;
  * 5. the day, the UTC date of the latest block's time, may not pass its cap once this call's worst case (gas
@@ -552,6 +553,11 @@ export async function relayVaultCall(
       return refused('simulation_failed', 'no_gift')
     }
     sender = getAddress(named)
+    // The vault's GiftDeclined names the gift's own sender, so a decline expecting another could only end 'no_event'
+    // after Moi had paid for it. The code is the BNB relayer's for the same case.
+    if (call.functionName === 'decline' && !isAddressEqual(call.expect.sender, sender)) {
+      return refused('simulation_failed', 'sender_mismatch')
+    }
   }
 
   // C27: a fee spike above our ceiling waits rather than paying it.
