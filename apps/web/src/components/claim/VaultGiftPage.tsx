@@ -13,7 +13,10 @@ import { sharesText, tokenLabel, vaultGiftStanding, type VaultGiftStanding } fro
 import { requestVaultDecline } from '@/lib/vaultClaimRequest.ts'
 import { confirmVaultDecline, readVaultGift, type VaultChainId, type VaultGiftRead, type VaultGiftSnapshot, type VaultReader } from '@/lib/vaultGiftRead.ts'
 import { shortAddress, vaultByAddress } from '@/lib/vaults.ts'
+// By path, not "@/": the older tests that draw this page stub only the "@/" modules they know.
+import { useKeeperWorking } from '../../lib/keeperHealth.ts'
 import { Desk } from './Desk.tsx'
+import { EXPIRED_BY_HAND, GiftTerms } from './GiftTerms.tsx'
 import { OpeningGift } from './OpeningGift.tsx'
 import type { VaultClaimProgress } from './VaultClaimPanel.tsx'
 import './claim.css'
@@ -98,15 +101,18 @@ const CLOSED_WORDS: Readonly<Record<ClosedStanding, { title: string; text: strin
   claims_stopped: { title: 'Opening is paused', text: claimRefusal('chain_refused:approver_stopped').text },
 }
 
-/** The page of a gift that cannot be opened: its title and its reason, and the way to send one of your own. */
-export function GiftClosed({ standing, drop, gift }: { standing: ClosedStanding; drop: boolean; gift: ReactNode }) {
+/**
+ * The page of a gift that cannot be opened: its title and its reason, and the way to send one of your own. A gift that
+ * ran out is said to go back by itself only while `keeperWorking`, its chain keeper having run clean in the last 48 hours.
+ */
+export function GiftClosed({ standing, drop, gift, keeperWorking }: { standing: ClosedStanding; drop: boolean; gift: ReactNode; keeperWorking: boolean }) {
   const words = CLOSED_WORDS[standing]
   return (
     <Desk kicker={drop ? 'A drop' : 'A gift'} gift={gift}>
       <h1 className="desk-title" id="gift-title">
         {words.title}
       </h1>
-      <p className="desk-text">{words.text}</p>
+      <p className="desk-text">{standing === 'expired' && !keeperWorking ? EXPIRED_BY_HAND : words.text}</p>
       {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- A plain anchor on purpose: every page runs one script policy, and a full page load gives the next page a fresh nonce and its own header, report only on /send and /sent (C35, V3-C98). */}
       <a className="btn btn-line desk-action" href="/send">
         Send a gift of your own
@@ -253,6 +259,7 @@ export function VaultGiftPage({ chainId, vault, giftId }: { chainId: VaultChainI
   }, [chainId, vault, id, looks])
 
   const lookAgain = useCallback(() => setLooks((count) => count + 1), [])
+  const keeperWorking = useKeeperWorking([chainId])
 
   const snapshot = read?.kind === 'gift' ? read.snapshot : undefined
   const key = fragment === null || fragment === '' ? undefined : parseClaimKeyFragment(fragment)
@@ -329,7 +336,7 @@ export function VaultGiftPage({ chainId, vault, giftId }: { chainId: VaultChainI
     )
   }
 
-  if (read.kind === 'not_a_gift') return <GiftClosed standing="missing" drop={false} gift={gift} />
+  if (read.kind === 'not_a_gift') return <GiftClosed standing="missing" drop={false} gift={gift} keeperWorking={keeperWorking} />
 
   const { gift: held, slotsLeft, approverStopped, token, chainNow } = read.snapshot
   const label = tokenLabel(token.name, token.symbol)
@@ -368,7 +375,7 @@ export function VaultGiftPage({ chainId, vault, giftId }: { chainId: VaultChainI
 
   const standing = vaultGiftStanding(held, chainNow, slotsLeft, approverStopped)
 
-  if (standing !== 'ready' && standing !== 'not_open_yet') return <GiftClosed standing={standing} drop={drop} gift={gift} />
+  if (standing !== 'ready' && standing !== 'not_open_yet') return <GiftClosed standing={standing} drop={drop} gift={gift} keeperWorking={keeperWorking} />
 
   const canOpen = standing === 'ready' && keyState === 'fits' && key !== undefined
 
@@ -438,10 +445,7 @@ export function VaultGiftPage({ chainId, vault, giftId }: { chainId: VaultChainI
           </div>
         </dl>
 
-        <p className="gift-terms">
-          Until it is opened, these shares sit in Moi&rsquo;s vault on the chain, and the sender can take them back. If nobody
-          opens the gift by {whenText(held.expiry)}, they return to the sender by themselves.
-        </p>
+        <GiftTerms when={whenText(held.expiry)} keeperWorking={keeperWorking} />
 
         {canOpen && clean ? (
           <VaultClaimPanel chainId={chainId} vault={vault} giftId={id} claimKey={key} onProgress={setProgress} onNotice={setNotice} onMine={onMine} />

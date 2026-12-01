@@ -13,8 +13,11 @@ import { declineRefusal, type RefusalWords } from '@/lib/claimWords.ts'
 import { readGiftSnapshot, type GiftReadResult, type GiftSnapshot } from '@/lib/giftRead.ts'
 import { giftStanding, sharesText, tokenLabel, type GiftStanding } from '@/lib/giftView.ts'
 import { VAULTS, shortAddress } from '@/lib/vaults.ts'
+// By path, not "@/", as the other gift page does: older tests stub only the "@/" modules they know.
+import { useKeeperWorking } from '../../lib/keeperHealth.ts'
 import type { ClaimProgress } from './ClaimPanel.tsx'
 import { Desk } from './Desk.tsx'
+import { EXPIRED_BY_HAND, GiftTerms } from './GiftTerms.tsx'
 import { OpeningGift } from './OpeningGift.tsx'
 import './claim.css'
 
@@ -185,6 +188,7 @@ export function GiftPage({ chainId, giftId }: { chainId: GiftLinkChainId; giftId
   }, [route, looks])
 
   const lookAgain = useCallback(() => setLooks((count) => count + 1), [])
+  const keeperWorking = useKeeperWorking([chainId])
 
   const snapshot = read?.kind === 'gift' ? read.snapshot : undefined
   const key = fragment === null || fragment === '' ? undefined : parseClaimKeyFragment(fragment)
@@ -321,7 +325,7 @@ export function GiftPage({ chainId, giftId }: { chainId: GiftLinkChainId; giftId
         <h1 className="desk-title" id="gift-title">
           {words.title}
         </h1>
-        <p className="desk-text">{words.text}</p>
+        <p className="desk-text">{standing === 'expired' && !keeperWorking ? EXPIRED_BY_HAND : words.text}</p>
         {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- A plain anchor on purpose: every page runs one script policy, and a full page load gives the next page a fresh nonce and its own header, report only on /send and /sent (C35, V3-C98). */}
         <a className="btn btn-line desk-action" href="/send">
           Send a gift of your own
@@ -396,10 +400,7 @@ export function GiftPage({ chainId, giftId }: { chainId: GiftLinkChainId; giftId
         </div>
       </dl>
 
-      <p className="gift-terms">
-        Until it is opened, these shares sit in Moi&rsquo;s vault on the chain, and the sender can take them back. If nobody
-        opens the gift by {whenText(held.expiry)}, they return to the sender by themselves.
-      </p>
+      <GiftTerms when={whenText(held.expiry)} keeperWorking={keeperWorking} />
 
       {canOpen && clean ? <ClaimPanel route={route} vault={read.snapshot.vault} claimKey={key} onProgress={setProgress} onMine={onMine} /> : null}
       {canOpen && !drop ? <HandBack route={route} vault={read.snapshot.vault} claimKey={key} onSent={lookAgain} /> : null}

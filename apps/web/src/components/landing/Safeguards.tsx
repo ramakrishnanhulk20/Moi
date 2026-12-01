@@ -3,6 +3,8 @@
 import type { Hex } from 'viem'
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { currentVaultOn, firstVaultOn, shortAddress, type VaultRecord } from '@/lib/vaults.ts'
+// By path, not "@/": the older tests that draw this card stub only the "@/" modules they know.
+import { useKeeperWorking } from '../../lib/keeperHealth.ts'
 import { useMinute, useSeen } from './useSeen.ts'
 
 // How long a gift may wait: the four choices the send page offers, from one day to 90 days.
@@ -29,6 +31,8 @@ function Guard({ place, children }: { place: number; children: ReactNode }) {
 function ReturnCard() {
   const [hours, setHours] = useState<number>(WAITS[1].hours)
   const now = useMinute()
+  // The card speaks for a gift on either chain, so it promises only while both keepers work.
+  const keeperWorking = useKeeperWorking(CHAIN_IDS)
   const back = now === null ? null : new Intl.DateTimeFormat(undefined, RETURN_DATE).format(new Date(now + hours * 3_600_000))
 
   return (
@@ -44,7 +48,7 @@ function ReturnCard() {
           ))}
         </fieldset>
         <p className="guard-answer" aria-live="polite">
-          <span className="guard-label">Unopened, it comes back to you by itself from</span>
+          <span className="guard-label">{keeperWorking ? 'Unopened, it comes back to you by itself from' : 'Unopened, you can bring it back from'}</span>
           <span className="guard-date">{back ?? ' '}</span>
         </p>
       </div>

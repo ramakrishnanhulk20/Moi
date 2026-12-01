@@ -3,6 +3,8 @@
 import type { CSSProperties } from 'react'
 import { VMark } from '@/components/gift/VMark.tsx'
 import { DROP_MAX_PEOPLE, currentVaultOn } from '@/lib/vaults.ts'
+// By path, not "@/": the older tests that draw this section stub only the "@/" modules they know.
+import { useKeeperWorking } from '../../lib/keeperHealth.ts'
 import { useSeen } from './useSeen.ts'
 
 // The squares fill in a scattered order, so the crowd seems to arrive from everywhere at once. Multiplying by
@@ -11,12 +13,15 @@ const SCATTER = 263
 const FILL_MS = 1_800
 
 const order = (index: number) => (index * SCATTER) % DROP_MAX_PEOPLE
+// Drops go to the vaults new gifts go to, on Base (8453) and on BNB Chain (56).
+const DROP_CHAINS = [8453, 56] as const
 
 /** A drop: one link for a crowd. The picture is one square per person the link can hold. */
 export function Drops() {
   const [element, seen] = useSeen<HTMLElement>(0.3)
-  // Drops go to the vaults new gifts go to, on Base (8453) and on BNB Chain (56).
-  const testing = [8453, 56].some((chainId) => currentVaultOn(chainId)?.live === false)
+  const testing = DROP_CHAINS.some((chainId) => currentVaultOn(chainId)?.live === false)
+  // The section speaks for a drop on either chain, so it promises only while both keepers work.
+  const keeperWorking = useKeeperWorking(DROP_CHAINS)
 
   return (
     <section className="drops" data-seen={seen ? 'true' : 'false'} ref={element} aria-labelledby="drops-title">
@@ -35,7 +40,11 @@ export function Drops() {
         <ul className="drops-facts">
           <li>Up to {DROP_MAX_PEOPLE} people on one link.</li>
           <li>The same amount for each person, and one gift per person.</li>
-          <li>Shares nobody opens come back to you by themselves after the gift runs out.</li>
+          <li>
+            {keeperWorking
+              ? 'Shares nobody opens come back to you by themselves after the gift runs out.'
+              : 'Whatever nobody has opened when the gift runs out, you can bring back from Your gifts.'}
+          </li>
         </ul>
       </div>
       <div className="drops-picture" aria-hidden="true">

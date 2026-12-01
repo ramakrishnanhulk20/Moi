@@ -4,6 +4,7 @@ import { serverDeps } from '@/server/deps.ts'
 import { runBaseAlarm } from '@/server/escrow/baseAlarm.ts'
 import { baseEscrowDeps } from '@/server/escrow/baseDeps.ts'
 import { hasBearerSecret, refusal, toJson } from '@/server/http.ts'
+import { markKeeperOk } from '@/server/keeperHealth.ts'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -18,7 +19,8 @@ function failedPart(event: string, error: unknown): void {
 // vaults' keeper as before, then the version 3 vault's refund keeper, then its purchase alarm. Each part's failure is
 // its own, so a version 3 start-up problem never stops the first vaults' refunds, nor the reverse; the reply lists
 // every part, and is a 500 while any of them did not run, the alarm failed at any step, or the alarm found a purchase
-// Moi never approved ('unlogged_purchase'), so the platform's schedule shows that run as failed.
+// Moi never approved ('unlogged_purchase'), so the platform's schedule shows that run as failed. A run with no failed
+// part records its finish time for Base (markKeeperOk), whose failure is logged and changes nothing the reply says.
 export async function GET(request: Request): Promise<Response> {
   if (!hasBearerSecret(request, process.env.CRON_SECRET)) return refusal('sign_in_required', 401)
   const failed: string[] = []
@@ -51,6 +53,10 @@ export async function GET(request: Request): Promise<Response> {
       failed.push('purchase_alarm')
       failedPart('purchase_alarm_failed', error)
     }
+  }
+
+  if (failed.length === 0 && escrow !== null) {
+    await markKeeperOk(escrow.store, 8453, Math.floor(Date.now() / 1000), (line) => console.log(JSON.stringify(line)))
   }
 
   return new Response(toJson({ kind: 'keeper', runs, escrowKeeper, purchaseAlarm, failed }), {

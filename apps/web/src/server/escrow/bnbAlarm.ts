@@ -6,6 +6,7 @@ import type { EscrowRelayer } from '@moi/bnb/escrow/relayer'
 import { escrowVault } from '@moi/bnb/escrow/vault'
 import type { createBscClient } from '@moi/bnb/chain'
 import type { GiftBoughtEvent, GiftCreatedEvent } from '@moi/escrow/serverOk'
+import { markKeeperOk } from '../keeperHealth.ts'
 import type { Handled, RouteContext } from './frame.ts'
 import { runPurchaseAlarm, type AlarmEvents, type ReceiptEvents } from './purchaseAlarm.ts'
 import type { SignatureLog } from './signatureLog.ts'
@@ -170,7 +171,8 @@ export function bnbAlarmReads(
  * failed, because it is how a stolen approver key shows itself. Answers { kind: 'keeper', keeper, alarm, failed },
  * a thrown failure named by its kind only. `failed` lists 'keeper' when the keeper threw, 'purchase_alarm' when the
  * alarm threw or ended 'failed' at any step, and 'unlogged_purchase' when it found a purchase no logged ServerOk
- * covers; any of them makes the reply a 500, so the platform's schedule shows the run as failed.
+ * covers; any of them makes the reply a 500, so the platform's schedule shows the run as failed. A run with none of
+ * them records its finish time for BNB Chain (markKeeperOk), whose failure is logged and changes nothing it answers.
  */
 export async function handleBnbKeeper(deps: BnbKeeperDeps, _context: RouteContext): Promise<Handled> {
   const failure = (error: unknown) => (error instanceof Error ? error.name : 'unknown')
@@ -209,5 +211,7 @@ export async function handleBnbKeeper(deps: BnbKeeperDeps, _context: RouteContex
     failed.push('purchase_alarm')
   }
   const reply = { kind: 'keeper', keeper, alarm, failed }
-  return failed.length === 0 ? reply : { result: reply, setCookies: [], status: 500 }
+  if (failed.length > 0) return { result: reply, setCookies: [], status: 500 }
+  await markKeeperOk(deps.store, 56, Math.floor(Date.now() / 1000), deps.log)
+  return reply
 }

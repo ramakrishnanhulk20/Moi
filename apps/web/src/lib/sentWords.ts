@@ -74,6 +74,21 @@ export const TAKE_BACK_WORDS: Readonly<Record<TakeBackWay, Readonly<{ offer: str
   },
 }
 
+/** What the refund asks in place of TAKE_BACK_WORDS.refund.ask while the chain's keeper is not known to work. */
+export const REFUND_ASK_BY_HAND = 'This gift ran out of time. Bring its shares back to the wallet that sent it? Any wallet can do this by paying the network fee.'
+
+/** The question asked before a first-vault take-back. Only the refund's question promises "by itself", so only it depends on `keeperWorking`. */
+export function takeBackAsk(way: TakeBackWay, keeperWorking: boolean): string {
+  return way === 'refund' && !keeperWorking ? REFUND_ASK_BY_HAND : TAKE_BACK_WORDS[way].ask
+}
+
+/** The lines a first-vault Base row says about the way back, the promise only while Base's keeper works. */
+export const BASE_SENT_WORDS = {
+  waits: (day: string, keeperWorking: boolean) =>
+    keeperWorking ? `Waits until ${day}. After that, what is left comes back to your wallet by itself.` : `Waits until ${day}. After that, you can bring back what is left from Your gifts.`,
+  ranOut: (keeperWorking: boolean) => (keeperWorking ? 'It comes back to the wallet that sent it by itself.' : 'You can bring it back to the wallet that sent it.'),
+} as const
+
 // Why the vault undid a take-back, by the name of its own error.
 const BACK_VAULT_WORDS: Readonly<Record<string, string>> = {
   GiftNotOpen: 'This gift is no longer open, so there is nothing left to take back.',
@@ -202,6 +217,9 @@ export const VAULT_SENT_WORDS = {
   // A drop may be partly opened by then, so its line promises back only what is left.
   keeper: (day: string, isDrop: boolean) =>
     isDrop ? `Whatever nobody has opened by ${day}, Moi sends back to you by itself.` : `If nobody opens it by ${day}, Moi sends it back to you by itself.`,
+  // Said in place of `keeper` while the chain's keeper is not known to work: the sender's own way back, which never needs Moi.
+  bringBack: (day: string, isDrop: boolean) =>
+    isDrop ? `Whatever nobody has opened by ${day}, you can bring back from Your gifts.` : `If nobody opens it by ${day}, you can bring it back from Your gifts.`,
   noKey: "This browser doesn't hold this gift's link, so only the wallet that sent it can take it back.",
   wrongWallet: (sender: string) => `This isn't the wallet that sent this gift. Connect ${shortAddress(sender)} to take it back.`,
   notSponsored: "Moi doesn't cover the fee for a gift this small. Your wallet can take it back instead.",
@@ -218,13 +236,21 @@ export function whoPaysLine(way: VaultTakeBackWay, coin: string): string {
 /**
  * The line that promises a gift comes back by itself, or null wherever that would not be true (ruling L): only a gift
  * saved in a version 3 vault, whose slot was worth at least $0.50 when it was made (slotSponsored), while it is open
- * and before its expiry by the chain's clock. `day` is the expiry as the row writes dates; `isDrop` is the vault's own
- * test for a drop, two or more slots.
+ * and before its expiry by the chain's clock. Even then the promise is made only while `keeperWorking`, the gift's
+ * chain keeper having run clean in the last 48 hours; otherwise the same place says how the sender brings it back.
+ * `day` is the expiry as the row writes dates; `isDrop` is the vault's own test for a drop, two or more slots.
  */
-export function keeperLine(sent: Pick<SentGift, 'chainId' | 'vault' | 'usdcIn' | 'people'>, gift: Pick<VaultGift, 'state' | 'expiry'>, chainNow: bigint, day: string, isDrop: boolean): string | null {
+export function keeperLine(
+  sent: Pick<SentGift, 'chainId' | 'vault' | 'usdcIn' | 'people'>,
+  gift: Pick<VaultGift, 'state' | 'expiry'>,
+  chainNow: bigint,
+  day: string,
+  isDrop: boolean,
+  keeperWorking: boolean,
+): string | null {
   if (v3VaultAddress(sent.chainId, sent.vault) === null || !slotSponsored(sent)) return null
   if (gift.state !== 'Open' || chainNow >= gift.expiry) return null
-  return VAULT_SENT_WORDS.keeper(day, isDrop)
+  return keeperWorking ? VAULT_SENT_WORDS.keeper(day, isDrop) : VAULT_SENT_WORDS.bringBack(day, isDrop)
 }
 
 /**

@@ -44,9 +44,11 @@ import {
   type SentVaultGroup,
 } from '../src/lib/sentRead.ts'
 import {
+  BASE_SENT_WORDS,
   giftLabel,
   keeperLine,
   TAKE_BACK_WORDS,
+  takeBackAsk,
   VAULT_SENT_WORDS,
   VAULT_TAKE_BACK_WORDS,
   vaultBackRevertWords,
@@ -489,19 +491,19 @@ describe('what a row says', () => {
     expect(giftLabel(sent({ giftId: '5', name: 'NVDA', ticker: 'NVDA' }))).toBe('Gift 5 · NVDA')
   })
 
-  it('the keeper line shows only at $0.50 a slot or more', () => {
-    const line = `If nobody opens it by ${DAY}, Moi sends it back to you by itself.`
-    const dropLine = `Whatever nobody has opened by ${DAY}, Moi sends back to you by itself.`
+  it.each([true, false])('the keeper line shows only at $0.50 a slot or more, with the keeper working: %s', (working) => {
+    const line = working ? `If nobody opens it by ${DAY}, Moi sends it back to you by itself.` : `If nobody opens it by ${DAY}, you can bring it back from Your gifts.`
+    const dropLine = working ? `Whatever nobody has opened by ${DAY}, Moi sends back to you by itself.` : `Whatever nobody has opened by ${DAY}, you can bring back from Your gifts.`
     const keeper = (patch: Partial<SentGift>, gift: Pick<VaultGiftSnapshot['gift'], 'state' | 'expiry'> = open, at = NOW) =>
-      keeperLine(sent({ vault: BASE_V3, ...patch }), gift, at, DAY, (patch.people ?? 1) > 1)
+      keeperLine(sent({ vault: BASE_V3, ...patch }), gift, at, DAY, (patch.people ?? 1) > 1, working)
     expect(keeper({ usdcIn: '500000' })).toBe(line)
     expect(keeper({ usdcIn: '499999' })).toBeNull()
     expect(keeper({ usdcIn: '1500000', people: 3 })).toBe(dropLine)
     expect(keeper({ usdcIn: '1499999', people: 3 })).toBeNull()
     expect(keeper({ usdcIn: '0' })).toBeNull()
     expect(keeper({ chainId: 56, vault: BNB_V3 })).toBe(line)
-    expect(keeperLine(sent(), open, NOW, DAY, false)).toBeNull()
-    expect(keeperLine(sent({ chainId: 56 }), open, NOW, DAY, false)).toBeNull()
+    expect(keeperLine(sent(), open, NOW, DAY, false, working)).toBeNull()
+    expect(keeperLine(sent({ chainId: 56 }), open, NOW, DAY, false, working)).toBeNull()
     expect(keeper({}, { state: 'TakenBack', expiry: EXPIRY })).toBeNull()
     expect(keeper({}, open, EXPIRY)).toBeNull()
     expect(`${line}\n${dropLine}`).not.toMatch(/within a day/)
@@ -510,8 +512,33 @@ describe('what a row says', () => {
   it('words the keeper line for one person, and for a drop by what is left unopened', () => {
     expect(VAULT_SENT_WORDS.keeper(DAY, false)).toBe(`If nobody opens it by ${DAY}, Moi sends it back to you by itself.`)
     expect(VAULT_SENT_WORDS.keeper(DAY, true)).toBe(`Whatever nobody has opened by ${DAY}, Moi sends back to you by itself.`)
-    expect(keeperLine(sent({ vault: BNB_V3, chainId: 56, usdcIn: '5000000', people: 5 }), open, NOW, DAY, true)).toBe(VAULT_SENT_WORDS.keeper(DAY, true))
-    expect(keeperLine(sent({ vault: BNB_V3, chainId: 56 }), open, NOW, DAY, false)).toBe(VAULT_SENT_WORDS.keeper(DAY, false))
+    expect(keeperLine(sent({ vault: BNB_V3, chainId: 56, usdcIn: '5000000', people: 5 }), open, NOW, DAY, true, true)).toBe(VAULT_SENT_WORDS.keeper(DAY, true))
+    expect(keeperLine(sent({ vault: BNB_V3, chainId: 56 }), open, NOW, DAY, false, true)).toBe(VAULT_SENT_WORDS.keeper(DAY, false))
+  })
+
+  it('words the line for a keeper not known to work as the way the sender brings the gift back, never "by itself"', () => {
+    expect(VAULT_SENT_WORDS.bringBack(DAY, false)).toBe(`If nobody opens it by ${DAY}, you can bring it back from Your gifts.`)
+    expect(VAULT_SENT_WORDS.bringBack(DAY, true)).toBe(`Whatever nobody has opened by ${DAY}, you can bring back from Your gifts.`)
+    expect(keeperLine(sent({ vault: BNB_V3, chainId: 56, usdcIn: '5000000', people: 5 }), open, NOW, DAY, true, false)).toBe(VAULT_SENT_WORDS.bringBack(DAY, true))
+    expect(keeperLine(sent({ vault: BASE_V3 }), open, NOW, DAY, false, false)).not.toMatch(/by itself/)
+  })
+
+  it('asks before bringing back a first-vault gift that ran out, promising "by itself" only while the keeper works', () => {
+    expect(takeBackAsk('refund', true)).toBe(TAKE_BACK_WORDS.refund.ask)
+    expect(takeBackAsk('refund', true)).toContain('by itself')
+    expect(takeBackAsk('refund', false)).toBe('This gift ran out of time. Bring its shares back to the wallet that sent it? Any wallet can do this by paying the network fee.')
+    for (const way of ['decline', 'close'] as const) {
+      expect(takeBackAsk(way, true)).toBe(TAKE_BACK_WORDS[way].ask)
+      expect(takeBackAsk(way, false)).toBe(TAKE_BACK_WORDS[way].ask)
+    }
+  })
+
+  it('words a first-vault Base row by whether its keeper works', () => {
+    expect(BASE_SENT_WORDS.waits(DAY, true)).toBe(`Waits until ${DAY}. After that, what is left comes back to your wallet by itself.`)
+    expect(BASE_SENT_WORDS.waits(DAY, false)).toBe(`Waits until ${DAY}. After that, you can bring back what is left from Your gifts.`)
+    expect(BASE_SENT_WORDS.ranOut(true)).toBe('It comes back to the wallet that sent it by itself.')
+    expect(BASE_SENT_WORDS.ranOut(false)).toBe('You can bring it back to the wallet that sent it.')
+    expect([BASE_SENT_WORDS.waits(DAY, false), BASE_SENT_WORDS.ranOut(false), takeBackAsk('refund', false)].join('\n')).not.toMatch(/by itself|within a day/)
   })
 
   it('says before the tap who pays: Moi for its own hand-back, the sending wallet in ETH or BNB for every other way', () => {

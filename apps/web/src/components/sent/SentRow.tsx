@@ -15,9 +15,24 @@ import { linkFor } from '@/lib/sendPorts.ts'
 import { dollarsText } from '@/lib/sendTerms.ts'
 import { dropSent, type SentGift } from '@/lib/sentGifts.ts'
 import type { ChainReading, SentReading } from '@/lib/sentRead.ts'
-import { BACK_LOST_TOUCH, BNB_SENT_WORDS, BNB_TAKE_BACK_WORDS, bnbFactsLine, bnbSentChip, bnbSentStanding, giftLabel, sentChip, TAKE_BACK_WORDS, type SentChip } from '@/lib/sentWords.ts'
+import {
+  BACK_LOST_TOUCH,
+  BASE_SENT_WORDS,
+  BNB_SENT_WORDS,
+  BNB_TAKE_BACK_WORDS,
+  bnbFactsLine,
+  bnbSentChip,
+  bnbSentStanding,
+  giftLabel,
+  sentChip,
+  TAKE_BACK_WORDS,
+  takeBackAsk,
+  type SentChip,
+} from '@/lib/sentWords.ts'
 import { bnbRefundCall, bnbTakeBackWay, closeCall, declineCall, refundCall, takeBackWay, type WalletCall } from '@/lib/takeBack.ts'
 import { vaultByAddress, VAULTS } from '@/lib/vaults.ts'
+// By path, not "@/": the older tests that draw these rows stub only the "@/" modules they know.
+import { useKeeperWorking } from '../../lib/keeperHealth.ts'
 import { NOT_FROM_THIS_WALLET, VaultSentRow } from './VaultSentRow.tsx'
 
 // The wallet part is a large download, and most visits to this page only read and copy.
@@ -82,6 +97,7 @@ function BaseSentRow({ sent, reading, chainNow, vault, onChanged }: { sent: Sent
       return null
     }
   }, [sent.chainId, sent.giftId])
+  const keeperWorking = useKeeperWorking([sent.chainId])
 
   useEffect(
     () => () => {
@@ -153,8 +169,8 @@ function BaseSentRow({ sent, reading, chainNow, vault, onChanged }: { sent: Sent
           {shares === null ? null : `${shares} shares${sent.people > 1 ? ' each' : ''} · `}
           {dollarsText(BigInt(sent.usdcIn))} {sent.people === 1 ? 'for one friend' : `between ${sent.people.toLocaleString('en-US')} people`} · sent {dayText(sent.madeAt)} on {where}
         </p>
-        {open && ours !== undefined ? <p className="sent-facts">Waits until {dayText(ours.gift.expiry)}. After that, what is left comes back to your wallet by itself.</p> : null}
-        {ours !== undefined && chip.tone === 'over' ? <p className="sent-facts">It comes back to the wallet that sent it by itself.</p> : null}
+        {open && ours !== undefined ? <p className="sent-facts">{BASE_SENT_WORDS.waits(dayText(ours.gift.expiry), keeperWorking)}</p> : null}
+        {ours !== undefined && chip.tone === 'over' ? <p className="sent-facts">{BASE_SENT_WORDS.ranOut(keeperWorking)}</p> : null}
         {reading === undefined || chainNow === undefined ? <p className="sent-facts">The chain did not answer for this one. Look again in a minute.</p> : null}
         {notOurs ? <p className="sent-facts">{NOT_FROM_THIS_WALLET}</p> : null}
 
@@ -193,7 +209,7 @@ function BaseSentRow({ sent, reading, chainNow, vault, onChanged }: { sent: Sent
 
         {way !== null && (back.step === 'asking' || back.step === 'sending') ? (
           <div className="sent-ask">
-            <p>{TAKE_BACK_WORDS[way].ask}</p>
+            <p>{takeBackAsk(way, keeperWorking)}</p>
             <button type="button" className="btn btn-small btn-dark" disabled={back.step === 'sending'} onClick={() => void takeBack()}>
               {back.step === 'sending' ? 'Taking it back' : TAKE_BACK_WORDS[way].yes}
             </button>

@@ -41,6 +41,18 @@ vi.mock('next/link', async () => {
   return { default: ({ href, children }: { href: string; children: unknown }) => element('a', { href }, children as never) }
 })
 vi.mock('../src/components/landing/GiftChoice.tsx', () => ({ useGiftChoice: () => ({ feed: { state: 'loading' } }) }))
+// The keepers' health is read from the network, so the answer the card reads is held here: none, as on the server,
+// unless a test sets one. Which chains count is still worked out by the helper's own rule.
+const keepers = vi.hoisted(() => ({ answer: null as unknown }))
+vi.mock('../src/lib/keeperHealth.ts', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/lib/keeperHealth.ts')>()
+  return { ...real, useKeeperWorking: (chainIds: readonly number[]) => real.keeperWorkingOn(real.parseKeeperHealth(keepers.answer), chainIds) }
+})
+
+const keepersWorkingOn = (...working: number[]) => ({
+  kind: 'keeper_health',
+  chains: [8453, 56].map((chainId) => ({ chainId, lastOkAt: working.includes(chainId) ? 1_800_000_000 : null, healthy: working.includes(chainId) })),
+})
 
 const KEY = '0x00000000000000000000000000000000000000000000000000000000000000a1'
 const FRAGMENT = claimKeyFragment(KEY)
@@ -249,6 +261,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  keepers.answer = null
   vi.unstubAllGlobals()
 })
 
@@ -437,9 +450,20 @@ describe('the card of a gift in the new BNB Chain vault that is ready', () => {
     expect(card(false)).not.toContain('href="/sent"')
   })
 
-  it('says nothing of what it holds until the vault has been read, then says it and that the rest comes back by itself', () => {
+  it('says nothing of what it holds until the vault has been read, then says it and how the sender brings the rest back', () => {
     expect(card(true)).not.toContain('It holds')
-    expect(card(true, hold)).toContain(`It holds 0.0346 shares of NVIDIA (NVDAB). If nobody opens it by ${until}, what is left comes back to your wallet by itself.`)
+    expect(card(true, hold)).toContain(`It holds 0.0346 shares of NVIDIA (NVDAB). If nobody opens it by ${until}, you can bring what is left back from Your gifts.`)
+    expect(card(true, hold)).not.toContain('by itself')
     expect(card(true, hold, 3)).toContain('It holds 0.0346 shares of NVIDIA (NVDAB) for each person.')
+  })
+
+  it('says the rest comes back by itself only while the keeper on its own chain works', () => {
+    const PROMISE = `If nobody opens it by ${until}, what is left comes back to your wallet by itself.`
+    keepers.answer = keepersWorkingOn(56)
+    expect(card(true, hold)).toContain(`It holds 0.0346 shares of NVIDIA (NVDAB). ${PROMISE}`)
+    expect(card(true, hold)).not.toContain('Your gifts.')
+    keepers.answer = keepersWorkingOn(8453)
+    expect(card(true, hold)).not.toContain(PROMISE)
+    expect(card(true, hold)).toContain(`If nobody opens it by ${until}, you can bring what is left back from Your gifts.`)
   })
 })

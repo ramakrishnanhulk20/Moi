@@ -8,6 +8,8 @@ import { vaultGiftPath } from '@/lib/giftLink.ts'
 import { readGiftSnapshot, type GiftSnapshot } from '@/lib/giftRead.ts'
 import { sharesText, tokenLabel } from '@/lib/giftView.ts'
 import { linkFor } from '@/lib/sendPorts.ts'
+// By path, not "@/": the older tests that draw this card stub only the "@/" modules they know.
+import { useKeeperWorking } from '../../lib/keeperHealth.ts'
 
 const DAY = { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' } as const
 const HIDDEN = '•'.repeat(10)
@@ -53,6 +55,7 @@ export function LinkCard({ target, kept, people, chain, onAgain }: { target: Lin
   const where = target.kind === 'vault' ? vaultGiftPath(target.chainId, target.vault, target.giftId) : giftPath(target.route)
   const giftNumber = target.kind === 'vault' ? target.giftId : target.route.giftId
   const route = target.kind === 'vault' ? null : target.route
+  const keeperWorking = useKeeperWorking([target.kind === 'vault' ? target.chainId : target.route.chainId])
 
   useEffect(() => {
     let alive = true
@@ -139,7 +142,8 @@ export function LinkCard({ target, kept, people, chain, onAgain }: { target: Lin
       <div role="status">
         {holds !== null && until !== null ? (
           <p className="send-said">
-            {people === 1 ? `It holds ${holds}.` : `It holds ${holds} for each person.`} If nobody opens it by {until}, what is left comes back to your wallet by itself.
+            {people === 1 ? `It holds ${holds}.` : `It holds ${holds} for each person.`}{' '}
+            {keeperWorking ? `If nobody opens it by ${until}, what is left comes back to your wallet by itself.` : `If nobody opens it by ${until}, you can bring what is left back from Your gifts.`}
           </p>
         ) : null}
       </div>

@@ -12,6 +12,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { encodeAbiParameters, encodeEventTopics, getAddress, type Abi, type AbiEvent, type Address, type Hex } from 'viem'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import VaultGift from '../src/app/g/[chain]/[id]/[gift]/page.tsx'
+import { GiftTerms } from '../src/components/claim/GiftTerms.tsx'
 import { GiftClosed, runVaultDecline } from '../src/components/claim/VaultGiftPage.tsx'
 import { SignedInClaim, runVaultClaim, type ClaimRun } from '../src/components/claim/VaultClaimPanel.tsx'
 import { claimRefusal, declineRefusal, staleApprovalRetryLine } from '../src/lib/claimWords.ts'
@@ -392,7 +393,8 @@ describe('a stale approval retries once', () => {
 })
 
 describe('taken_back and claims_stopped show their words', () => {
-  const draw = (standing: Parameters<typeof GiftClosed>[0]['standing'], drop = false) => renderToStaticMarkup(createElement(GiftClosed, { standing, drop, gift: null }))
+  const draw = (standing: Parameters<typeof GiftClosed>[0]['standing'], drop = false, keeperWorking = false) =>
+    renderToStaticMarkup(createElement(GiftClosed, { standing, drop, gift: null, keeperWorking }))
 
   it('shows "Taken back" with the sender-took-it line', () => {
     const html = draw('taken_back')
@@ -409,11 +411,38 @@ describe('taken_back and claims_stopped show their words', () => {
 
   it('keeps the old page words for every other end, and the way to send a gift of your own', () => {
     expect(draw('declined')).toContain('This gift was handed back.')
-    expect(draw('expired')).toContain('Nobody opened it in time. The shares go back to the sender by themselves.')
     expect(draw('full', true)).toContain('Every share in this drop has been opened.')
     expect(draw('closed', true)).toContain('A drop')
     expect(draw('missing')).toContain('There is no gift here.')
     for (const standing of ['taken_back', 'claims_stopped', 'claimed', 'refunded'] as const) expect(draw(standing)).toContain('href="/send"')
+  })
+
+  it('says a gift that ran out goes back by itself only while its chain keeper works, and that the sender can bring it back otherwise', () => {
+    const working = draw('expired', false, true)
+    expect(working).toContain('Nobody opened it in time. The shares go back to the sender by themselves.')
+    expect(working).not.toContain('The sender can bring the shares back.')
+    const notKnown = draw('expired')
+    expect(notKnown).toContain('Nobody opened it in time. The sender can bring the shares back.')
+    expect(notKnown).not.toContain('by themselves')
+    // Every other end says the same either way.
+    for (const standing of ['declined', 'taken_back', 'closed', 'refunded', 'missing'] as const) expect(draw(standing, false, true)).toBe(draw(standing))
+  })
+})
+
+describe('the terms line under a gift', () => {
+  const WHEN = 'Monday 5 January, 10:00'
+  const terms = (keeperWorking: boolean) => renderToStaticMarkup(createElement(GiftTerms, { when: WHEN, keeperWorking }))
+
+  it('says the shares return to the sender by themselves only while the chain keeper works', () => {
+    expect(terms(true)).toBe(
+      `<p class="gift-terms">Until it is opened, these shares sit in Moi’s vault on the chain, and the sender can take them back. If nobody opens the gift by ${WHEN}, they return to the sender by themselves.</p>`,
+    )
+  })
+
+  it('keeps the sentence but ends it with the sender bringing them back while the keeper is not known to work', () => {
+    expect(terms(false)).toBe(
+      `<p class="gift-terms">Until it is opened, these shares sit in Moi’s vault on the chain, and the sender can take them back. If nobody opens the gift by ${WHEN}, it runs out and the sender can bring them back.</p>`,
+    )
   })
 })
 

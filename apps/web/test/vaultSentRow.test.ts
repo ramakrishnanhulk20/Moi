@@ -60,6 +60,18 @@ vi.mock('../src/lib/vaultGiftRead.ts', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/lib/vaultGiftRead.ts')>()
   return { ...real, confirmVaultDecline: vi.fn(real.confirmVaultDecline) }
 })
+// The keepers' health is read from the network, so the answer the rows read is held here: none, as on the server,
+// unless a test sets one. Which chains count is still worked out by the helper's own rule.
+const keepers = vi.hoisted(() => ({ answer: null as unknown }))
+vi.mock('../src/lib/keeperHealth.ts', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/lib/keeperHealth.ts')>()
+  return { ...real, useKeeperWorking: (chainIds: readonly number[]) => real.keeperWorkingOn(real.parseKeeperHealth(keepers.answer), chainIds) }
+})
+
+const keepersWorkingOn = (...working: number[]) => ({
+  kind: 'keeper_health',
+  chains: [8453, 56].map((chainId) => ({ chainId, lastOkAt: working.includes(chainId) ? 1_800_000_000 : null, healthy: working.includes(chainId) })),
+})
 
 // Vitest here has no "@/" alias, so each module the rows import that way is handed the real file by its own path.
 vi.mock('@/lib/bnbChain.ts', () => import('../src/lib/bnbChain.ts'))
@@ -95,6 +107,7 @@ const EXPIRY = NOW + 30n * 86_400n
 const noop = () => undefined
 
 afterEach(() => {
+  keepers.answer = null
   vi.unstubAllGlobals()
 })
 
@@ -238,6 +251,7 @@ describe('a version 3 row on either chain', () => {
   })
 
   it('says the keeper line only for a gift Moi covers, and never "within a day"', () => {
+    keepers.answer = keepersWorkingOn(8453)
     const covered = drawAny(sent(8453), v3Read(8453, snapshot('Open')))
     expect(covered).toContain('If nobody opens it by')
     expect(covered).toContain('Moi sends it back to you by itself.')
@@ -249,9 +263,25 @@ describe('a version 3 row on either chain', () => {
   })
 
   it.each(CHAINS)('a drop row promises back only what nobody has opened, on chain %i', (chainId) => {
+    keepers.answer = keepersWorkingOn(chainId)
     const html = drawAny(sent(chainId, { people: 5, usdcIn: '25000000', claimKey: null }), v3Read(chainId, snapshot('Open', { slots: 5, claimed: 2 })))
     expect(html).toMatch(/Whatever nobody has opened by [^<]+, Moi sends back to you by itself\./)
     expect(html).not.toContain('If nobody opens it by')
+  })
+
+  it.each(CHAINS)('while its own chain keeper is not known to work, a covered row says the sender can bring it back, on chain %i', (chainId) => {
+    // The other chain working says nothing about this one.
+    keepers.answer = keepersWorkingOn(chainId === 8453 ? 56 : 8453)
+    const personal = drawAny(sent(chainId), v3Read(chainId, snapshot('Open')))
+    expect(personal).toMatch(/If nobody opens it by [^<]+, you can bring it back from Your gifts\./)
+    expect(personal).not.toContain('by itself')
+    const drop = drawAny(sent(chainId, { people: 5, usdcIn: '25000000', claimKey: null }), v3Read(chainId, snapshot('Open', { slots: 5, claimed: 2 })))
+    expect(drop).toMatch(/Whatever nobody has opened by [^<]+, you can bring back from Your gifts\./)
+    expect(drop).not.toContain('by itself')
+    // Ruling L still holds on top: a gift Moi does not cover gets neither line.
+    keepers.answer = null
+    const small = drawAny(sent(chainId, { usdcIn: '400000' }), v3Read(chainId, snapshot('Open')))
+    expect(small).not.toContain('If nobody opens it by')
   })
 
   it.each(CHAINS)('gas_not_sponsored falls back to the wallet way with its fee line, on chain %i', async (chainId) => {
@@ -668,19 +698,51 @@ describe('old rows name their gift in visible text', () => {
   })
 
   it('keeps the older rows\' own lines, so the first vaults still say what they said before', () => {
+    keepers.answer = keepersWorkingOn(8453)
     const base = drawAny(oldBase(), baseRead())
     expect(base).toContain('After that, what is left comes back to your wallet by itself.')
     expect(base).not.toContain('Moi pays the fee')
     expect(drawAny(oldBnb(), bnbRead())).toMatch(/Waits until .+\. After that you can take it back here\./)
   })
 
-  it('an old Base gift that ran out says it comes back by itself, and never promises a day', () => {
+  it('an old Base gift that ran out says it comes back by itself while the Base keeper works, and never promises a day', () => {
+    keepers.answer = keepersWorkingOn(8453)
     const ranOut = drawAny(oldBase(), baseRead(EXPIRY + 5n))
     expect(ranOut).toContain('It comes back to the wallet that sent it by itself.</p>')
     expect(ranOut).not.toContain('within a day')
   })
 
+  it('an old Base row promises nothing by itself while the Base keeper is not known to work', () => {
+    keepers.answer = keepersWorkingOn(56)
+    const waiting = drawAny(oldBase(), baseRead())
+    expect(waiting).toMatch(/Waits until [^<]+\. After that, you can bring back what is left from Your gifts\.<\/p>/)
+    expect(waiting).not.toContain('by itself')
+    const ranOut = drawAny(oldBase(), baseRead(EXPIRY + 5n))
+    expect(ranOut).toContain('You can bring it back to the wallet that sent it.</p>')
+    expect(ranOut).not.toContain('by itself')
+  })
+
+  it('asks before bringing back an old Base gift that ran out in the words that fit its keeper', () => {
+    // The row's first state is held at "asking", as a tap on "Bring it back now" leaves it.
+    const asking = () => {
+      held.cells = [{ value: { step: 'asking' } }]
+      held.at = 0
+      try {
+        return drawAny(oldBase(), baseRead(EXPIRY + 5n))
+      } finally {
+        held.cells = null
+      }
+    }
+    keepers.answer = keepersWorkingOn(8453)
+    expect(asking()).toContain(`<p>${asHtml(TAKE_BACK_WORDS.refund.ask)}</p>`)
+    keepers.answer = null
+    const notKnown = asking()
+    expect(notKnown).toContain('<p>This gift ran out of time. Bring its shares back to the wallet that sent it? Any wallet can do this by paying the network fee.</p>')
+    expect(notKnown).not.toContain('by itself')
+  })
+
   it('draws a record that names a first vault as an older row, and one that names a version 3 vault as a new row', () => {
+    keepers.answer = keepersWorkingOn(8453)
     const first = drawAny(oldBase({ vault: BASE_FIRST }), baseRead())
     expect(first).toContain('After that, what is left comes back to your wallet by itself.')
     const v3 = drawAny(sent(8453, { giftId: '41' }), v3Read(8453, snapshot('Open')))

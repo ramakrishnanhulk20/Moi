@@ -17,6 +17,7 @@ const state = vi.hoisted(() => ({
 vi.mock('server-only', () => ({}))
 vi.mock('@/server/escrow/frame.ts', () => import('../src/server/escrow/frame.ts'))
 vi.mock('@/server/http.ts', () => import('../src/server/http.ts'))
+vi.mock('@/server/keeperHealth.ts', () => import('../src/server/keeperHealth.ts'))
 vi.mock('@/server/escrow/purchaseAlarm.ts', () => import('../src/server/escrow/purchaseAlarm.ts'))
 vi.mock('@/server/escrow/baseDeps.ts', async () => ({
   bodyNamesVault: (await import('../src/server/escrow/baseDeps.ts')).bodyNamesVault,

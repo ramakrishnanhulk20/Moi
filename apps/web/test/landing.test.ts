@@ -23,8 +23,19 @@ vi.mock('@/lib/giftFigures.ts', () => import('../src/lib/giftFigures.ts'))
 vi.mock('@/lib/vaults.ts', () => import('../src/lib/vaults.ts'))
 
 // The stock lists are read from the network, so the choice the cards read is held here and set by each test.
-const state = vi.hoisted(() => ({ choice: { feed: { state: 'loading' } } as Record<string, unknown> }))
+const state = vi.hoisted(() => ({ choice: { feed: { state: 'loading' } } as Record<string, unknown>, keepers: null as unknown }))
 vi.mock('../src/components/landing/GiftChoice.tsx', () => ({ useGiftChoice: () => state.choice, AMOUNTS_USD: [10, 25, 50, 100] }))
+// The keepers' health is read from the network too, so the answer the sections read is held here: none, as on the
+// server, unless a test sets one. Which chains count is still worked out by the helper's own rule.
+vi.mock('../src/lib/keeperHealth.ts', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/lib/keeperHealth.ts')>()
+  return { ...real, useKeeperWorking: (chainIds: readonly number[]) => real.keeperWorkingOn(real.parseKeeperHealth(state.keepers), chainIds) }
+})
+
+const keepersWorkingOn = (...working: number[]) => ({
+  kind: 'keeper_health',
+  chains: [8453, 56].map((chainId) => ({ chainId, lastOkAt: working.includes(chainId) ? 1_800_000_000 : null, healthy: working.includes(chainId) })),
+})
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
 type EscrowFile = { address: string }
@@ -38,17 +49,35 @@ const bnb: StockChoice = { id: 'BNB Chain:NVDAB', chain: 'BNB Chain', bnb: true,
 
 afterEach(() => {
   state.choice = { feed: { state: 'loading' } }
+  state.keepers = null
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
 describe('the drops section', () => {
-  it('names both chains and says an unopened share comes back by itself after the gift runs out', () => {
+  const PROMISE = 'Shares nobody opens come back to you by themselves after the gift runs out.'
+  const BY_HAND = 'Whatever nobody has opened when the gift runs out, you can bring back from Your gifts.'
+
+  it('names both chains, and until the keepers are known says the sender brings unopened shares back', () => {
     const html = renderToStaticMarkup(createElement(Drops))
     expect(html).toContain('Drops, on Base and BNB Chain')
     expect(html).not.toContain('in testing')
-    expect(html).toContain('Shares nobody opens come back to you by themselves after the gift runs out.')
+    expect(html).toContain(BY_HAND)
+    expect(html).not.toContain(PROMISE)
     expect(html).toContain('Up to 500 people on one link.')
+  })
+
+  it('says unopened shares come back by themselves only while the keepers on both chains work', () => {
+    state.keepers = keepersWorkingOn(8453, 56)
+    const both = renderToStaticMarkup(createElement(Drops))
+    expect(both).toContain(PROMISE)
+    expect(both).not.toContain(BY_HAND)
+    for (const one of [8453, 56]) {
+      state.keepers = keepersWorkingOn(one)
+      const html = renderToStaticMarkup(createElement(Drops))
+      expect(html).toContain(BY_HAND)
+      expect(html).not.toContain(PROMISE)
+    }
   })
 })
 
@@ -90,10 +119,23 @@ describe('the vault card', () => {
     expect(html()).toContain('Until then, you can take it back yourself.')
   })
 
-  it('says an unopened gift comes back by itself, not that it could only go back from a date', () => {
+  it('until the keepers are known, says the sender can bring an unopened gift back from the date', () => {
     const page = html()
-    expect(page).toContain('Unopened, it comes back to you by itself from')
+    expect(page).toContain('Unopened, you can bring it back from</span>')
+    expect(page).not.toContain('by itself')
     expect(page).not.toContain('could only go back to you')
+  })
+
+  it('says an unopened gift comes back by itself only while the keepers on both chains work', () => {
+    state.keepers = keepersWorkingOn(8453, 56)
+    const page = html()
+    expect(page).toContain('Unopened, it comes back to you by itself from</span>')
+    expect(page).not.toContain('you can bring it back from')
+    for (const one of [8453, 56]) {
+      state.keepers = keepersWorkingOn(one)
+      expect(html()).toContain('Unopened, you can bring it back from</span>')
+      expect(html()).not.toContain('by itself')
+    }
   })
 
   it('finds the new Base vault, the one the note demo seals under, as the vault new Base gifts go to', () => {

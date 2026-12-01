@@ -14,10 +14,11 @@ import type { VaultSentReadings } from '@/lib/sentRead.ts'
 import { BACK_LOST_TOUCH, giftLabel, keeperLine, VAULT_SENT_WORDS, VAULT_TAKE_BACK_WORDS, vaultBackRevertWords, vaultSentChip, vaultWayNote, whoPaysLine, type SentChip } from '@/lib/sentWords.ts'
 import { closeCall, refundCall, slotSponsored, takeBackCall, VAULT_WAYS, vaultTakeBackWays, type VaultTakeBackWay, type WalletCall } from '@/lib/takeBack.ts'
 import { vaultByAddress } from '@/lib/vaults.ts'
-// Imported by path, not "@/": the sent page's older tests stub only the "@/" modules they know, and these four load
+// Imported by path, not "@/": the sent page's older tests stub only the "@/" modules they know, and these five load
 // with the real file wherever the row is drawn.
 import { readerFor } from '../../lib/giftRead.ts'
 import { vaultGiftLink } from '../../lib/giftLink.ts'
+import { useKeeperWorking } from '../../lib/keeperHealth.ts'
 import { requestVaultDecline } from '../../lib/vaultClaimRequest.ts'
 import { confirmVaultDecline, confirmVaultTakeBack, giftIdInRange, v3VaultAddress, type VaultChainId, type VaultReader } from '../../lib/vaultGiftRead.ts'
 import type { RevertNamer } from './SentWallet.tsx'
@@ -179,6 +180,7 @@ export function VaultSentRow({ sent, readings, onChanged, begin }: { sent: SentG
     () => window.location.origin,
     () => '',
   )
+  const keeperWorking = useKeeperWorking([sent.chainId])
 
   useEffect(
     () => () => {
@@ -206,7 +208,7 @@ export function VaultSentRow({ sent, readings, onChanged, begin }: { sent: SentG
   const note = fellBack ? (refusal === null ? VAULT_SENT_WORDS.notSponsored : VAULT_SENT_WORDS.fellBack) : vaultWayNote(ways, { holdsKey, isDrop })
   const link = linkOrNull(origin, place, sent.claimKey)
   const shares = ours === undefined || ours.sharesPerSlot === null || ours.token.decimals === null ? null : sharesText(ours.sharesPerSlot, ours.token.decimals)
-  const keeper = ours === undefined ? null : keeperLine(sent, ours.gift, ours.chainNow, dayText(ours.gift.expiry), isDrop)
+  const keeper = ours === undefined ? null : keeperLine(sent, ours.gift, ours.chainNow, dayText(ours.gift.expiry), isDrop, keeperWorking)
   const endedAs: FinalState | null = back.step === 'ended' ? back.final : (sent.final ?? (ours?.gift.state === 'TakenBack' ? 'taken_back' : null))
   const beforeSend = back.step === 'idle' || back.step === 'asking' || back.step === 'sending' || back.step === 'wallet'
   const showWay = offered !== null && beforeSend
