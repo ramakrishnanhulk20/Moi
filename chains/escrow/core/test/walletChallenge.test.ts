@@ -75,7 +75,7 @@ describe('handleWalletChallengeRequest: a challenge that is issued', () => {
     expect(typedData.message).toMatchObject({ giftId: GIFT_ID, wallet: outside.address, expiresAt: NOW + 300n })
     expect(typedData.message.nonce).toMatch(/^0x[0-9a-f]{64}$/)
     expect(logsOf(w)).toEqual([
-      { event: 'wallet_challenge_issued', clientKey: CLIENT_IP, identityHash: ME, chainId: BASE, vault: BASE_VAULT, giftId: '12' },
+      { event: 'wallet_challenge_issued', identityHash: ME, chainId: BASE, vault: BASE_VAULT, giftId: '12' },
     ])
     expect(JSON.stringify(logsOf(w))).not.toContain(TOKEN)
     expect(JSON.stringify(logsOf(w))).not.toContain(typedData.message.nonce.slice(2))
@@ -258,6 +258,24 @@ describe('handleWalletChallengeRequest: what a reply may carry', () => {
   it('a refusal holds only its kind and a fixed public code', async () => {
     const w = world({}, { blockedLimit: 'client' })
     expect(Object.keys(await run(w, request(w))).sort()).toEqual(['code', 'kind'])
+  })
+
+  it('never logs the client address, IPv4 or IPv6, while the rate limiter still counts on it', async () => {
+    // The fake's clientAddress reads IPv4 only, so the platform keys for each caller are given here, in the real form.
+    const KEYS: Readonly<Record<string, { address: string; aggregate: string }>> = {
+      '203.0.113.7': { address: '203.0.113.7', aggregate: '203.0.113.0/24' },
+      '2001:db8::1': { address: '2001:db8::/64', aggregate: '2001:db8::/48' },
+    }
+    for (const [ip, keys] of Object.entries(KEYS)) {
+      const w = world()
+      const logs: WalletChallengeLogLine[] = []
+      const deps: WalletChallengeDeps = { ...sharedOf(w), clientAddress: () => keys, adapters: [adapterOf(w)], log: (line) => logs.push(line) }
+      for (const input of [request(w), request(w, { wallet: smartWallet })]) await handleWalletChallengeRequest(deps, input, { headers: IN, clientIp: ip })
+      expect(logs.map((line) => line.code ?? line.event)).toEqual(['wallet_challenge_issued', 'proof_not_needed'])
+      const written = JSON.stringify(logs)
+      for (const leak of ['203.0.113', '2001:db8', 'clientKey']) expect(written, ip).not.toContain(leak)
+      expect(w.limits, ip).toContain(`client ip:${keys.address}`)
+    }
   })
 
   it('logs every request exactly once', async () => {

@@ -171,7 +171,7 @@ describe('handleWalletChallengeRequest: a challenge that is issued', () => {
     expect(Object.keys(result).sort()).toEqual(['kind', 'typedData'])
 
     expect(w.logs).toEqual([
-      { event: 'wallet_challenge_issued', clientKey: CLIENT_IP, identityHash: ME, chainId: SEPOLIA, giftId: GIFT_ID.toString() },
+      { event: 'wallet_challenge_issued', identityHash: ME, chainId: SEPOLIA, giftId: GIFT_ID.toString() },
     ])
     const logged = JSON.stringify(w.logs)
     expect(logged).not.toContain(TOKEN)
@@ -343,6 +343,20 @@ describe('handleWalletChallengeRequest: what a reply may carry', () => {
     const w = world({ blockedLimit: 'client' })
     const result = await run(w, request())
     expect(Object.keys(result).sort()).toEqual(['code', 'kind'])
+  })
+
+  it('never logs the client address, IPv4 or IPv6, while the rate limiter still counts on it', async () => {
+    for (const [ip, counted] of [
+      ['203.0.113.7', 'client ip:203.0.113.7'],
+      ['2001:db8::1', 'client ip:2001:db8::/64'],
+    ] as const) {
+      const w = world()
+      for (const input of [request(), request({ wallet: smartWallet })]) await run(w, input, IN, ip)
+      expect(w.logs.map((line) => line.code ?? line.event)).toEqual(['wallet_challenge_issued', 'proof_not_needed'])
+      const written = JSON.stringify(w.logs)
+      for (const leak of ['203.0.113', '2001:db8', 'clientKey']) expect(written, ip).not.toContain(leak)
+      expect(w.limits, ip).toContain(counted)
+    }
   })
 
   it('logs every request exactly once', async () => {

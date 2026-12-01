@@ -166,7 +166,8 @@ function BaseSentRow({ sent, reading, chainNow, vault, onChanged }: { sent: Sent
           ) : null}
           {link === null ? null : (
             // The whole link, key included: a gift page without its key can only say the key is missing. A plain anchor,
-            // because arriving at a gift page is a full page load, which is what gives it its script policy (C35).
+            // because a full page load gives the gift page a fresh nonce under the enforced policy, where a move inside
+            // the app would keep this page's report-only header (C35, V3-C98).
             <a className="sent-link" href={link}>
               See its page
             </a>
@@ -323,7 +324,8 @@ function BnbSentRow({ sent, readings, fromOldSite, onChanged }: { sent: SentGift
           ) : null}
           {link === null ? null : (
             // The whole link, key included: a gift page without its key can only say the key is missing. A plain anchor,
-            // because arriving at a gift page is a full page load, which is what gives it its script policy (C35).
+            // because a full page load gives the gift page a fresh nonce under the enforced policy, where a move inside
+            // the app would keep this page's report-only header (C35, V3-C98).
             <a className="sent-link" href={link}>
               See its page
             </a>

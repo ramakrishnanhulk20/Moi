@@ -237,7 +237,7 @@ describe('handleDeclineRequest', () => {
     expect(await run(w, input)).toEqual({ kind: 'relayed', hash: TX_HASH })
     expect(w.sent).toEqual([{ functionName: 'decline', args: [GIFT_ID, input.keySignature.toLowerCase()] }])
     expect(w.limits).toEqual([`ip:${CLIENT_IP}`])
-    expect(w.logs).toEqual([{ event: 'decline_relayed', clientKey: CLIENT_IP, chainId: SEPOLIA, giftId: '31', txHash: TX_HASH }])
+    expect(w.logs).toEqual([{ event: 'decline_relayed', chainId: SEPOLIA, giftId: '31', txHash: TX_HASH }])
     expect(w.redis.strings.has(LOCK_KEY)).toBe(false)
   })
 
@@ -370,6 +370,21 @@ describe('handleDeclineRequest', () => {
   it('a relayed decline comes back with only its own fields', async () => {
     const w = world()
     expect(Object.keys(await run(w, await declineRequest())).sort()).toEqual(['hash', 'kind'])
+  })
+
+  it('never logs the client address, IPv4 or IPv6, while the rate limiter still counts on it', async () => {
+    for (const [ip, counted] of [
+      ['203.0.113.7', 'ip:203.0.113.7'],
+      ['2001:db8::1', 'ip:2001:db8::/64'],
+    ] as const) {
+      const w = world()
+      const input = await declineRequest()
+      for (let i = 0; i < 2; i += 1) await run(w, input, ip)
+      expect(w.logs.map((l) => l.code ?? l.event)).toEqual(['decline_relayed', 'gift_not_open'])
+      const written = JSON.stringify(w.logs)
+      for (const leak of ['203.0.113', '2001:db8', 'clientKey']) expect(written, ip).not.toContain(leak)
+      expect(w.limits, ip).toContain(counted)
+    }
   })
 
   it('logs every request once and never the key signature', async () => {

@@ -58,7 +58,7 @@ describe('handleDeclineRequest', () => {
     expect(await run(w, input)).toEqual({ kind: 'relayed', hash: TX_HASH })
     expect(w.sent).toEqual([{ giftId: GIFT_ID, keySignature: input.keySignature.toLowerCase(), sender: GIFT_SENDER }])
     expect([w.limits, w.signInCalls]).toEqual([[`client ip:${CLIENT_IP}`], 0])
-    expect(logsOf(w)).toEqual([{ event: 'decline_relayed', clientKey: CLIENT_IP, chainId: BASE, vault: BASE_VAULT, giftId: '12', txHash: TX_HASH }])
+    expect(logsOf(w)).toEqual([{ event: 'decline_relayed', chainId: BASE, vault: BASE_VAULT, giftId: '12', txHash: TX_HASH }])
     expect(w.relayerLock).toBeUndefined()
   })
 
@@ -195,6 +195,25 @@ describe('handleDeclineRequest', () => {
   it('a relayed decline comes back with only its own fields', async () => {
     const w = world()
     expect(Object.keys(await run(w, await declineRequest(w))).sort()).toEqual(['hash', 'kind'])
+  })
+
+  it('never logs the client address, IPv4 or IPv6, while the rate limiter still counts on it', async () => {
+    // The fake's clientAddress reads IPv4 only, so the platform keys for each caller are given here, in the real form.
+    const KEYS: Readonly<Record<string, { address: string; aggregate?: string }>> = {
+      '203.0.113.7': { address: '203.0.113.7' },
+      '2001:db8::1': { address: '2001:db8::/64', aggregate: '2001:db8::/48' },
+    }
+    for (const [ip, keys] of Object.entries(KEYS)) {
+      const w = world()
+      const logs: DeclineLogLine[] = []
+      const deps: DeclineDeps = { ...sharedOf(w), clientAddress: () => keys, adapters: [adapterOf(w)], log: (line) => logs.push(line) }
+      const input = await declineRequest(w)
+      for (let i = 0; i < 2; i += 1) await handleDeclineRequest(deps, input, { clientIp: ip })
+      expect(logs.map((l) => l.code ?? l.event)).toEqual(['decline_relayed', 'gift_not_open'])
+      const written = JSON.stringify(logs)
+      for (const leak of ['203.0.113', '2001:db8', 'clientKey']) expect(written, ip).not.toContain(leak)
+      expect(w.limits, ip).toContain(`client ip:${keys.address}`)
+    }
   })
 
   it('logs every request once and never the key signature', async () => {

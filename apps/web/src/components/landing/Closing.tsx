@@ -19,7 +19,7 @@ export function Closing() {
             <path d="M1 6h13M9.5 1.5 14 6l-4.5 4.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
         </Link>
-        {/* A plain anchor: /open runs under the gift page policy (C35), which only a full page load applies. */}
+        {/* A plain anchor: every page runs one script policy, and a full page load gives /open a fresh nonce of its own (C35, V3-C98). */}
         <a className="btn btn-dark-line" href="/open">
           I have a link
         </a>

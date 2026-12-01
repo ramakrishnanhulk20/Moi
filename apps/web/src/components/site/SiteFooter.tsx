@@ -1,4 +1,4 @@
-/* eslint-disable @next/next/no-html-link-for-pages -- Plain anchors on purpose, as in SiteNav: the gift pages draw this footer, and each page needs its own full load for its script policy (C35). */
+/* eslint-disable @next/next/no-html-link-for-pages -- Plain anchors on purpose, as in SiteNav: every page runs one script policy, and a full page load gives each page a fresh nonce and its own header, report only on /send and /sent (C35, V3-C98). */
 import { VMark } from '@/components/gift/VMark.tsx'
 
 /** The foot of every page: where things are, and the plain words the product owes a visitor. */

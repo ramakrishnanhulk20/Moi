@@ -101,14 +101,16 @@ export type GateNetwork = Readonly<{
   relayer: Readonly<Pick<RelayerDeps, 'client' | 'walletClient' | 'store' | 'limits' | 'log'>>
 }>
 
-/** One line per request. Built only from parsed values and our own codes: never a token, email, key or signature. */
+/**
+ * One line per request. Built only from parsed values and our own codes: never a token, email, key or signature,
+ * and never the client address (V3-C51), which the rate limiter alone holds.
+ */
 export type GateLogLine = Readonly<{
   event: 'claim_refused' | 'claim_approved' | 'claim_relayed'
   code?: GateRefusal
   detail?: string
   /** What became of the person's slot: 'dropped', 'kept' or 'store_unavailable' after a refusal, 'claimed' or 'claim_not_marked' after a relay. */
   slot?: string
-  clientKey?: string
   identityHash?: string
   chainId?: number
   giftId?: string
@@ -239,8 +241,8 @@ type Trail = {
   onThrow: GateRefusal
   detail?: string
   slot?: string
+  /** This and aggregateKey are the rate limiter's keys for the platform-set client address: counted, never logged. */
   clientKey?: string
-  /** Counted, never logged: the client key already places the caller. */
   aggregateKey?: string
   identityHash?: string
   chainId?: number
@@ -627,7 +629,6 @@ function logLine(result: GateResult, trail: Trail): GateLogLine {
     code: result.kind === 'refused' ? result.code : undefined,
     detail: trail.detail,
     slot: trail.slot,
-    clientKey: trail.clientKey,
     identityHash: trail.identityHash,
     chainId: trail.chainId,
     giftId: trail.giftId,

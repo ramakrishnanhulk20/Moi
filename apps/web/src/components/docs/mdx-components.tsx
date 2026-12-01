@@ -3,7 +3,7 @@ import type { MDXComponents } from 'mdx/types'
 import type { ComponentProps } from 'react'
 import { Mermaid } from './Mermaid.tsx'
 
-// The gift pages and /open run under their own script policy (proxy.ts), which only a fresh page load brings.
+// Every page runs one script policy (proxy.ts), and a fresh page load gives the gift pages and /open a nonce of their own.
 // Fumadocs draws page links as in-app links, so a link to one of them is drawn as a plain anchor instead.
 const LOCKED_PAGE = /^\/(open(?:[?#]|$)|g\/)/
 

@@ -256,7 +256,7 @@ export function GiftPage({ chainId, giftId }: { chainId: GiftLinkChainId; giftId
           Moi is not on this chain yet.
         </h1>
         <p className="desk-text">This link names a chain where Moi has not opened. No gift can be waiting behind it.</p>
-        {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- A plain anchor on purpose: leaving a gift page is a full page load, so the next page does not keep this page's script policy (C35). */}
+        {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- A plain anchor on purpose: every page runs one script policy, and a full page load gives the next page a fresh nonce and its own header, report only on /send and /sent (C35, V3-C98). */}
         <a className="btn btn-line desk-action" href="/">
           Back to Moi
         </a>
@@ -322,7 +322,7 @@ export function GiftPage({ chainId, giftId }: { chainId: GiftLinkChainId; giftId
           {words.title}
         </h1>
         <p className="desk-text">{words.text}</p>
-        {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- A plain anchor on purpose: leaving a gift page is a full page load, so the next page does not keep this page's script policy (C35). */}
+        {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- A plain anchor on purpose: every page runs one script policy, and a full page load gives the next page a fresh nonce and its own header, report only on /send and /sent (C35, V3-C98). */}
         <a className="btn btn-line desk-action" href="/send">
           Send a gift of your own
         </a>
@@ -358,7 +358,7 @@ export function GiftPage({ chainId, giftId }: { chainId: GiftLinkChainId; giftId
           <p className="desk-alert" role="status">
             {KEY_WORDS[keyState]}
           </p>
-          {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- A plain anchor on purpose: leaving a gift page is a full page load, so the next page does not keep this page's script policy (C35). */}
+          {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- A plain anchor on purpose: every page runs one script policy, and a full page load gives the next page a fresh nonce and its own header, report only on /send and /sent (C35, V3-C98). */}
           <a className="btn btn-gold desk-action" href="/open">
             Paste your link
           </a>

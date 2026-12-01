@@ -21,12 +21,14 @@ export type WalletChallengeResult =
   | { kind: 'challenge'; typedData: WalletProofTypedData }
   | { kind: 'refused'; code: WalletChallengeRefusal }
 
-/** One line per request. Never the token, and never the nonce: it is the one thing the wallet must be shown. */
+/**
+ * One line per request. Never the token, never the nonce, which is the one thing the wallet must be shown, and
+ * never the client address (V3-C51).
+ */
 export type WalletChallengeLogLine = Readonly<{
   event: 'wallet_challenge_issued' | 'wallet_challenge_refused'
   code?: WalletChallengeRefusal
   detail?: string
-  clientKey?: string
   identityHash?: string
   chainId?: number
   giftId?: string
@@ -52,6 +54,7 @@ const requestSchema = z.strictObject({
 type Trail = {
   onThrow: WalletChallengeRefusal
   detail?: string
+  /** The rate limiter's key for the platform-set client address: counted, never logged. */
   clientKey?: string
   identityHash?: string
   chainId?: number
@@ -105,7 +108,6 @@ export async function handleWalletChallengeRequest(
     event: reply.kind === 'challenge' ? 'wallet_challenge_issued' : 'wallet_challenge_refused',
     ...(reply.kind === 'refused' ? { code: reply.code } : {}),
     ...(trail.detail === undefined ? {} : { detail: trail.detail }),
-    ...(trail.clientKey === undefined ? {} : { clientKey: trail.clientKey }),
     ...(trail.identityHash === undefined ? {} : { identityHash: trail.identityHash }),
     ...(trail.chainId === undefined ? {} : { chainId: trail.chainId }),
     ...(trail.giftId === undefined ? {} : { giftId: trail.giftId }),

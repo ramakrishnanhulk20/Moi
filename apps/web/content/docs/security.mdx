@@ -66,8 +66,8 @@ The key is what opens a gift, so it gets the most care.
 3. When the friend opens the link, the page checks that the key fits the gift before it shows anything.
 4. The page takes the key out of the address bar at once and keeps it in the tab's own storage. Sign-in code loads only after that, because Privy, the sign-in service, sends the page address to its own server when a Google sign-in starts.
 5. The tab's storage lets the key survive a Google sign-in redirect. It lives only as long as the tab, and it is erased after the gift is opened.
-6. Gift pages and the open page send no referrer, so no other site is told where the visitor came from. They cannot be placed in a frame on another site.
-7. Gift pages and the open page run under a script policy with a fresh one-time nonce for every request. Only Moi's own scripts run, plus Privy's sign-in and the chain nodes the page reads. A script Moi did not serve cannot read the key.
+6. Every page of the site sends no referrer, so no other site is told where the visitor came from, and no page of the site can be placed in a frame on another site.
+7. Every page of the site runs under a strict script policy: only scripts the site itself served for that one visit can run, so a script slipped into a page cannot read the gift links this browser keeps. On the send page and Your gifts the policy reports problems without blocking them until real wallet connections have been checked against it.
 
 Text from senders and from tokens shows as plain text. It is length-capped and labelled as theirs, links in it are not clickable, and it never appears in a page title or link preview. The sealed note on a gift to one friend is encrypted in the sender's browser, so only someone holding the link can read it. A drop's note is public.
 

@@ -18,12 +18,14 @@ export type WalletChallengeResult =
   | Readonly<{ kind: 'challenge'; typedData: WalletProofTypedData }>
   | Readonly<{ kind: 'refused'; code: WalletChallengeRefusal }>
 
-/** One line per request. Never the token, and never the nonce: it is the one thing the wallet must be shown. */
+/**
+ * One line per request. Never the token, never the nonce, which is the one thing the wallet must be shown, and
+ * never the client address (V3-C51).
+ */
 export type WalletChallengeLogLine = Readonly<{
   event: 'wallet_challenge_issued' | 'wallet_challenge_refused'
   code?: WalletChallengeRefusal
   detail?: string
-  clientKey?: string
   identityHash?: string
   chainId?: number
   vault?: Address
@@ -51,6 +53,7 @@ const HEX32 = /^0x[0-9a-f]{64}$/
 type Trail = {
   onThrow: WalletChallengeRefusal
   detail?: string
+  /** The rate limiter's key for the platform-set client address: counted, never logged. */
   clientKey?: string
   identityHash?: string
   chainId?: number
@@ -103,7 +106,6 @@ export async function handleWalletChallengeRequest(
     event: reply.kind === 'challenge' ? 'wallet_challenge_issued' : 'wallet_challenge_refused',
     code: reply.kind === 'refused' ? reply.code : undefined,
     detail: trail.detail,
-    clientKey: trail.clientKey,
     identityHash: trail.identityHash,
     chainId: trail.chainId,
     vault: trail.vault,

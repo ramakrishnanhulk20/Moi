@@ -19,12 +19,11 @@ export type DeclineRefusal =
 
 export type DeclineResult = Readonly<{ kind: 'relayed'; hash: Hash }> | Readonly<{ kind: 'refused'; code: DeclineRefusal }>
 
-/** One line per request. Parsed values and our own codes only: never the key signature. */
+/** One line per request. Parsed values and our own codes only: never the key signature or the client address (V3-C51). */
 export type DeclineLogLine = Readonly<{
   event: 'decline_refused' | 'decline_relayed'
   code?: DeclineRefusal
   detail?: string
-  clientKey?: string
   chainId?: number
   vault?: Address
   giftId?: string
@@ -49,8 +48,8 @@ const requestSchema = z.strictObject({
 type Trail = {
   onThrow: DeclineRefusal
   detail?: string
+  /** This and aggregateKey are the rate limiter's keys for the platform-set client address: counted, never logged. */
   clientKey?: string
-  /** Counted, never logged: the client key already places the caller. */
   aggregateKey?: string
   chainId?: number
   vault?: Address
@@ -167,7 +166,6 @@ function logLine(result: DeclineResult, trail: Trail): DeclineLogLine {
     event: result.kind === 'refused' ? 'decline_refused' : 'decline_relayed',
     code: result.kind === 'refused' ? result.code : undefined,
     detail: trail.detail,
-    clientKey: trail.clientKey,
     chainId: trail.chainId,
     vault: trail.vault,
     giftId: trail.giftId,

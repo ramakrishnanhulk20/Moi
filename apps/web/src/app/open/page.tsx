@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 }
 
 export default async function Open() {
-  // The page runs under the gift page policy (proxy.ts), whose nonce reaches only a page rendered per request.
+  // The page runs under the site's script policy (proxy.ts), whose nonce reaches only a page rendered per request.
   await connection()
   return (
     <PageShell>

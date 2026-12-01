@@ -661,7 +661,6 @@ describe('handleClaimRequest: claims that pass', () => {
       {
         event: 'claim_relayed',
         slot: 'claimed',
-        clientKey: CLIENT_IP,
         identityHash: ME,
         chainId: SEPOLIA,
         giftId: '12',
@@ -823,7 +822,7 @@ describe('handleClaimRequest: the order of the checks', () => {
     expect(await run(w, await claimRequest({ identityToken: UNKNOWN_TOKEN }), IN, ip(1))).toEqual(refusedWith('sign_in_required'))
     expect(w.limits).toEqual(['client ip:2001:db8:abcd:1::/64', 'clientAggregate net:2001:db8:abcd::/48'])
     expect(await run(w, await claimRequest(), IN, ip(2))).toEqual(refusedWith('rate_limited'))
-    expect(w.logs[1]).toMatchObject({ detail: 'client_address', clientKey: '2001:db8:abcd:2::/64' })
+    expect(w.logs[1]).toMatchObject({ code: 'rate_limited', detail: 'client_address' })
     expect(w.privyCalls).toBe(1)
   })
 
@@ -832,7 +831,7 @@ describe('handleClaimRequest: the order of the checks', () => {
     expect(await run(w, await claimRequest({ identityToken: UNKNOWN_TOKEN }), IN, '203.0.113.7')).toEqual(refusedWith('sign_in_required'))
     expect(w.limits).toEqual(['client ip:203.0.113.7', `clientIpv4Aggregate net:${CLIENT_NET}`])
     expect(await run(w, await claimRequest(), IN, '203.0.113.200')).toEqual(refusedWith('rate_limited'))
-    expect(w.logs[1]).toMatchObject({ detail: 'client_address', clientKey: '203.0.113.200' })
+    expect(w.logs[1]).toMatchObject({ code: 'rate_limited', detail: 'client_address' })
     expect((await run(w, await claimRequest({ path: 'wallet' }), IN, '203.0.114.7')).kind).toBe('approved')
     expect(w.privyCalls).toBe(2)
   })
@@ -950,7 +949,6 @@ describe('handleClaimRequest: the order of the checks', () => {
     expect(w.logs[0]).toEqual({
       event: 'claim_refused',
       code: 'bad_key_signature',
-      clientKey: CLIENT_IP,
       identityHash: ME,
       chainId: SEPOLIA,
       giftId: '12',
@@ -1318,7 +1316,7 @@ describe('handleClaimRequest: the store and the relayer', () => {
     })
     expect(result).toEqual(refusedWith('blocked_place'))
     expect(w.logs).toEqual([
-      { event: 'claim_refused', code: 'blocked_place', detail: 'unexpected_failure: TypeError', clientKey: CLIENT_IP, chainId: SEPOLIA, giftId: '12' },
+      { event: 'claim_refused', code: 'blocked_place', detail: 'unexpected_failure: TypeError', chainId: SEPOLIA, giftId: '12' },
     ])
   })
 })
@@ -1361,7 +1359,22 @@ describe('handleClaimRequest: what a reply may carry', () => {
 })
 
 describe('handleClaimRequest: the log', () => {
-  it('logs every request once, with its code, identity hash and client key, and never a token, email or signature', async () => {
+  it('never logs the client address, IPv4 or IPv6, while the rate limiter still counts on it', async () => {
+    for (const [ip, counted] of [
+      ['203.0.113.7', 'client ip:203.0.113.7'],
+      ['2001:db8::1', 'client ip:2001:db8::/64'],
+    ] as const) {
+      const w = world()
+      expect((await run(w, await claimRequest(), IN, ip)).kind).toBe('relayed')
+      expect(await run(w, await claimRequest({ keySignature: await signClaim(smartWallet, wrongKey) }), IN, ip)).toEqual(refusedWith('bad_key_signature'))
+      expect(w.logs.map((l) => l.event)).toEqual(['claim_relayed', 'claim_refused'])
+      const written = JSON.stringify(w.logs)
+      for (const leak of ['203.0.113', '2001:db8', 'clientKey']) expect(written, ip).not.toContain(leak)
+      expect(w.limits, ip).toContain(counted)
+    }
+  })
+
+  it('logs every request once, with its code and identity hash, and never a token, email, signature or client address', async () => {
     const w = world({ slots: 2 })
     const relayed = await claimRequest()
     const walletProof = await outsideProof(w, OTHER)
@@ -1394,7 +1407,7 @@ describe('handleClaimRequest: the log', () => {
     ]
     const written = JSON.stringify(w.logs).toLowerCase()
     for (const secret of secrets) expect(written).not.toContain(secret.toLowerCase())
-    expect(w.logs.filter((l) => l.event === 'claim_refused').every((l) => l.clientKey === CLIENT_IP)).toBe(true)
+    expect(written).not.toContain(CLIENT_IP)
     expect(results.map((r) => r.kind)).toEqual(['refused', 'relayed', 'refused', 'approved', 'refused', 'refused', 'refused', 'refused'])
     expect(w.logs[0]).toMatchObject({ code: 'bad_key_signature', identityHash: ME })
     expect(w.logs[2]).toMatchObject({ code: 'slot_taken', detail: 'claimed', identityHash: ME })
