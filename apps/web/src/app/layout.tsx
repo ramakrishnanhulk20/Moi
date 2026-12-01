@@ -1,4 +1,5 @@
 import type { Metadata } from 'next'
+import { connection } from 'next/server'
 import type { ReactNode } from 'react'
 import { mono, sans } from './fonts.ts'
 import './globals.css'
@@ -11,7 +12,10 @@ export const metadata: Metadata = {
   twitter: { card: 'summary_large_image', site: '@moi_gift' },
 }
 
-export default function RootLayout({ children }: { children: ReactNode }) {
+export default async function RootLayout({ children }: { children: ReactNode }) {
+  // Every page runs under the site policy (proxy.ts), whose nonce reaches only a page rendered per request. A page
+  // built ahead of time would carry scripts without it, and the browser would refuse every one.
+  await connection()
   return (
     <html lang="en" className={`${sans.variable} ${mono.variable}`}>
       <body>{children}</body>

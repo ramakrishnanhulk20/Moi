@@ -3,6 +3,7 @@ import path from 'node:path'
 import { parseEnv } from 'node:util'
 import { createMDX } from 'fumadocs-mdx/next'
 import type { NextConfig } from 'next'
+import { OUTSIDE_PROXY_SOURCE } from './src/lib/sitePolicy.ts'
 
 // The project keeps one .env at the repository root, two folders up, shared with the contract and server
 // scripts. Next reads .env files from its own folder only, and its loader ignores a second folder once it has
@@ -42,9 +43,14 @@ const config: NextConfig = {
           // C35: a gift page never tells another site where the visitor came from, and cannot be framed.
           { key: 'Referrer-Policy', value: 'no-referrer' },
           { key: 'X-Frame-Options', value: 'DENY' },
-          { key: 'Content-Security-Policy', value: "frame-ancestors 'none'" },
           { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },
         ],
+      },
+      {
+        // Every page gets the proxy's full policy, which holds frame-ancestors 'none' already. A second policy on
+        // the same response would apply too, so this one goes only where the proxy never runs.
+        source: OUTSIDE_PROXY_SOURCE,
+        headers: [{ key: 'Content-Security-Policy', value: "frame-ancestors 'none'" }],
       },
     ]
   },

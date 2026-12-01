@@ -34,10 +34,6 @@ export default async function Page({ params }: DocsParams) {
   )
 }
 
-export function generateStaticParams() {
-  return source.generateParams()
-}
-
 export async function generateMetadata({ params }: DocsParams): Promise<Metadata> {
   const { slug } = await params
   const page = source.getPage(slug)
