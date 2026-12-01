@@ -86,7 +86,7 @@ async function readCapped(request: Request): Promise<string | 'too_large' | 'not
 }
 
 type Fields = Readonly<Record<string, unknown>>
-type Violation = Readonly<{ directive: unknown; blocked: unknown; source: unknown; line: unknown; sample: unknown }>
+type Violation = Readonly<{ disposition: unknown; page: unknown; directive: unknown; blocked: unknown; source: unknown; line: unknown; sample: unknown }>
 
 function isFields(value: unknown): value is Fields {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -104,6 +104,8 @@ function violationsIn(format: Format, body: unknown): Violation[] | undefined {
     if (!isFields(report)) return undefined
     return [
       {
+        disposition: own(report, 'disposition'),
+        page: own(report, 'document-uri'),
         directive: own(report, 'effective-directive') ?? own(report, 'violated-directive'),
         blocked: own(report, 'blocked-uri'),
         source: own(report, 'source-file'),
@@ -118,6 +120,8 @@ function violationsIn(format: Format, body: unknown): Violation[] | undefined {
     if (!isFields(report)) return []
     return [
       {
+        disposition: own(report, 'disposition'),
+        page: own(report, 'documentURL'),
         directive: own(report, 'effectiveDirective'),
         blocked: own(report, 'blockedURL'),
         source: own(report, 'sourceFile'),
@@ -133,6 +137,39 @@ function violationsIn(format: Format, body: unknown): Violation[] | undefined {
 function directiveOf(value: unknown): string {
   const first = typeof value === 'string' ? value.trim().split(/\s+/)[0] : undefined
   return first !== undefined && /^[a-z][a-z-]{1,39}$/.test(first) ? first : 'unreadable'
+}
+
+// 'enforce' when the browser refused the load, 'report' when the page's policy only reports and the load went ahead.
+// Any other value is a made-up report's own word, so it is never logged as either.
+function dispositionOf(value: unknown): 'enforce' | 'report' | 'unreadable' {
+  return value === 'enforce' || value === 'report' ? value : 'unreadable'
+}
+
+type PageGroup = 'send' | 'sent' | 'gift' | 'open' | 'docs' | 'landing' | 'other'
+
+/**
+ * The kind of page a report came from, as one fixed word, so the log tells the report-only pages' violations from
+ * the enforced pages' without ever holding a page's path. The path comes from the standard URL parser, so
+ * "/send/../g/1" counts as a gift page as it does in the browser. /send and /sent match whole, as the proxy's
+ * report-only rule does. An address that is not http or https, or does not parse, or names no known page, is 'other'.
+ */
+function pageGroupOf(value: unknown): PageGroup {
+  if (typeof value !== 'string') return 'other'
+  let url: URL
+  try {
+    url = new URL(value)
+  } catch {
+    return 'other'
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return 'other'
+  const path = url.pathname
+  if (path === '/') return 'landing'
+  if (path === '/send') return 'send'
+  if (path === '/sent') return 'sent'
+  if (path === '/open') return 'open'
+  if (path.startsWith('/g/')) return 'gift'
+  if (path === '/docs' || path.startsWith('/docs/')) return 'docs'
+  return 'other'
 }
 
 /**
@@ -166,6 +203,8 @@ function sampleOf(value: unknown): string | undefined {
 function lineFor(violation: Violation): object {
   return {
     event: 'csp_violation',
+    disposition: dispositionOf(violation.disposition),
+    page: pageGroupOf(violation.page),
     directive: directiveOf(violation.directive),
     blockedOrigin: originOf(violation.blocked),
     sourceOrigin: originOf(violation.source),

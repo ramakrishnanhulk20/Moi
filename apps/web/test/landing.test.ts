@@ -1,16 +1,21 @@
-// Not covered here: how the sections look, their motion, or the live stock lists and prices behind them. These tests
-// pin what the landing page says about the vaults, drops, fees, take-backs and links, and the vaults it names.
+// Not covered here: how the sections look, their motion, or the live stock lists and prices behind them, the gift
+// on the stage and the proof line under the hero's buttons (both stood in for by nothing), or whether a browser
+// really loads /send in full. These tests pin what the landing page says about the vaults, drops, fees, take-backs
+// and links, the vaults it names, and that its ways into /send are plain anchors.
 import { readFileSync } from 'node:fs'
 import { parseGiftLink } from '@moi/escrow/link'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { getAddress } from 'viem'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Closing } from '../src/components/landing/Closing.tsx'
 import { Drops } from '../src/components/landing/Drops.tsx'
+import { Hero } from '../src/components/landing/Hero.tsx'
 import { HowItTravels, makeSampleLink } from '../src/components/landing/HowItTravels.tsx'
 import { Questions } from '../src/components/landing/Questions.tsx'
 import { Safeguards } from '../src/components/landing/Safeguards.tsx'
 import { BNB_NOT_SOLD_WORDS } from '../src/lib/bnbSendWords.ts'
+import { sendHref } from '../src/lib/chainChoice.ts'
 import { shareCount } from '../src/lib/giftFigures.ts'
 import type { StockChoice } from '../src/lib/stockFeed.ts'
 import { currentVaultOn } from '../src/lib/vaults.ts'
@@ -21,6 +26,13 @@ vi.mock('@/lib/bnbSendWords.ts', () => import('../src/lib/bnbSendWords.ts'))
 vi.mock('@/lib/chainChoice.ts', () => import('../src/lib/chainChoice.ts'))
 vi.mock('@/lib/giftFigures.ts', () => import('../src/lib/giftFigures.ts'))
 vi.mock('@/lib/vaults.ts', () => import('../src/lib/vaults.ts'))
+vi.mock('@/components/gift/GiftStage.tsx', () => ({ GiftStage: () => null }))
+vi.mock('../src/components/landing/HeroProof.tsx', () => ({ HeroProof: () => null }))
+// A Next Link and a plain anchor print the same markup, so a Link here marks its anchor to tell the two apart.
+vi.mock('next/link', async () => {
+  const { createElement: element } = await import('react')
+  return { default: (props: Record<string, unknown>) => element('a', { ...props, 'data-next-link': 'true' }) }
+})
 
 // The stock lists are read from the network, so the choice the cards read is held here and set by each test.
 const state = vi.hoisted(() => ({ choice: { feed: { state: 'loading' } } as Record<string, unknown>, keepers: null as unknown }))
@@ -253,5 +265,22 @@ describe('how a gift travels', () => {
     expect(read?.vault.address).toBe(vault)
     expect(read?.vault.chainId).toBe(chainId)
     expect(read?.vault.generation).toBe('v3')
+  })
+})
+
+describe('the ways into /send', () => {
+  // /send's policy only reports while wallets are watched. A move inside the tab would keep the landing page's
+  // enforced policy there, so each way in is a plain anchor and the browser loads /send in full (V3-C98).
+  it('are plain anchors, not Next links, in the hero and the closing, carrying the visitor’s pick', () => {
+    state.choice = { feed: { state: 'ready', stocks: [base] }, chain: 'base', stock: base, sample: base, amountUsd: 25 }
+    const href = sendHref({ chain: 'base', stock: base, amountUsd: 25 })
+    expect(href).toBe('/send?chain=base&stock=AAPL&amount=25')
+    const printed = href.replaceAll('&', '&amp;')
+    const hero = renderToStaticMarkup(createElement(Hero))
+    expect(hero).toContain(`<a class="btn btn-gold" href="${printed}">Send a stock`)
+    expect(hero).not.toContain('data-next-link')
+    const closing = renderToStaticMarkup(createElement(Closing))
+    expect(closing).toContain(`<a class="btn btn-dark" href="${printed}">Send them one`)
+    expect(closing).not.toContain('data-next-link')
   })
 })

@@ -1,8 +1,9 @@
 // Not covered here: a real browser posting a report, the live store and its limiter scripts (a stand-in limiter
 // answers instead, behind the real checkLimits), and Vercel's own address header beyond the one it is read from.
-// These tests hold the report route to its rules: the two report formats it reads, the 8 KB cap, the per-caller
-// limit on counters of its own, and that one log line per violation carries only the directive, two origins, a
-// line number and 40 characters of sample, never a page's path, query or fragment.
+// These tests hold the report route to its rules: the two report formats it reads, the 32 KB cap, the per-caller
+// limit on counters of its own, and that one log line per violation carries only whether it was blocked or only
+// reported, the page's group, the directive, two origins, a line number and 40 characters of sample, never a page's
+// path, query or fragment.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/server/http.ts', () => import('../src/server/http.ts'))
@@ -110,6 +111,8 @@ describe('POST /api/csp-report', () => {
     expect(logged()).toEqual([
       {
         event: 'csp_violation',
+        disposition: 'enforce',
+        page: 'gift',
         directive: 'script-src-elem',
         blockedOrigin: 'https://cca-lite.coinbase.com',
         sourceOrigin: 'https://moigift.site',
@@ -125,8 +128,8 @@ describe('POST /api/csp-report', () => {
     const response = await post(JSON.stringify(batch), 'application/reports+json')
     expect(response.status).toBe(204)
     expect(violations()).toEqual([
-      { event: 'csp_violation', directive: 'script-src-elem', blockedOrigin: 'inline', sourceOrigin: 'https://moigift.site', sourceLine: 3 },
-      { event: 'csp_violation', directive: 'connect-src', blockedOrigin: 'wss://relay.walletconnect.org' },
+      { event: 'csp_violation', disposition: 'report', page: 'gift', directive: 'script-src-elem', blockedOrigin: 'inline', sourceOrigin: 'https://moigift.site', sourceLine: 3 },
+      { event: 'csp_violation', disposition: 'report', page: 'gift', directive: 'connect-src', blockedOrigin: 'wss://relay.walletconnect.org' },
     ])
   })
 
@@ -143,6 +146,43 @@ describe('POST /api/csp-report', () => {
     ])
   })
 
+  it('says whether each violation was blocked or only reported, from the disposition each format carries', async () => {
+    await post(cspReport({ 'effective-directive': 'script-src-elem', 'blocked-uri': 'inline' }))
+    await post(cspReport({ 'effective-directive': 'script-src-elem', 'blocked-uri': 'inline', disposition: 'report' }))
+    await post(reportsJson([{ effectiveDirective: 'connect-src', disposition: 'enforce' }, { effectiveDirective: 'connect-src' }]), 'application/reports+json')
+    expect(violations().map((line) => line.disposition)).toEqual(['enforce', 'report', 'enforce', 'report'])
+  })
+
+  it('logs a missing or made-up disposition as unreadable, never as blocked or reported', async () => {
+    await post(cspReport({ 'effective-directive': 'img-src', disposition: undefined }))
+    await post(reportsJson([{ effectiveDirective: 'img-src', disposition: 'Enforce' }, { effectiveDirective: 'img-src', disposition: ['report'] }, { effectiveDirective: 'img-src', disposition: 'report\n' }]), 'application/reports+json')
+    expect(violations().map((line) => line.disposition)).toEqual(['unreadable', 'unreadable', 'unreadable', 'unreadable'])
+  })
+
+  it("names the page a violation came from by its group only, worked out from the report's own page address", async () => {
+    const pages = [
+      ['https://moigift.site/send?chain=base&stock=PATHSECRET', 'send'],
+      ['https://moigift.site/sent', 'sent'],
+      [GIFT_URL, 'gift'],
+      ['https://moigift.site/open#FRAGMENTSECRET', 'open'],
+      ['https://moigift.site/docs', 'docs'],
+      ['https://moigift.site/docs/security', 'docs'],
+      ['https://moigift.site/', 'landing'],
+      ['https://moigift.site/proof', 'other'],
+      ['https://moigift.site/sendPATHSECRET', 'other'],
+      ['https://moigift.site/docsPATHSECRET', 'other'],
+    ] as const
+    await post(reportsJson(pages.map(([documentURL]) => ({ effectiveDirective: 'script-src-elem', documentURL }))), 'application/reports+json')
+    await post(cspReport({ 'effective-directive': 'script-src-elem', 'document-uri': 'https://moigift.site/sent?QUERYSECRET' }))
+    await post(cspReport({ 'effective-directive': 'script-src-elem', 'document-uri': 'not a page PATHSECRET' }))
+    await post(cspReport({ 'effective-directive': 'script-src-elem', 'document-uri': 42 }))
+    await post(cspReport({ 'effective-directive': 'script-src-elem', 'document-uri': 'https://moigift.site/send/../g/base/PATHSECRET' }))
+    expect(violations().map((line) => line.page)).toEqual([...pages.map(([, page]) => page), 'sent', 'other', 'other', 'gift'])
+    const text = lines.join('\n')
+    for (const leak of LEAKS) expect(text, leak).not.toContain(leak)
+    expect(text).not.toContain('chain=base')
+  })
+
   it('keeps the first 40 characters of a sample and writes anything unprintable as a question mark', async () => {
     await post(cspReport({ 'effective-directive': 'script-src-elem', 'blocked-uri': 'inline', 'script-sample': `a‮b\nc${'d'.repeat(60)}` }))
     const [line] = violations()
@@ -151,7 +191,7 @@ describe('POST /api/csp-report', () => {
 
   it('logs an unreadable directive or address as unreadable, never as sent', async () => {
     await post(cspReport({ 'effective-directive': 'script-src<img src=x>', 'blocked-uri': 'https://exa mple.com/PATHSECRET', 'source-file': 42, 'line-number': -1 }))
-    expect(violations()).toEqual([{ event: 'csp_violation', directive: 'unreadable', blockedOrigin: 'unreadable' }])
+    expect(violations()).toEqual([{ event: 'csp_violation', disposition: 'enforce', page: 'gift', directive: 'unreadable', blockedOrigin: 'unreadable' }])
   })
 
   it('refuses any other content type before reading the body', async () => {
@@ -163,7 +203,7 @@ describe('POST /api/csp-report', () => {
     expect(limits.identifiers).toEqual([])
   })
 
-  it('refuses a body over 8 KB, by its declared length or as it streams in', async () => {
+  it('refuses a body over 32 KB, by its declared length or as it streams in', async () => {
     const big = cspReport({ 'effective-directive': 'script-src', 'script-sample': 'x'.repeat(32_768) })
     expect((await post(big)).status).toBe(413)
     expect((await post('{}', 'application/csp-report', { 'content-length': '33000' })).status).toBe(413)

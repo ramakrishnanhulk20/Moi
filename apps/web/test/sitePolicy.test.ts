@@ -1,15 +1,26 @@
 // Not covered here: whether a browser enforces the policy, whether Next stamps the nonce on every script of a
 // production page, whether Privy and the wallets work under it, or whether a browser posts its reports to the
 // report route. Those need a real browser against a production build. These tests prove the policy text, which
-// paths the proxy covers (with Next's own matcher code), which pages only report, and that the proxy hands Next
-// the same nonce it puts in the header.
+// paths the proxy covers (with Next's own matcher code), which pages only report, that the proxy hands Next the
+// same nonce it puts in the header, and that the docs' in-page links load those pages in full (Fumadocs' own link
+// is stood in for by a marked anchor).
 import { modifyRouteRegex } from 'next/dist/lib/redirect-status'
 import { getPathMatch } from 'next/dist/shared/lib/router/utils/path-match'
 import { unstable_doesMiddlewareMatch } from 'next/experimental/testing/server'
 import { NextRequest } from 'next/server'
-import { describe, expect, it } from 'vitest'
+import { createElement, type ComponentType } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it, vi } from 'vitest'
+import { getMDXComponents } from '../src/components/docs/mdx-components.tsx'
 import { config, proxy } from '../src/proxy.ts'
 import { OUTSIDE_PROXY_SOURCE, REPORTING_ENDPOINTS, SITE_MATCHER, policyHeaderName, sitePolicy } from '../src/lib/sitePolicy.ts'
+
+// Fumadocs' link and a plain anchor print the same markup, so its link here marks its anchor to tell the two apart.
+vi.mock('fumadocs-ui/mdx', async () => {
+  const { createElement: element } = await import('react')
+  return { default: { a: (props: Record<string, unknown>) => element('a', { ...props, 'data-fumadocs-link': 'true' }) } }
+})
+vi.mock('../src/components/docs/Mermaid.tsx', () => ({ Mermaid: () => null }))
 
 const NONCE = 'q0f3XJ9t6m2sVb8kR1yZ4w=='
 // What the proxy makes: 16 random bytes in base64.
@@ -99,8 +110,16 @@ describe('SITE_MATCHER', () => {
   })
 
   it('leaves the API, the built files, the docs search index and the site images alone', () => {
-    for (const url of ['/api/base/stocks', '/api/csp-report', '/_next/static/x.js', '/_next/image', '/docs-search', '/icon.svg', '/favicon.ico', '/opengraph-image.png', '/twitter-image.png']) {
+    for (const url of ['/api', '/api/x', '/api/base/stocks', '/api/csp-report', '/_next/static/x.js', '/_next/image', '/docs-search', '/icon.svg', '/favicon.ico', '/opengraph-image.png', '/twitter-image.png']) {
       expect(covers(url), url).toBe(false)
+    }
+  })
+
+  // Any address can come back as an HTML page, even a 404, so a skip that is only a prefix would serve that page
+  // with no policy. Each skip is the API folder, a built-files folder or one whole file address.
+  it('covers an address that only starts like a skipped one', () => {
+    for (const url of ['/apifoo', '/api-docs', '/docs-searchx', '/docs-search/x', '/favicon.icox', '/faviconxico', '/icon.svgx', '/iconxsvg', '/opengraph-image.pngx', '/twitter-image.pngx', '/_next/imagex', '/_next/staticx']) {
+      expect(covers(url), url).toBe(true)
     }
   })
 
@@ -116,12 +135,13 @@ describe('SITE_MATCHER', () => {
   it("leaves to next.config.ts's frame-ancestors header exactly the paths it does not cover, so no response has two", () => {
     // How Next's server matches a next.config.ts header source (server/lib/router-utils/filesystem.js).
     const configCovers = getPathMatch(OUTSIDE_PROXY_SOURCE, { strict: true, removeUnnamedParams: true, regexModifier: (regex) => modifyRouteRegex(regex) })
-    const paths = ['/', '/send', '/sent', '/proof', '/break', '/docs', '/docs/security', '/docs/api', '/g/base/1', '/open', '/nope', '/api', '/api/base/stocks', '/api/csp-report', '/_next/static/x.js', '/_next/image', '/docs-search', '/icon.svg', '/favicon.ico', '/opengraph-image.png', '/twitter-image.png']
+    const paths = ['/', '/send', '/sent', '/proof', '/break', '/docs', '/docs/security', '/docs/api', '/g/base/1', '/open', '/nope', '/api', '/api/x', '/api/base/stocks', '/api/csp-report', '/_next/static/x.js', '/_next/image', '/docs-search', '/icon.svg', '/favicon.ico', '/opengraph-image.png', '/twitter-image.png', '/apifoo', '/api-docs', '/docs-searchx', '/docs-search/x', '/favicon.icox', '/faviconxico', '/icon.svgx', '/iconxsvg', '/opengraph-image.pngx', '/twitter-image.pngx', '/_next/imagex', '/_next/staticx']
     for (const path of paths) {
       expect([covers(path), configCovers(path) !== false].filter(Boolean), path).toHaveLength(1)
     }
     expect(configCovers('/api/base/stocks')).not.toBe(false)
     expect(configCovers('/send')).toBe(false)
+    expect(configCovers('/apifoo')).toBe(false)
   })
 })
 
@@ -162,5 +182,24 @@ describe('Report-Only on the wallet pages', () => {
     expect(response.headers.get('x-middleware-request-content-security-policy')).toBe(policy)
     expect(response.headers.get('x-middleware-override-headers')?.split(',')).not.toContain('content-security-policy-report-only')
     expect(response.headers.get('x-middleware-request-x-nonce')).toBe(nonceIn(policy))
+  })
+})
+
+describe("the docs' in-page links", () => {
+  // A docs page enforces the policy, and a move inside the tab would carry it onto /send or /sent, so a link there
+  // loads the page in full (V3-C98), as a link to /open or a gift page does for a nonce of its own.
+  const DocsLink = getMDXComponents().a as ComponentType<{ href: string }>
+  const draw = (href: string) => renderToStaticMarkup(createElement(DocsLink, { href }, 'x'))
+
+  it('draws a link to /send, /sent, /open or a gift page as a plain anchor', () => {
+    for (const href of ['/send', '/send?chain=base', '/sent', '/sent#top', '/open', '/g/base/1']) {
+      expect(draw(href), href).toBe(`<a href="${href}">x</a>`)
+    }
+  })
+
+  it("leaves every other link to Fumadocs' own, a page that only starts the same way included", () => {
+    for (const href of ['/proof', '/docs/send-a-gift', '/sending', '/sentx', '/opened']) {
+      expect(draw(href), href).toBe(`<a href="${href}" data-fumadocs-link="true">x</a>`)
+    }
   })
 })

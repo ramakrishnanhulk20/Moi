@@ -5,13 +5,16 @@
 
 /**
  * The paths the proxy covers: every page, and nothing it never serves as a page: the API, built files, the site's
- * images and the docs search index. The router's prefetch requests are skipped too, as Next's CSP guide does: they
- * fetch data for a later move, never a page a browser runs. proxy.ts repeats this as a literal, because Next reads
- * the matcher from the file's text, and a test holds the two equal.
+ * images and the docs search index. Each skip is whole: the api folder (api, then a slash or the end), the built
+ * files folder, or one exact file address, because any other address can come back as an HTML page, a 404
+ * included, and a skip that only matched the start would serve that page with no policy (V3-C98). The router's
+ * prefetch requests are skipped too, as Next's CSP guide does: they fetch data for a later move, never a page a
+ * browser runs. proxy.ts repeats this as a literal, because Next reads the matcher from the file's text, and a test
+ * holds the two equal.
  */
 export const SITE_MATCHER = [
   {
-    source: '/((?!api|_next/static|_next/image|favicon.ico|icon.svg|opengraph-image.png|twitter-image.png|docs-search).*)',
+    source: '/((?!api(?:/|$)|_next/static/|_next/image$|(?:favicon\\.ico|icon\\.svg|opengraph-image\\.png|twitter-image\\.png|docs-search)$).*)',
     missing: [
       { type: 'header', key: 'next-router-prefetch' },
       { type: 'header', key: 'purpose', value: 'prefetch' },
@@ -20,7 +23,7 @@ export const SITE_MATCHER = [
 ] as const
 
 /**
- * The paths SITE_MATCHER leaves out, as a next.config.ts header source: the same prefixes, made from its text, so
+ * The paths SITE_MATCHER leaves out, as a next.config.ts header source: the same skips, made from its text, so
  * the two can never drift. Only these get next.config.ts's own frame-ancestors policy, so no response carries two.
  */
 export const OUTSIDE_PROXY_SOURCE = SITE_MATCHER[0].source.replace('/((?!', '/((?:')

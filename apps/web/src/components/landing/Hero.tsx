@@ -1,6 +1,5 @@
 'use client'
 
-import Link from 'next/link'
 import type { CSSProperties } from 'react'
 import { GiftStage } from '@/components/gift/GiftStage.tsx'
 import { VMark } from '@/components/gift/VMark.tsx'
@@ -46,12 +45,13 @@ export function Hero() {
           theirs. No wallet to set up, and Moi pays the network fee.
         </p>
         <div className="hero-actions rise" style={turn(4)}>
-          <Link className="btn btn-gold" href={sendHref({ chain, stock, amountUsd })}>
+          {/* A plain anchor: /send's policy only reports while wallets are watched, and only a full page load gives it that policy instead of this page's enforced one (V3-C98). */}
+          <a className="btn btn-gold" href={sendHref({ chain, stock, amountUsd })}>
             Send a stock
             <svg className="btn-arrow" viewBox="0 0 16 12" width="16" height="12" fill="none" aria-hidden="true" focusable="false">
               <path d="M1 6h13M9.5 1.5 14 6l-4.5 4.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
-          </Link>
+          </a>
           {/* A plain anchor: every page runs one script policy, and a full page load gives /open a fresh nonce of its own (C35, V3-C98). */}
           <a className="btn btn-line" href="/open">
             I have a link
