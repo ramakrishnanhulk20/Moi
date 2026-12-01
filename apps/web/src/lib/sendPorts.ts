@@ -1,7 +1,7 @@
 import { giftLink, type GiftRoute } from '@moi/base/link'
 import { getAddress, type Address, type Hex } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
-import { chainTime, vaultFor } from './giftRead.ts'
+import { chainTime, latestBlock, vaultFor } from './giftRead.ts'
 import { findGiftByKey, giftIdFromLogs, readBackGift, readNextGiftId, readTokenBalance, revertName, waitMined } from './sendChain.ts'
 import type { GiftIntent } from './sendCheck.ts'
 import type { RecoveryIO } from './sendRecovery.ts'
@@ -29,14 +29,14 @@ export function livePorts(wallet: SendWalletPort, chainId: number, intent: GiftI
   }
 }
 
-/** What settling a saved key needs: the vault to ask, the chain's clock, and the browser's lists. */
+/** What settling a saved key needs: the vault to ask, the chain's latest block, and the browser's lists. */
 export const liveRecovery: RecoveryIO = {
-  find: async (making) => {
+  find: async (making, blockNumber) => {
     const vault = vaultFor(making.chainId)
     if (vault === undefined) return 'unreadable'
-    return findGiftByKey(making.chainId, vault, privateKeyToAccount(making.claimKey).address, getAddress(making.sender), BigInt(making.firstId))
+    return findGiftByKey(making.chainId, vault, privateKeyToAccount(making.claimKey).address, getAddress(making.sender), BigInt(making.firstId), blockNumber)
   },
-  now: chainTime,
+  now: (chainId) => latestBlock(chainId),
   finish: finishMaking,
   drop: (claimKey) => void dropMaking(claimKey),
 }

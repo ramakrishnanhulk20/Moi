@@ -226,6 +226,29 @@ export async function checkBeforeWallet(read: (request: DryRunRequest) => Promis
   return { go: false, words: explain(answer.revertData) }
 }
 
+/** How long the check before the wallet may take, in milliseconds. A read slower than this lets the wallet open. */
+export const CHECK_BEFORE_WALLET_MS = 6_000
+
+/**
+ * `check`'s answer, or a go when it has not answered within `ms` or it rejects. As with a failed read, a slow reader
+ * must never hold up a sender's own way back, and the wallet checks the call again itself. Never rejects.
+ */
+export function boundedCheck(check: Promise<BeforeWallet>, ms: number = CHECK_BEFORE_WALLET_MS): Promise<BeforeWallet> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve({ go: true }), ms)
+    check.then(
+      (answer) => {
+        clearTimeout(timer)
+        resolve(answer)
+      },
+      () => {
+        clearTimeout(timer)
+        resolve({ go: true })
+      },
+    )
+  })
+}
+
 /**
  * The name of the vault's own error in `revertData`, read with the ABI of the vault a take-back goes to: the version 3
  * vault's on that chain when `v3`, the first vault's otherwise. Undefined when the data is none of that vault's errors.

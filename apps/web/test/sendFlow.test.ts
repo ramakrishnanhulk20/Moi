@@ -526,18 +526,23 @@ describe('the progress list', () => {
 })
 
 describe('settleMaking', () => {
+  const BLOCK = 31_337n
   const io = (found: Awaited<ReturnType<RecoveryIO['find']>>, clock: bigint | 'silent' = NOW, finishes = true) => {
     const log: string[] = []
+    const readAt: bigint[] = []
     const ports: RecoveryIO = {
-      find: async () => found,
-      now: async () => (clock === 'silent' ? undefined : clock),
+      find: async (_, blockNumber) => {
+        readAt.push(blockNumber)
+        return found
+      },
+      now: async () => (clock === 'silent' ? undefined : { number: BLOCK, timestamp: clock }),
       finish: (_, giftId) => {
         log.push(`finish:${giftId}`)
         return finishes
       },
       drop: () => void log.push('drop'),
     }
-    return { ports, log }
+    return { ports, log, readAt }
   }
 
   it('lists a gift the chain has, and lets its key go only through the list', async () => {
@@ -549,21 +554,31 @@ describe('settleMaking', () => {
     expect(full.log).toEqual(['finish:44'])
   })
 
-  it('changes nothing when the chain does not answer', async () => {
+  it('changes nothing when the chain does not answer, and reads no key without a block to read it at', async () => {
     const silent = io('unreadable')
     expect((await settleMaking(making({ stage: 'started', madeAt: 1 }), silent.ports)).kind).toBe('unreadable')
     const noClock = io('unused', 'silent')
     expect((await settleMaking(making({ stage: 'started', madeAt: 1 }), noClock.ports)).kind).toBe('unreadable')
-    expect([...silent.log, ...noClock.log]).toEqual([])
+    expect(noClock.readAt).toEqual([])
+    const notABlock = io('unused')
+    const odd: RecoveryIO = { ...notABlock.ports, now: async () => ({ number: 7 as unknown as bigint, timestamp: NOW + 10_000n }) }
+    expect((await settleMaking(making({ stage: 'started', madeAt: 1 }), odd)).kind).toBe('unreadable')
+    expect([...silent.log, ...noClock.log, ...notABlock.log]).toEqual([])
   })
 
-  it('believes a stopped run only once the key has stayed unused for the whole wait', async () => {
+  it('believes a stopped run only once the key has stayed unused for the whole wait and five minutes more', async () => {
+    const stopped = making({ stage: 'started', stoppedAt: Number(NOW) })
     const early = io('unused', NOW + BigInt(STOPPED_WAIT) - 1n)
-    expect(await settleMaking(making({ stage: 'started', stoppedAt: Number(NOW) }), early.ports)).toEqual({ kind: 'quiet' })
-    expect(early.log).toEqual([])
-    const late = io('unused', NOW + BigInt(STOPPED_WAIT))
-    expect(await settleMaking(making({ stage: 'started', stoppedAt: Number(NOW) }), late.ports)).toEqual({ kind: 'gone' })
+    expect(await settleMaking(stopped, early.ports)).toEqual({ kind: 'quiet' })
+    const justPast = io('unused', NOW + BigInt(STOPPED_WAIT) + 1n)
+    expect(await settleMaking(stopped, justPast.ports)).toEqual({ kind: 'quiet' })
+    const atMargin = io('unused', NOW + BigInt(STOPPED_WAIT) + 300n)
+    expect(await settleMaking(stopped, atMargin.ports)).toEqual({ kind: 'quiet' })
+    expect([...early.log, ...justPast.log, ...atMargin.log]).toEqual([])
+    const late = io('unused', NOW + BigInt(STOPPED_WAIT) + 301n)
+    expect(await settleMaking(stopped, late.ports)).toEqual({ kind: 'gone' })
     expect(late.log).toEqual(['drop'])
+    expect(late.readAt).toEqual([BLOCK])
   })
 
   it('never lets go of a key whose stock was bought, and says when its time has run short', async () => {
@@ -574,13 +589,16 @@ describe('settleMaking', () => {
     expect([...room.log, ...late.log]).toEqual([])
   })
 
-  it('waits on a batch that could still land, and lets the key go once it cannot', async () => {
+  it('waits on a batch that could still land, and lets the key go five minutes after it cannot', async () => {
     const soon = io('unused', NOW + BigInt(BATCH_WINDOW) - 1n)
     expect((await settleMaking(making({ stage: 'started' }), soon.ports)).kind).toBe('in_flight')
-    expect(soon.log).toEqual([])
-    const past = io('unused', NOW + BigInt(BATCH_WINDOW))
+    const justPast = io('unused', NOW + BigInt(BATCH_WINDOW) + 1n)
+    expect((await settleMaking(making({ stage: 'started' }), justPast.ports)).kind).toBe('in_flight')
+    expect([...soon.log, ...justPast.log]).toEqual([])
+    const past = io('unused', NOW + BigInt(BATCH_WINDOW) + 301n)
     expect(await settleMaking(making({ stage: 'started' }), past.ports)).toEqual({ kind: 'gone' })
     expect(past.log).toEqual(['drop'])
+    expect(past.readAt).toEqual([BLOCK])
   })
 })
 

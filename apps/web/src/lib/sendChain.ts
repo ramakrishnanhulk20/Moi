@@ -37,23 +37,24 @@ const isOurs = (gift: Gift, keyAddress: Address, sender: Address) =>
  * Looks for the gift a key made. The vault itself says whether the key was ever used; if it was, the gifts from
  * `firstId` on are read, newest first, until the one with this key and this sender turns up. 'unused' means no
  * gift exists for the key. 'unreadable' means the chain did not answer, or the key was used and the gift was
- * not among the ones read: the caller must not treat either as "no gift".
+ * not among the ones read: the caller must not treat either as "no gift". With `blockNumber` every read is made at
+ * that block, and a node that has not reached it answers 'unreadable'; without it they read the latest block.
  */
-export async function findGiftByKey(chainId: number, vault: Address, keyAddress: Address, sender: Address, firstId: bigint): Promise<FoundGift | 'unused' | 'unreadable'> {
+export async function findGiftByKey(chainId: number, vault: Address, keyAddress: Address, sender: Address, firstId: bigint, blockNumber?: bigint): Promise<FoundGift | 'unused' | 'unreadable'> {
   const client = readerFor(chainId)
   if (client === undefined) return 'unreadable'
   try {
     const about = { address: vault, abi: giftVaultAbi } as const
     const [used, next] = await Promise.all([
-      client.readContract({ ...about, functionName: 'claimKeyUsed', args: [keyAddress] }),
-      client.readContract({ ...about, functionName: 'nextGiftId' }),
+      client.readContract({ ...about, functionName: 'claimKeyUsed', args: [keyAddress], blockNumber }),
+      client.readContract({ ...about, functionName: 'nextGiftId', blockNumber }),
     ])
     if (!used) return 'unused'
     const lowest = firstId < 1n ? 1n : firstId
     for (let top = next - 1n, read = 0n; top >= lowest && read < WALK_MOST; top -= WALK_PAGE, read += WALK_PAGE) {
       const ids: bigint[] = []
       for (let id = top; id >= lowest && id > top - WALK_PAGE; id -= 1n) ids.push(id)
-      const gifts = await client.multicall({ allowFailure: true, contracts: ids.map((id) => ({ ...about, functionName: 'getGift', args: [id] }) as const) })
+      const gifts = await client.multicall({ allowFailure: true, blockNumber, contracts: ids.map((id) => ({ ...about, functionName: 'getGift', args: [id] }) as const) })
       for (const [index, reply] of gifts.entries()) {
         const giftId = ids[index]
         if (giftId !== undefined && reply.status === 'success' && isOurs(reply.result as Gift, keyAddress, sender)) return { giftId, gift: reply.result as Gift }

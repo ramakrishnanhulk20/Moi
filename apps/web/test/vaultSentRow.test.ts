@@ -3,8 +3,8 @@
 // own with a stand-in server and a stand-in receipt. A few rows are tapped through their own buttons with the row's
 // hooks held by this file instead of React, so what React does between renders is not covered either. These tests
 // prove which way back each kind of gift offers, what the row says before the tap about who pays, that the sending
-// wallet's own way stays reachable after Moi turns a hand-back down or goes quiet, that a take-back counts only on
-// the vault's own event, and that every row, old or new, names its gift in visible text.
+// wallet's own way stays reachable after Moi turns a hand-back down, goes quiet, or sends one the page cannot see land,
+// that a take-back counts only on the vault's own event, and that every row, old or new, names its gift in visible text.
 import { b20GiftVaultAbi } from '@moi/base/escrow/abi'
 import { bStockGiftVaultAbi } from '@moi/bnb/escrow/abi'
 import { createElement, isValidElement, type ReactElement, type ReactNode } from 'react'
@@ -462,14 +462,36 @@ describe('when Moi does not hand a gift back, the sending wallet still can', () 
     expect(row.wallet()).toEqual({ call: takeBackCall(56, BNB_V3, 41n), must: SENDER })
   })
 
-  it('says only that it is not confirmed yet when Moi sent the hand-back and the page could not see it land', async () => {
+  it('keeps the not-confirmed words when Moi sent the hand-back and the page could not see it land, and offers the sending wallet under them', async () => {
     vi.mocked(requestVaultDecline).mockResolvedValueOnce({ kind: 'relayed', hash: TX })
     vi.mocked(confirmVaultDecline).mockResolvedValueOnce({ kind: 'not_seen' })
-    const html = (await askMoi(8453)).html()
-    expect(html).toContain('Sent, but not confirmed yet. Reload in a minute.')
-    expect(html).not.toContain(`>${TAKE_BACK_WORDS.decline.offer}</button>`)
-    expect(html).not.toContain('Your wallet opens')
-    expect(html).not.toContain(FELL_BACK)
+    const onChanged = vi.fn()
+    const row = await askMoi(8453, onChanged)
+    const html = row.html()
+    const unseen = 'Sent, but not confirmed yet. Reload in a minute.'
+    const offer = `>${TAKE_BACK_WORDS.decline.offer}</button>`
+    expect(html).toContain(unseen)
+    expect(html).toContain(FELL_BACK)
+    expect(html).toContain(offer)
+    expect(html).toContain('Your wallet opens and pays a small ETH fee.')
+    expect(html).not.toContain('Moi pays the fee')
+    expect(html).not.toContain(asHtml(VAULT_SENT_WORDS.notSponsored))
+    expect(alertsIn(html)).toEqual([])
+    expect(html.indexOf(unseen)).toBeLessThan(html.indexOf(FELL_BACK))
+    expect(html.indexOf(FELL_BACK)).toBeLessThan(html.indexOf(offer))
+    expect(onChanged).toHaveBeenCalledTimes(1)
+
+    // The wallet part runs the call unsent before any wallet opens, so a hand-back that did land meanwhile stops there
+    // on GiftNotOpen (sentWallet.test.ts).
+    await row.tap(TAKE_BACK_WORDS.decline.offer)
+    expect(row.html()).toContain(unseen)
+    await row.tap(TAKE_BACK_WORDS.decline.yes)
+    expect(row.wallet()).toEqual({ call: takeBackCall(8453, BASE_V3, 41n), must: SENDER })
+
+    // Once a read shows the hand-back landed, the row offers nothing and the words go with the offer.
+    row.reread(snapshot('Declined'))
+    expect(row.html()).not.toContain(unseen)
+    expect(row.html()).not.toContain(offer)
   })
 
   it('still says Moi does not cover a gift this small, and offers the sending wallet, on gas_not_sponsored', async () => {

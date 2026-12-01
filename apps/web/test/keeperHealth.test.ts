@@ -4,7 +4,8 @@
 // keeper part answers as a test sets it. This file proves what /api/keeper-health answers for no value, a fresh value,
 // a value 48 hours and one second old and a store that fails; that each keeper route records its chain's run only when
 // every part ran and finished, without a store failure changing its own answer; and that the browser helper reads the route once
-// per page load, believes only an answer in its shape, and never promises anything in a server render. What each page
+// per tab and again on focus at most once a minute, retries a failed read, judges the answer's age at each render, believes
+// only an answer in its shape, and never promises anything in a server render. What each page
 // line says is in landing.test.ts, giftDeadEnds.test.ts, vaultGiftPage.test.ts, vaultSent.test.ts and vaultSentRow.test.ts.
 import { currentVault } from '@moi/escrow/registry'
 import type { Store, StoreRedis } from '@moi/base/store'
@@ -57,6 +58,19 @@ vi.mock('@/server/escrow/baseAlarm.ts', () => ({ runBaseAlarm: async () => state
 vi.mock('../src/server/escrow/purchaseAlarm.ts', async (importOriginal) => ({ ...(await importOriginal<object>()), runPurchaseAlarm: async () => state.bnbAlarm }))
 // The health route builds its own store from the settings; here that store is the stand-in a test sets.
 vi.mock('@moi/base/store', async (importOriginal) => ({ ...(await importOriginal<object>()), makeStore: () => state.healthStore }))
+
+// A test that sets `tab.open` runs the browser hook as a tab would: the first call subscribes, as a line does when it
+// first shows, and every call reads the tab's own answer. Otherwise the hook is React's own.
+const tab = vi.hoisted(() => ({ open: false, stop: null as (() => void) | null }))
+vi.mock('react', async (importOriginal) => {
+  const real = await importOriginal<typeof import('react')>()
+  const useSyncExternalStore = <T,>(subscribe: (onChange: () => void) => () => void, getSnapshot: () => T, getServerSnapshot?: () => T): T => {
+    if (!tab.open) return real.useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot)
+    tab.stop ??= subscribe(() => undefined)
+    return getSnapshot()
+  }
+  return { ...real, useSyncExternalStore }
+})
 
 const baseKeeper = await import('../src/app/api/base/keeper/route.ts')
 const bnbKeeper = await import('../src/app/api/bnb/keeper/route.ts')
@@ -532,6 +546,84 @@ describe('the browser helper', () => {
     redis.failGet = true
     const down = parseKeeperHealth(JSON.parse(JSON.stringify(await readKeeperHealth(store, 1_800_000_000))))
     expect(down?.chains.every((chain) => !chain.healthy)).toBe(true)
+  })
+
+  describe('in an open tab', () => {
+    const T = 1_800_000_000
+    const at = (seconds: number) => vi.setSystemTime(seconds * 1000)
+    const answer = (lastOkAt: number) => Response.json({ kind: 'keeper_health', chains: [{ chainId: 8453, lastOkAt, healthy: true }] })
+    // Lets every answer already on its way arrive.
+    const settle = () => new Promise((done) => setTimeout(done, 0))
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.stubGlobal('window', new EventTarget())
+      tab.open = true
+    })
+
+    afterEach(() => {
+      tab.stop?.()
+      tab.stop = null
+      tab.open = false
+      vi.useRealTimers()
+    })
+
+    it('judges the answer against the clock at each render, so a run that ages past 48 hours hides the promise with no new read', async () => {
+      const fetcher = vi.fn(async () => answer(T - HOURS_48 + 10))
+      vi.stubGlobal('fetch', fetcher)
+      at(T)
+      const page = await helper()
+      expect(page.useKeeperWorking([8453])).toBe(false)
+      await settle()
+      expect(page.useKeeperWorking([8453])).toBe(true)
+      at(T + 10)
+      expect(page.useKeeperWorking([8453])).toBe(true)
+      at(T + 11)
+      expect(page.useKeeperWorking([8453])).toBe(false)
+      expect(fetcher).toHaveBeenCalledTimes(1)
+      expect(page.KEEPER_FRESH_SECONDS).toBe(KEEPER_FRESH_SECONDS)
+    })
+
+    it('reads the route again when the tab comes back into focus, at most once a minute', async () => {
+      const fetcher = vi.fn(async () => answer(nowSeconds()))
+      vi.stubGlobal('fetch', fetcher)
+      at(T)
+      const page = await helper()
+      page.useKeeperWorking([8453])
+      await settle()
+      at(T + HOURS_48 + 1)
+      expect(page.useKeeperWorking([8453])).toBe(false)
+      window.dispatchEvent(new Event('focus'))
+      await settle()
+      expect(fetcher).toHaveBeenCalledTimes(2)
+      expect(page.useKeeperWorking([8453])).toBe(true)
+      at(T + HOURS_48 + 60)
+      window.dispatchEvent(new Event('focus'))
+      expect(fetcher).toHaveBeenCalledTimes(2)
+      at(T + HOURS_48 + 61)
+      window.dispatchEvent(new Event('focus'))
+      await settle()
+      expect(fetcher).toHaveBeenCalledTimes(3)
+    })
+
+    it('forgets a failed read, so the next focus re-read tries the route again', async () => {
+      const fetcher = vi.fn(async () => answer(nowSeconds()))
+      fetcher.mockRejectedValueOnce(new TypeError('offline'))
+      vi.stubGlobal('fetch', fetcher)
+      at(T)
+      const page = await helper()
+      page.useKeeperWorking([8453])
+      await settle()
+      expect(page.useKeeperWorking([8453])).toBe(false)
+      at(T + 30)
+      window.dispatchEvent(new Event('focus'))
+      expect(fetcher).toHaveBeenCalledTimes(1)
+      at(T + 60)
+      window.dispatchEvent(new Event('focus'))
+      await settle()
+      expect(fetcher).toHaveBeenCalledTimes(2)
+      expect(page.useKeeperWorking([8453])).toBe(true)
+    })
   })
 
   it('never says a keeper is working in a server render, even once an answer is in', async () => {
