@@ -2,8 +2,8 @@
 // captured Binance route (chains/bnb/core/test/fixtures/escrow-routes/nvdab-1.json) handed back by a stub, the chain
 // reads, the second price, the venue and the relayer are fakes, and the store is a fake that runs a
 // copy of each script it is sent. The payer proof, the ServerOk decision and signature, the signature log, the
-// route check and the route bytes store are the real modules. scratchpad/s12a/bnb/routes-live.mjs walks the routes
-// on the deployed site.
+// route check and the route bytes store are the real modules. A separate live check, not part of this suite, walks
+// the routes on the deployed site.
 import { readFileSync } from 'node:fs'
 import { getAddress, keccak256, toHex, zeroAddress, type Address, type Hex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'

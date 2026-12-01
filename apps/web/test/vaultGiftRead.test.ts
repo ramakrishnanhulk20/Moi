@@ -2,8 +2,8 @@
 // answers JSON-RPC the way a node would, with each vault's own ABI doing the encoding, so these tests prove this
 // site's side of reading a version 3 gift: that everything is read at one block on the vault Moi named, that an
 // odd answer is "could not check" and never an open gift, that BNB shares follow the token's own multiplier, that
-// only the vault's own event confirms a claim, a hand-back or a take-back, and where each gift stands. The live
-// read of both vaults is scratchpad/p34/common/read-live.mjs.
+// only the vault's own event confirms a claim, a hand-back or a take-back, and where each gift stands. A separate
+// live check, not part of this suite, reads both vaults on their chains.
 import { b20GiftVaultAbi } from '@moi/base/escrow/abi'
 import { bStockGiftVaultAbi } from '@moi/bnb/escrow/abi'
 import {

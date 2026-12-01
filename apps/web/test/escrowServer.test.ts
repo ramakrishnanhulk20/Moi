@@ -1,8 +1,8 @@
-// Not covered here: the Lua scripts themselves (the fake store below runs a copy of each in TypeScript; the live run
-// of scratchpad/s12a/common/store-live.mjs runs the real ones on Upstash), Next.js and Vercel, the route files that
-// will use this frame (S12a-Base and S12a-BNB), each chain's own event reader and vault reader, and a real smart
-// wallet (the ERC-1271 and ERC-6492 tests answer through viem's own client over a scripted node that stands in for
-// the wallet and the validator; scratchpad/s12e/erc6492-live.mjs checks a real undeployed wallet on Base).
+// Not covered here: the Lua scripts themselves (the fake store below runs a copy of each in TypeScript; a separate
+// live check, not part of this suite, runs the real ones on Upstash), Next.js and Vercel, the Base and BNB Chain route
+// files built on this frame, each chain's own event reader and vault reader, and a real smart wallet (the ERC-1271
+// and ERC-6492 tests answer through viem's own client over a scripted node that stands in for the wallet and the
+// validator; a separate live check, not part of this suite, tries a real undeployed wallet on Base).
 import {
   createPublicClient,
   custom,

@@ -20,7 +20,8 @@ export const BNB_VENUE: Address = getAddress(EXPECTED_ROUTER)
 /**
  * The trading contract's facet table: its 180-byte code delegates each call to the address stored at
  * keccak256(abi.encode(bytes32(selector), BNB_TRADER_FACET_TABLE)), masked to 160 bits. Read from that code on 30
- * November 2026 (scratchpad/s12a/bnb/probe-venue2.mjs and probe-venue3.mjs); a different code hash would show first.
+ * November 2026 by two live probes of BSC mainnet, which are not part of the test suite; a different code hash would
+ * show first.
  */
 export const BNB_TRADER_FACET_TABLE: Hex = '0x5e12654f390e4153c4f63b3dfcc122cf7876a5cdfb496dccf7284c10517a35c5'
 /** ERC-1967's implementation slot, keccak256("eip1967.proxy.implementation") - 1. */

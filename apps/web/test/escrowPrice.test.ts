@@ -2,7 +2,8 @@
 // (its suite is chains/base/core/test/escrowBuyQuote.test.ts) and so is BNB's quoteVaultBuy port (its suite is
 // chains/bnb/core/test/escrowRouteQuote.test.ts); the store, the approver, the relayer, the payer proof and the
 // signature log are traps that record any touch. The route files, the escrow frame, the platform meta and the
-// handlers are the real ones. scratchpad/s12e/price-live.mjs asks both routes on a dev server against the live chains.
+// handlers are the real ones. A separate live check asks both routes on a dev server against the live chains; it is
+// not part of this suite.
 import { getAddress, keccak256, toHex, type Address, type Hex } from 'viem'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clientAddressKeys } from '@moi/base/clientAddress'

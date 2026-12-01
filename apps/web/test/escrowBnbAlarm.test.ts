@@ -1,11 +1,11 @@
 // Not covered here: a real BNB logs endpoint, history node, BSC node and store. A fake logs node answers eth_getLogs
 // for exactly the blocks it is asked about, with logs encoded from the vault's own ABI, or with the empty list
-// publicnode gives for blocks it no longer serves (measured 30 November 2026, scratchpad/s12a/bnb/probe-publicnode-age.mjs),
+// publicnode gives for blocks it no longer serves (measured 30 November 2026 by a separate live probe of publicnode),
 // or with a purchase's GiftCreated but not its GiftBought; a fake history node answers the vault's gift counter; a fake
 // BSC node answers each transaction's receipt; a fake store runs a copy of the cursor and signature log scripts. So
 // this proves which blocks the alarm reads, that a purchase found in a receipt is held to the log, and that an answer
-// missing a gift or a receipt stops the run; boot-live.mjs reads the real nodes. The refund keeper the daily job runs
-// first is a stand-in here; its suite is chains/bnb/core.
+// missing a gift or a receipt stops the run; a separate live check, not part of this suite, reads the real nodes.
+// The refund keeper the daily job runs first is a stand-in here; its suite is chains/bnb/core.
 import { encodeAbiParameters, encodeEventTopics, getAddress, keccak256, toHex, zeroAddress, type AbiParameter, type Address, type Hex } from 'viem'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SCRIPTS, type Store, type StoreRedis } from '@moi/base/store'

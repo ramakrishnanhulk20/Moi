@@ -1,5 +1,5 @@
-// Not covered here: the /break page itself; whether the public nodes still accept these calls today (the live
-// proof in scratchpad/p6/break-live.mts reruns them); and how the demo gifts stand after the replies were recorded.
+// Not covered here: the /break page itself; whether the public nodes still accept these calls today (a separate
+// live proof, not part of this suite, reruns them); and how the demo gifts stand after the replies were recorded.
 // Every run here supplies its own gift: Base gift 2 and BNB gift 2 in the new vaults, and two that are no longer
 // open (Base gift 3, BNB gift 1). Node replies are real ones recorded on 30 November 2026 from mainnet.base.org and
 // bsc-dataseed.bnbchain.org; the few failure replies are built from them. The storage layouts are forge inspect's.

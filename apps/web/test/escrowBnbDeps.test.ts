@@ -1,7 +1,8 @@
 // Not covered here: a real BSC node, the real store and Next.js. The boot runs against fake clients and a fake
 // store that answer only what the start-up checks ask, so this proves the order of the checks and what refuses a
-// boot, not that the real settings pass; scratchpad/s12a/bnb/boot-live.mjs builds the deps against BSC mainnet and
-// the real store. The first vault's relayer getting the private RPC is proven in chains/bnb/core/test/server.test.ts.
+// boot, not that the real settings pass; a separate live check, not part of this suite, builds the deps against
+// BSC mainnet and the real store. The first vault's relayer getting the private RPC is proven in
+// chains/bnb/core/test/server.test.ts.
 import { getAddress, keccak256, toHex, type Address, type Hex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { afterEach, describe, expect, it, vi } from 'vitest'

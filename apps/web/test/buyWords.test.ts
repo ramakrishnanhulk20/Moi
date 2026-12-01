@@ -1,5 +1,5 @@
 // Not covered here: how the page lays the words out, or whether a sender understands them. These tests prove that every
-// Base refusal code in the P2 map (section 5) and every stop reason of the Base send has words of its own, written
+// Base refusal code listed below and every stop reason of the Base send has words of its own, written
 // without the long dash or the engine's own terms, and that a code the page was never taught gets the plain fallback.
 import { describe, expect, it } from 'vitest'
 import type { BuyStopReason } from '../src/lib/buyRun.ts'
@@ -7,7 +7,7 @@ import { FALLBACK_WORDS, wordsFor } from '../src/lib/buyWords.ts'
 
 const prefixed = (prefix: string, codes: readonly string[]) => codes.map((code) => `${prefix}:${code}`)
 
-// scratchpad/p2/map.md section 5, Base, as written there.
+// Every refusal code the Base send can meet, grouped by the route that answers it and the prefix it carries.
 const FRAME = ['bad_request', 'unavailable', 'server_error']
 const CHALLENGE = ['blocked_place', 'rate_limited', 'store_unavailable', 'bad_request']
 const QUOTE_OWN = ['blocked_place', 'rate_limited', 'store_unavailable', 'no_session', 'bad_request', 'upstream_error', 'insufficient_balance', 'bad_key_proof', 'key_used', 'stale_block', 'token_under_review', 'pricing_hold']

@@ -1,5 +1,5 @@
-// Not covered here: the real Base RPC and the real Upstash store (scratchpad/s12a/base/boot-live.mjs reads both, and
-// routes-live.mjs walks the routes on a dev server), the Lua scripts themselves (the fake store below runs a copy of
+// Not covered here: the real Base RPC and the real Upstash store (separate live checks, not part of this suite, read
+// both and walk the routes on a dev server), the Lua scripts themselves (the fake store below runs a copy of
 // each), quoteBuy, simulateBuy and relayBuy (their own suites in chains/base/core; here the chain port stands in for
 // them), and the Next.js frame around the handlers (escrowServer.test.ts and escrowBaseRoutes.test.ts).
 import {
