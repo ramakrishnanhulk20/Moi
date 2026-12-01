@@ -1,8 +1,8 @@
 // Not covered here: a real BNB Chain node, the real slot store, sign-in, limiters, wallet proof and relayer. The
 // chain is a fake EIP-1193 node that decodes each call against the real ABIs; the shared services and the slot
 // store are S3's fakes (chains/escrow/core/test/fakeAdapter.ts). So this proves the BNB adapter keeps the contract
-// adapter.ts states and that the shared gate and approver run on it end to end; scratchpad/s5/live.mjs reads the
-// live chain.
+// adapter.ts states and that the shared gate and approver run on it end to end; a separate live run, not part of
+// this suite, reads the live chain.
 import {
   createPublicClient,
   custom,

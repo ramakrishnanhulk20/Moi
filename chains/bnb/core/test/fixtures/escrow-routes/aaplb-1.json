@@ -1,5 +1,5 @@
 {
-  "source": "Live Binance Web3 API answers (the data field only) to /api/v1/dex/aggregator/quote and /swap for AAPLB at $1, asked for 0x550B6Daa1559D044440dCb64403047698B7fDB37 (vault), recorded 2026-11-30T06:19:27.022Z by scratchpad/s8/live.sh, whose simulation through the deployed v3 vault bought 2780931140167405 raw units with 700723 gas. secondPrice is the Chainlink feed reading on Base taken at the same moment.",
+  "source": "Live Binance Web3 API answers (the data field only) to /api/v1/dex/aggregator/quote and /swap for AAPLB at $1, asked for 0x550B6Daa1559D044440dCb64403047698B7fDB37 (vault), recorded 2026-11-30T06:19:27.022Z by a live script, whose simulation through the deployed v3 vault bought 2780931140167405 raw units with 700723 gas. secondPrice is the Chainlink feed reading on Base taken at the same moment.",
   "symbol": "AAPLB",
   "token": "0x431a3BEE82E2ca41e49895CbECE5bB0F76A89b7A",
   "amountIn": "1000000000000000000",

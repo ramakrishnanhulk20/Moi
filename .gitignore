@@ -50,6 +50,7 @@ coverage/
 chains/*/contracts/lib/
 chains/*/contracts/out/
 chains/*/contracts/cache/
+chains/bnb/core/.out/
 
 # notes that next dev writes for coding tools
 AGENTS.md

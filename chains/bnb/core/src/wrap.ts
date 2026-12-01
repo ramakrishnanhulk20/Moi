@@ -23,8 +23,8 @@ export type WrapAsset = { symbol: string; address: Address; decimals: number; na
 /**
  * The one list of assets the wrapping fee is taken in. b402's /supported names a token only by its
  * EIP-712 name and gives no address, so this list is the bridge; a /supported kind whose name is not
- * here is ignored. Proved on BSC mainnet at block 126276537 (2026-10-07) by
- * scratchpad/wo4d/assets.mjs: each address has code, its name() equals the /supported name, and
+ * here is ignored. Proved on BSC mainnet at block 126276537 (2026-10-07) by a separate live check
+ * that is not part of the tests: each address has code, its name() equals the /supported name, and
  * decimals() is 18. For U and USD1 (eip3009) the on-chain DOMAIN_SEPARATOR also equals the EIP-712
  * domain of that name, version "1", chain 56 and the address. USDT and USDC are offered only through
  * Permit2, which signs against Permit2's own domain.

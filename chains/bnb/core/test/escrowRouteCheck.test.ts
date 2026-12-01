@@ -1,7 +1,7 @@
 // Not covered here: whether a route still trades. These tests read bytes only: the captured routes in
 // test/fixtures/escrow-routes are real answers from Binance (30 November 2026), and every refusal is built by this
-// file's own encoder, which describes the layout independently of the module. scratchpad/s8/live.sh simulates each
-// captured kind of route through the deployed vault against live BNB Chain state.
+// file's own encoder, which describes the layout independently of the module. A separate live run, not part of
+// this suite, simulates each captured kind of route through the deployed vault against live BNB Chain state.
 import { readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { concat, encodeAbiParameters, encodeFunctionData, erc20Abi, getAddress, keccak256, maxUint256, numberToHex, slice, type Address, type Hex } from 'viem'

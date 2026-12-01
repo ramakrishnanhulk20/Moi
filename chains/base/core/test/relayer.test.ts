@@ -4,7 +4,8 @@
 // counted, not how a node answers, how far a real node lags or how the Lua scripts run; prove-keeper and
 // prove-gate run the same code on Base Sepolia. The wait for a lagging node runs on vitest's fake clock. The version
 // 3 cases run against the registry's real vault addresses with fake escrow counters; escrowRelay.test.ts runs the
-// real counters and the purchase record, and scratchpad/s9/dry.mjs estimates the calls on Base mainnet.
+// real counters and the purchase record, and a separate live dry run, not part of this suite, estimates the calls
+// on Base mainnet.
 import {
   decodeAbiParameters,
   decodeFunctionData,

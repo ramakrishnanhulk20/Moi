@@ -1,7 +1,8 @@
 // Not covered here: BNB Chain itself, the deployed vault, Binance's trading contract and any real wallet. A fake node
 // behind viem's custom transport answers the gas estimate and the eth_simulateV1 block, so this file proves the bytes
 // the allowance batch carries, the Permit2 nonce rule, the gas rule and the plain words, not how the real vault,
-// BSC-USD or a route answer today. scratchpad/s8/live.mjs simulates real routes through the deployed vault.
+// BSC-USD or a route answer today. A separate live run, not part of this suite, simulates real routes through the
+// deployed vault.
 import { readFileSync } from 'node:fs'
 import {
   createPublicClient,

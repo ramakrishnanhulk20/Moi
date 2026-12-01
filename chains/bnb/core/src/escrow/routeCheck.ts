@@ -47,7 +47,7 @@ export const FEE_RECIPIENT: Address = pin('0xd2a27f8FdbaAeC431D59046A8BCe4E5db66
  * Topaz CL's pool factory on BNB Chain, the fourth word of every Topaz CL hop. Proven on 30 November 2026: each Topaz
  * pool in a live route answers factory() with it, it answers getPool(token0, token1, tickSpacing) with that pool,
  * and each pool's address is the clone this factory deploys for the hop's tokens and spacing (PoolAddress.sol in the
- * Sourcify-verified source of TOPAZ_CL_POOL_IMPLEMENTATION; scratchpad/s8/topaz*.mjs).
+ * Sourcify-verified source of TOPAZ_CL_POOL_IMPLEMENTATION; checked by separate live scripts, not part of the tests).
  */
 export const TOPAZ_CL_FACTORY: Address = pin('0x73DC984D9490286E735548f61dfCCec67Af82ed9')
 /** The CLPool code every Topaz pool clones: the factory's poolImplementation(), verified on Sourcify (solc 0.7.6). */

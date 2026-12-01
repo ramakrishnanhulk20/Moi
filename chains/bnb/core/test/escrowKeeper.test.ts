@@ -3,7 +3,7 @@
 // runs the Base store's keeper scripts in TypeScript (copied from chains/base/core/test/store.test.ts, which this
 // package cannot import), while the real keeper.ts, vault.ts, value.ts, @moi/base store.ts and @moi/escrow keeper.ts
 // run over them. So this proves the wiring, the cursor and the lock, not how BSC or Upstash answer;
-// scratchpad/s11c/dry.mjs runs the keeper once against BSC mainnet.
+// a separate dry run, not part of this suite, runs the keeper once against BSC mainnet.
 import {
   createPublicClient,
   custom,

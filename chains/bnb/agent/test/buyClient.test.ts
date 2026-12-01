@@ -1,8 +1,8 @@
-// Not covered here: Moi's live routes (scratchpad/B1b/dry.mts runs the client against the local site), whether an
-// order is right for the gift (@moi/bnb/escrow/orderCheck), and each way a reply is refused once it arrives (the BNB
-// package's escrowBuyOrder tests prove the readers). These tests prove what the agent's client posts and where, that
-// it keeps the buy session from the challenge and sends it on, which origins it accepts, and that it answers
-// refusals and odd replies exactly as the send page does.
+// Not covered here: Moi's live routes (a separate dry run, not part of this suite, runs the client against the
+// local site), whether an order is right for the gift (@moi/bnb/escrow/orderCheck), and each way a reply is refused
+// once it arrives (the BNB package's escrowBuyOrder tests prove the readers). These tests prove what the agent's
+// client posts and where, that it keeps the buy session from the challenge and sends it on, which origins it
+// accepts, and that it answers refusals and odd replies exactly as the send page does.
 import { randomBytes } from "node:crypto";
 import { priceBody, quoteBody, relayBody, type BnbQuoteAsk, type BnbRelayAsk } from "@moi/bnb/escrow/buyOrder";
 import type { GiftTerms } from "@moi/escrow/typedData";

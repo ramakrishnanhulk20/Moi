@@ -2,8 +2,8 @@
 // over the in-memory chain in batch-chain.ts. The wallet port mines a batch all or nothing, as an
 // atomic EIP-5792 wallet does; its status replies are scripted per test. Not covered here: a real
 // wallet's wallet_sendCalls and wallet_getCallsStatus (the page's adapter is the next step), a real
-// router's calldata, and a mainnet run (scratchpad/bnb-batch/simulate-live.ts simulates one, read
-// only).
+// router's calldata, and a mainnet run (a separate live run, not part of this suite, simulates
+// one, read only).
 import { decodeFunctionData, formatUnits, getAddress, keccak256, toHex, type Address, type Hex, type PublicClient } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it } from "vitest";

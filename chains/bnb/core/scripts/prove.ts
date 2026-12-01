@@ -36,7 +36,7 @@ import { createWeb3Api, Web3ApiError, type CallRecord } from "../src/web3api.ts"
 const BUY_USDT = "1";
 const DEFAULT_ORIGIN = "http://localhost:3000";
 const DEFAULT_COUNTRY = "IN";
-const LINK_FILE = new URL("../../../../scratchpad/prove/last-link.txt", import.meta.url);
+const LINK_FILE = new URL("../.out/last-link.txt", import.meta.url);
 const MAX_VAULT_APPROVE_GAS = 100_000n;
 // createGift with its key proof measured 343,885 gas on the fork (prove.fork.test.ts, 2026-10-07);
 // with gasLimitFor's 30 percent pad that is 447,050, under this cap.

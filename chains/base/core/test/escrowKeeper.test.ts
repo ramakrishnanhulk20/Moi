@@ -3,7 +3,8 @@
 // relayer.ts and store.ts run over them, so this file proves how the shared keeper is wired to Base's version 3 vault:
 // which vault and keys it uses, which gifts it refunds or passes, and what counts as a refund. The shared keeper's
 // own rules (batches, caps, the cursor) are proved in chains/escrow/core/test/keeper.test.ts, Chainlink pricing in
-// escrowAdapter.test.ts; scratchpad/s11b/dry.mjs runs this keeper once against Base mainnet with nothing sent.
+// escrowAdapter.test.ts; a separate live dry run, not part of this suite, runs this keeper once against Base
+// mainnet with nothing sent.
 import { encodeAbiParameters, encodeEventTopics, getAddress, isAddressEqual, zeroAddress, type Address, type Hash, type Hex } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { base } from 'viem/chains'

@@ -2,7 +2,8 @@
 // the real escrow/relay.ts, relayer.ts and store.ts code runs over them, so this file proves the shape the
 // @moi/escrow gate is handed, the one relay each purchase gets, its record and the real escrow counters' keys,
 // not how Base or Upstash answer. relayer.test.ts proves the gas rules, the caps' arithmetic and the event proof;
-// scratchpad/s9/dry.mjs builds these calls for the deployed vault and estimates them on Base mainnet.
+// A separate live dry run builds these calls for the deployed vault and estimates them on Base mainnet; it is not
+// part of this suite.
 import { encodeAbiParameters, encodeEventTopics, getAddress, zeroAddress, type Address, type Hash, type Hex } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { base, baseSepolia } from 'viem/chains'

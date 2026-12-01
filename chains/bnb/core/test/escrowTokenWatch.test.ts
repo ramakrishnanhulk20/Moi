@@ -1,6 +1,7 @@
 // Not covered here: a real store and a real bStock's history of changes. A fake EIP-1193 node plays one bStock
 // proxy, its beacon, its rule contracts and the vault; a map plays the store. So this proves what the watch
-// compares, when it holds and what lifts a hold; scratchpad/s5/live.mjs reads the live state of all nine bStocks.
+// compares, when it holds and what lifts a hold; a separate live run, not part of this suite, reads the live state
+// of all nine bStocks.
 import {
   createPublicClient,
   custom,

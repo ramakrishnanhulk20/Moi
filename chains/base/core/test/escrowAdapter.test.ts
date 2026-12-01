@@ -1,8 +1,8 @@
 // Not covered here: a real node, Upstash and Privy. A fake client answers each read by function name, a fake Redis
 // holds strings, and fakes stand in for Privy and the limiters, so this file proves which reads the Base adapter
 // makes, at which block and for which vault, how it values a gift, and what the shared services count, not how Base,
-// Upstash or Privy answer. escrowGate.test.ts runs this adapter behind the gate; scratchpad/s4/live.mjs reads the
-// deployed vault.
+// Upstash or Privy answer. escrowGate.test.ts runs this adapter behind the gate; a separate live run, not part of
+// this suite, reads the deployed vault.
 import { getAddress, keccak256, stringToBytes, zeroAddress, zeroHash, encodeAbiParameters, type Address } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { describe, expect, it } from 'vitest'

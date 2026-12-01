@@ -1,9 +1,9 @@
 // Not covered here: Binance's real wallet and signing service, Moi's live routes and private relay, and the live
-// vault (scratchpad/B2b/dry.mts runs the real command against the local site). baw is the in-memory wallet from
-// fakes.ts, signing as a key made for each test; Moi's four BNB routes are a stubbed fetch that answers as the server
-// does, its ServerOk signed by a stand-in approver key handed to the flow; the chain is a stand-in that serves the
-// receipt the relay names. The order check, the key proof, the sealed note, the saved key record and the link are
-// the real shared code.
+// vault (a separate dry run, not part of this suite, runs the real command against the local site). baw is the
+// in-memory wallet from fakes.ts, signing as a key made for each test; Moi's four BNB routes are a stubbed fetch
+// that answers as the server does, its ServerOk signed by a stand-in approver key handed to the flow; the chain is
+// a stand-in that serves the receipt the relay names. The order check, the key proof, the sealed note, the saved
+// key record and the link are the real shared code.
 import { execFile } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";

@@ -1,5 +1,5 @@
 {
-  "source": "Live Binance Web3 API answers (the data field only) to /api/v1/dex/aggregator/quote and /swap for NVDAB at $10, asked for 0x550B6Daa1559D044440dCb64403047698B7fDB37 (vault), recorded 2026-11-30T06:19:36.379Z by scratchpad/s8/live.sh, whose simulation through the deployed v3 vault bought 66079059873764924 raw units with 1135642 gas. secondPrice is the Chainlink feed reading on Base taken at the same moment.",
+  "source": "Live Binance Web3 API answers (the data field only) to /api/v1/dex/aggregator/quote and /swap for NVDAB at $10, asked for 0x550B6Daa1559D044440dCb64403047698B7fDB37 (vault), recorded 2026-11-30T06:19:36.379Z by a live script, whose simulation through the deployed v3 vault bought 66079059873764924 raw units with 1135642 gas. secondPrice is the Chainlink feed reading on Base taken at the same moment.",
   "symbol": "NVDAB",
   "token": "0x02Fca66C1D1aFB4E2A7884261eB00F63598a7436",
   "amountIn": "10000000000000000000",

@@ -6,7 +6,7 @@ pragma solidity 0.8.30;
 // contract misbehaves in ways the honest stand-ins never do. Same setup as the main suite (B20GiftVaultSetup),
 // plus OddStock and OversizedAnswer from Mocks.sol.
 // Does NOT cover: whether the real USDC, Aero factory or Base's precompiles can ever answer this way (the fork
-// tests in the next work order run the real ones); gas; GiftEscrow rules that do not depend on the Base hooks.
+// tests run the real ones); gas; GiftEscrow rules that do not depend on the Base hooks.
 
 import {MockB20Storage} from "base-std-test/lib/mocks/MockB20Storage.sol";
 import {IB20} from "base-std/interfaces/IB20.sol";

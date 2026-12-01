@@ -1,5 +1,5 @@
 // Not covered here: whether the compiled artifact is the code deployed at the version 3 BNB vault's address. The
-// deploy record's Sourcify exact match and the live read in scratchpad/s2/live-read.mjs speak to that. This test
+// deploy record's Sourcify exact match and a separate live read, not part of this suite, speak to that. This test
 // needs forge build in chains/bnb/contracts first and fails, rather than skips, when the artifact is missing.
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'

@@ -1,9 +1,9 @@
 // Not covered here: Base mainnet and any real wallet. A fake node behind viem's custom transport answers the gas
 // estimate and the eth_simulateV1 block, with a buyAndGift that behaves like the vault behind Aero's fee hook (it
 // fails below a set gas limit), so this file proves the bytes each shape carries, the gas rule and every refusal, not
-// how the real vault, USDC or the hook answer today. scratchpad/s7/live.mjs simulates both shapes on the deployed
-// vault. The batch encodings below are the three wallet batch calls Moi has met; a wallet that encodes its batch
-// another way is not covered.
+// how the real vault, USDC or the hook answer today. A separate live run, not part of this suite, simulates both
+// shapes on the deployed vault. The batch encodings below are the three wallet batch calls Moi has met; a wallet
+// that encodes its batch another way is not covered.
 import {
   concat,
   createPublicClient,

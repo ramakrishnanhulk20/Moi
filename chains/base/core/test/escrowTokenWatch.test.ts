@@ -1,7 +1,8 @@
 // Not covered here: Upstash and a live token. A fake Redis runs tokenWatch.ts's own scripts and a fake client
 // answers each token read, so this file proves that the version 3 vault's watch keeps its own keys, that a hold or a
 // review on one vault never reaches the other, and that the checks are tokenWatch.ts's own; tokenWatch.test.ts
-// covers those checks one by one. scratchpad/s4/live.mjs reads the deployed vault and its tokens.
+// covers those checks one by one. A separate live run, not part of this suite, reads the deployed vault and its
+// tokens.
 import { type Address } from 'viem'
 import { describe, expect, it } from 'vitest'
 import { vaultsOn } from '@moi/escrow/registry'

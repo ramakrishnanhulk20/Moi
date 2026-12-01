@@ -1,6 +1,7 @@
 // Not covered here: a real archive node, real GiftBought logs and the Chainlink feeds answering. A fake EIP-1193
 // node answers nextGiftId per block and serves logs built with the vault's own ABI, so this proves the value rule,
-// the creation-block search, the log checks and the price-source map; scratchpad/s5/live.mjs reads the seven feeds.
+// the creation-block search, the log checks and the price-source map; a separate live run, not part of this suite,
+// reads the seven feeds.
 import {
   createPublicClient,
   custom,

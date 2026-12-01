@@ -21,7 +21,7 @@ import { GiftError } from "./errors.ts";
 // execute for that preview, and a result to ask for when the Binance App holds the signature for the sender's
 // approval. Binance's word on the outcome is never taken: the signature is used only once it recovers, in the one
 // form the vault accepts, to the agent wallet over this process's own hash of the message. The live check of 30
-// November 2026 (scratchpad/agent-v3) answered 64 bytes plus a recovery byte of 00, with no App approval.
+// November 2026 (a live run outside the tests) answered 64 bytes plus a recovery byte of 00, with no App approval.
 
 const CHAIN = "56";
 const CHAIN_ID = 56;

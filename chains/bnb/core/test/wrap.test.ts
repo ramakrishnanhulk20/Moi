@@ -1,5 +1,5 @@
-// Not covered here: the live b402 facilitator (every call goes to a fake api; the live read-only
-// /supported check is scratchpad/wo4d/live-requirements.mts), a real payment signature (b402 verifies
+// Not covered here: the live b402 facilitator (every call goes to a fake api; a separate live run,
+// not part of this suite, reads /supported without paying), a real payment signature (b402 verifies
 // it, not Moi), the HTTP route that reads the header and caps the body, and a real chain or store
 // beyond the in-process memory store.
 import {
@@ -35,8 +35,8 @@ const SIGNER = "0x34F7a661160780Ce1346e6D7B96D2bE244590899";
 const SPENDER = "0x3038f7ac3b4D1a3fe886BdCB5cD01e9f6BDd8633";
 const UPTO_SPENDER = "0x8c819E6De3df83E0e87bBE7651c5D4e83229b239";
 
-// The data part of the live signed /supported answer for our key, 2026-10-07 12:25 UTC
-// (scratchpad/probes/_api_v2_b402_supported_2026-10-07T12-25-28-792Z.json).
+// The data part of the live signed /supported answer for our key, recorded 2026-10-07 12:25 UTC
+// by a separate live probe that is not part of this suite.
 const LIVE_SUPPORTED = {
   kinds: [
     { x402Version: 2, scheme: "exact", network: "eip155:56", extra: { name: "United Stables", version: "1", assetTransferMethod: "eip3009", signerAddress: SIGNER } },

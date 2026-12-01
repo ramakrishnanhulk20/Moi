@@ -1,5 +1,5 @@
-// Not covered here: whether the compiled artifact matches the vault deployed on Base mainnet. The live read in
-// scratchpad/s1/live-read.mjs compares the artifact's metadata hash with the deployed code. This test needs
+// Not covered here: whether the compiled artifact matches the vault deployed on Base mainnet. A separate live
+// read, not part of this suite, compares the artifact's metadata hash with the deployed code. This test needs
 // `forge build` first and fails, rather than skips, when the artifact is missing.
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'

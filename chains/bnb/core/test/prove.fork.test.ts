@@ -32,7 +32,7 @@ const FORK_URL = "https://bsc-dataseed.bnbchain.org";
 const PORT = 8548;
 const RPC = `http://127.0.0.1:${PORT}`;
 const ARTIFACT = new URL("../../contracts/out/GiftVault.sol/GiftVault.json", import.meta.url);
-const LINK_FILE = fileURLToPath(new URL("../../../../scratchpad/wo4b/fork-last-link.txt", import.meta.url));
+const LINK_FILE = fileURLToPath(new URL("../.out/fork-last-link.txt", import.meta.url));
 const NVDAB = getAddress("0x02fca66c1d1afb4e2a7884261eb00f63598a7436");
 // The Venus vNVDAB market holds NVDAB on mainnet; impersonated on the fork only.
 const VNVDAB = getAddress("0xEb8Ca841cBe1BC4832A10b15c7dAB1081eDaD371");

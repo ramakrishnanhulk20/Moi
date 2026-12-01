@@ -9,7 +9,7 @@ pragma solidity 0.8.30;
 // whole rule read cap.
 // Does NOT cover: the real USDC proxy (blacklist, pause, its ERC-1271 and ERC-6492 handling, gas), the real
 // router's pool math, callback checks, fee hook and MEV tax, the real factory, or Base's B20 precompiles. The fork
-// tests in the next work order run against those.
+// tests run against those.
 
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";

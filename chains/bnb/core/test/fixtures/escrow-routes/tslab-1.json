@@ -1,5 +1,5 @@
 {
-  "source": "Live Binance Web3 API answers (the data field only) to /api/v1/dex/aggregator/quote and /swap for TSLAB at $1, asked for 0x550B6Daa1559D044440dCb64403047698B7fDB37 (vault), recorded 2026-11-30T06:19:29.724Z by scratchpad/s8/live.sh, whose simulation through the deployed v3 vault bought 2448061757955726 raw units with 696586 gas. secondPrice is the Chainlink feed reading on Base taken at the same moment.",
+  "source": "Live Binance Web3 API answers (the data field only) to /api/v1/dex/aggregator/quote and /swap for TSLAB at $1, asked for 0x550B6Daa1559D044440dCb64403047698B7fDB37 (vault), recorded 2026-11-30T06:19:29.724Z by a live script, whose simulation through the deployed v3 vault bought 2448061757955726 raw units with 696586 gas. secondPrice is the Chainlink feed reading on Base taken at the same moment.",
   "symbol": "TSLAB",
   "token": "0x5b1910eAaD6450E50f816082Aa078C41F10C292f",
   "amountIn": "1000000000000000000",

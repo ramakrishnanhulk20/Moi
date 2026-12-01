@@ -1,8 +1,8 @@
 // Not covered here: a real node, the real private RPC or the deployed vault. The public client, the node and the
 // private endpoint are fakes that answer the calls the relayer makes and mine what they are sent, so this proves
 // the relayer's order of operations, its caps, its routes and the transactions it signs, not how BSC or 48 Club's
-// pool behaves. scratchpad/s10/dry.mjs plans a claim and a purchase against the live vault without sending. The
-// stores are the in-process memory store; cross-process locking needs the shared Upstash store.
+// pool behaves. A separate dry run, not part of this suite, plans a claim and a purchase against the live vault
+// without sending. The stores are the in-process memory store; cross-process locking needs the shared Upstash store.
 import { readFileSync } from 'node:fs'
 import {
   CallExecutionError,

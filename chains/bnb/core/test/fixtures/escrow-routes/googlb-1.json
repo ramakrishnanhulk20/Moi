@@ -1,5 +1,5 @@
 {
-  "source": "Live Binance Web3 API answers (the data field only) to /api/v1/dex/aggregator/quote and /swap for GOOGLB at $1, asked for 0x550B6Daa1559D044440dCb64403047698B7fDB37 (vault), recorded 2026-11-30T06:19:33.716Z by scratchpad/s8/live.sh, whose simulation through the deployed v3 vault bought 3573916780193443 raw units with 865684 gas. secondPrice is the Chainlink feed reading on Base taken at the same moment.",
+  "source": "Live Binance Web3 API answers (the data field only) to /api/v1/dex/aggregator/quote and /swap for GOOGLB at $1, asked for 0x550B6Daa1559D044440dCb64403047698B7fDB37 (vault), recorded 2026-11-30T06:19:33.716Z by a live script, whose simulation through the deployed v3 vault bought 3573916780193443 raw units with 865684 gas. secondPrice is the Chainlink feed reading on Base taken at the same moment.",
   "symbol": "GOOGLB",
   "token": "0x3F53De71c126BdaBAe20f9cD64848d317f6C3238",
   "amountIn": "1000000000000000000",

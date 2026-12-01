@@ -1,10 +1,10 @@
 # Moi threat model
 
 This file says who would attack Moi, what they want, how their data reaches it, and the rules the code
-must keep. Section C is the definition of done. Every rule is numbered so work orders and tests can cite
+must keep. Section C is the definition of done. Every rule is numbered so changes and tests can cite
 it. Written at the architecture gate on 2026-10-07 from `docs/security/system-description.md`, before any
 code, by the reviewer using the prompt in the Monad Foundation's article on writing secure code with LLMs.
-Rules marked "Ram's call" wait on a decision recorded in DECISIONS.md.
+Rules marked "Ram's call" wait on a decision, which is recorded with the rule.
 
 ## A. App-class risk profile
 
@@ -209,7 +209,7 @@ Indirect:
 
 ## C. Defensive-programming standards (definition of done)
 
-Each rule is an outcome. A work order cites it by number. The builder's report names the file and
+Each rule is an outcome. Changes and tests cite it by number. The change that meets it names the file and
 function that upholds it and the test that proves it.
 
 ### Vault

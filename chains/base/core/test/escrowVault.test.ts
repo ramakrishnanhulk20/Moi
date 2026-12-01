@@ -1,7 +1,8 @@
 // Not covered here: a real node. A fake transport answers each eth_call by decoding it with the generated ABI, so
 // this file proves which function and arguments every read sends, that it goes to the v3 vault only, and how each
-// answer is typed and named, not how Base answers. scratchpad/s1/live-read.mjs reads the deployed vault. Reads
-// batched through Multicall3 are not exercised here; the live read runs through the package's batching client.
+// answer is typed and named, not how Base answers. A separate live run, not part of this suite, reads the deployed
+// vault. Reads batched through Multicall3 are not exercised here; the live read runs through the package's
+// batching client.
 import {
   createPublicClient,
   custom,

@@ -9,7 +9,7 @@ export class GasLimitError extends Error {
 }
 
 /**
- * The gas limit for one transaction Moi sends or hands out (DECISIONS.md): the higher of
+ * The gas limit for one transaction Moi sends or hands out: the higher of
  * `tx.gas` (a figure an API supplied, if any) and eth_estimateGas at the latest block, plus 30
  * percent, never above `cap`.
  * Throws GasLimitError when the estimate fails (a refusal, never a guess), when `cap` is not

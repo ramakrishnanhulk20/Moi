@@ -6,7 +6,7 @@ pragma solidity 0.8.30;
 // paying with its memo, and one Base claim under the core's approver term rule.
 // Runs with FOUNDRY_PROFILE=unit on base-std's B20 mocks and the stand-ins in Mocks.sol (see B20GiftVaultSetup).
 // Does NOT cover: the real USDC, Aero router, pool, fee hook and factory, or Base's B20 precompiles and Denim
-// rules (the fork tests in the next work order do); mainnet gas; GiftEscrow rules that do not depend on the Base
+// rules (the fork tests do); mainnet gas; GiftEscrow rules that do not depend on the Base
 // hooks, which chains/vault-core tests; invariant runs over random call sequences; anything off chain.
 
 import {VmSafe} from "forge-std/Vm.sol";

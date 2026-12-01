@@ -1,7 +1,7 @@
 // Not covered here: Base mainnet. A fake node behind viem's custom transport answers every read, the Multicall3
 // batch and the MetaQuoter, so this file proves which reads quoteBuy pins to which block, its arithmetic and each
-// refusal, not how Aero prices a pool today or how its fee hook moves. scratchpad/s7/live.mjs quotes the deployed
-// vault against the real network and simulates the purchase it prices.
+// refusal, not how Aero prices a pool today or how its fee hook moves. A separate live run, not part of this suite,
+// quotes the deployed vault against the real network and simulates the purchase it prices.
 import {
   createPublicClient,
   custom,

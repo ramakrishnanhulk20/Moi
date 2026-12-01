@@ -37,8 +37,9 @@ import { MAX_ROUTE_BYTES, TRADE_SELECTOR } from './routeCheck.ts'
 const BSC_USD = parseAddress(BNB_USDT) as Address
 const PERMIT2_ADDRESS = parseAddress(PERMIT2) as Address
 /**
- * The storage slot of BSC-USD's allowance mapping. Read back on BNB Chain on 30 November 2026: an eth_call with this
- * slot overridden makes allowance(owner, spender) answer the written value (scratchpad/s12a/bnb/probe-slots.ts).
+ * The storage slot of BSC-USD's allowance mapping. Read back on BNB Chain on 30 November 2026 by a separate live
+ * probe, not part of the tests: an eth_call with this slot overridden makes allowance(owner, spender) answer the
+ * written value.
  */
 export const BSC_USD_ALLOWANCE_SLOT = 2n
 /** How many random Permit2 nonces are tried before giving up. One used nonce in 2^256 makes a second try a formality. */

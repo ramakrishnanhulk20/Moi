@@ -12,7 +12,7 @@ import { clean, executeBuy, fmt, fmtShares, planLines, simulationLines, swapSimu
 import { createWeb3Api, Web3ApiError, type CallRecord } from "../src/web3api.ts";
 
 const BUY_USDT = "1";
-const CALL_LOG = new URL("../../../../scratchpad/wo1/api-calls.jsonl", import.meta.url);
+const CALL_LOG = new URL("../.out/api-calls.jsonl", import.meta.url);
 
 const live = process.env.MOI_LIVE === "1";
 const secrets: string[] = [];

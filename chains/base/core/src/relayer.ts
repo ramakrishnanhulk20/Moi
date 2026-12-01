@@ -128,10 +128,11 @@ export type GasRule = Readonly<{ padTenths: bigint; cap?: bigint }>
  * Every call kind's rule. The old vault keeps exactly today's 1.2 times the estimate with no cap. On the version 3
  * vault claims, declines and refunds take 1.3 times and purchases 1.5 times, because Aero's fee hook can cost about
  * 100,000 gas more in a fresh block than in the block the estimate saw (quote.ts). Each cap sits well above what
- * the deployed vault needed on 30 November 2026 at block 64,135,818 (scratchpad/s9/measure.mjs): a purchase
- * estimated 793,199 (1,189,799 padded), and the least limit that passed was 242,097 for a claim, 199,186 for a
- * decline and 191,548 for a refund. The headroom is for recipients with code and pools that cross more ticks; a
- * cap only bounds what one call may cost, and every limit still comes from its own estimate.
+ * the deployed vault needed on 30 November 2026 at block 64,135,818, in a separate live measurement on Base
+ * mainnet that is not part of the tests: a purchase estimated 793,199 (1,189,799 padded), and the least limit
+ * that passed was 242,097 for a claim, 199,186 for a decline and 191,548 for a refund. The headroom is for
+ * recipients with code and pools that cross more ticks; a cap only bounds what one call may cost, and every
+ * limit still comes from its own estimate.
  */
 export const GAS_RULES = Object.freeze({
   'v2-base': Object.freeze({

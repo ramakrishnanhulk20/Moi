@@ -1,7 +1,7 @@
 // Not covered here: Binance's real compliance and pause contracts and a real node's error replies. A fake EIP-1193
 // node answers the bStock getters, the rule contracts and the vault by decoding each call against their ABIs, and
-// replies to a revert the way geth does (code 3, or -32000 with "execution reverted"); scratchpad/s5/live.mjs runs
-// these reads against BNB Chain itself.
+// replies to a revert the way geth does (code 3, or -32000 with "execution reverted"); a separate live run, not
+// part of this suite, runs these reads against BNB Chain itself.
 import { readFileSync } from 'node:fs'
 import {
   createPublicClient,

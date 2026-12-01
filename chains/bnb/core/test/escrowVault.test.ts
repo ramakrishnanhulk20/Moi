@@ -1,6 +1,7 @@
 // Not covered here: a real BNB Chain node or the deployed vault's live state. A fake EIP-1193 transport answers
 // each eth_call by decoding it against the vault ABI and encoding the reply the same way, so this proves the call
-// shapes, the arguments sent and the decoding, not live values. scratchpad/s2/live-read.mjs reads the deployed vault.
+// shapes, the arguments sent and the decoding, not live values. A separate live run, not part of this suite, reads
+// the deployed vault.
 import {
   createPublicClient,
   custom,

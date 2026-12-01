@@ -1,7 +1,8 @@
 // Not covered here: Binance's live API and live chain state. Binance's answers are replayed from
 // test/fixtures/escrow-routes (captured 30 November 2026 with the feed reading taken at the same moment; no key or
 // signature header was recorded), and two fake nodes answer the BNB block and multipliers and the Base feed reads.
-// scratchpad/s8/live.sh runs quoteVaultBuy live and simulates each route through the deployed vault.
+// A separate live run, not part of this suite, runs quoteVaultBuy live and simulates each route through the
+// deployed vault.
 import { readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { createPublicClient, custom, decodeFunctionData, encodeFunctionResult, getAddress, keccak256, numberToHex, parseAbi, type Address, type Hex, type PublicClient } from 'viem'

@@ -1,5 +1,5 @@
 {
-  "source": "Live Binance Web3 API answers (the data field only) to /api/v1/dex/aggregator/quote and /swap for MSFTB at $1, asked for 0x550B6Daa1559D044440dCb64403047698B7fDB37 (vault), recorded 2026-11-30T06:19:31.124Z by scratchpad/s8/live.sh, whose simulation through the deployed v3 vault bought 2015789745761104 raw units with 917168 gas. secondPrice is the Chainlink feed reading on Base taken at the same moment.",
+  "source": "Live Binance Web3 API answers (the data field only) to /api/v1/dex/aggregator/quote and /swap for MSFTB at $1, asked for 0x550B6Daa1559D044440dCb64403047698B7fDB37 (vault), recorded 2026-11-30T06:19:31.124Z by a live script, whose simulation through the deployed v3 vault bought 2015789745761104 raw units with 917168 gas. secondPrice is the Chainlink feed reading on Base taken at the same moment.",
   "symbol": "MSFTB",
   "token": "0x80106cb3EAD06659A5ad19DF39D9b4733863B9b0",
   "amountIn": "1000000000000000000",

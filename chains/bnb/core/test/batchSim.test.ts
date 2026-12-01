@@ -1,7 +1,7 @@
 // Covers batchSim.ts: reading an eth_simulateV1 answer in the shape bsc-dataseed.bnbchain.org sent
 // on 26 Nov 2026, and proving a purchase (proveBuy) and a whole one-confirmation gift (proveBatch)
-// from it. Not covered here: a real node running the real router and vault (the live run in
-// scratchpad/bnb-batch/simulate-live.ts does that), and anything that changes between the
+// from it. Not covered here: a real node running the real router and vault (a separate live
+// run does that; it is not part of this suite), and anything that changes between the
 // simulation and inclusion.
 import { encodeEventTopics, erc20Abi, getAddress, maxUint256, numberToHex, type Address, type Hex } from "viem";
 import { afterEach, describe, expect, it, vi } from "vitest";

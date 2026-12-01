@@ -392,7 +392,8 @@ function revertName(err: unknown): string {
  * Simulates `data` from `from` to `vault` at the latest block, then takes its gas limit from eth_estimateGas at the
  * latest block plus 30 percent. 'simulation_failed' (with the vault's error name) when either reverts or the padded
  * limit is above `cap`; 'rpc_unavailable' when the node fails; 'bad_input' when `data` does not carry `kind`'s pinned
- * selector. Sends nothing. The relayer runs every call through this; scratchpad/s10/dry.mjs runs it on live state.
+ * selector. Sends nothing. The relayer runs every call through this; a separate dry run, not part of the tests,
+ * runs it on live state.
  */
 export async function planVaultCall(
   client: Pick<PublicClient, 'call' | 'estimateGas'>,
