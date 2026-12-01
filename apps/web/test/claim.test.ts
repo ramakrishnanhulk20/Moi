@@ -124,7 +124,9 @@ describe('version 3 refusal words', () => {
   }
   // What the v3 routes' frame answers before or around a handler (apps/web/src/server/escrow/frame.ts).
   const FRAME = ['bad_request', 'unavailable', 'server_error']
-  const claimCodes = [...codesOf('GateRefusal'), ...FRAME]
+  // What the claim route answers before the gate while the vault's purchase alarm is raised (purchaseAlarm.ts).
+  const ALARM_RAISED = 'alarm_raised'
+  const claimCodes = [...codesOf('GateRefusal'), ...FRAME, ALARM_RAISED]
   const declineCodes = [...codesOf('DeclineRefusal'), ...FRAME]
   const relayCodes = codesOf('RelayRefusalCode')
   // The long dash the house rules ban, built from its code so this file never holds one.
@@ -162,6 +164,13 @@ describe('version 3 refusal words', () => {
     }
     expect(claimRefusal('chain_refused:approver_stopped').again).toBe(false)
     expect(claimRefusal('unavailable').again).toBe(true)
+  })
+
+  it('says opening is paused on this chain while the purchase alarm is raised, and that trying later can help', () => {
+    expect(claimRefusal(ALARM_RAISED)).toEqual({
+      text: 'Moi has paused opening gifts on this chain while it checks a purchase it did not expect. This gift is safe in the vault. Try again later.',
+      again: true,
+    })
   })
 
   it('shows the stale approval line only when the approval went stale', () => {

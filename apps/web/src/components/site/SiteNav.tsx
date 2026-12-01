@@ -1,4 +1,4 @@
-/* eslint-disable @next/next/no-html-link-for-pages -- Plain anchors on purpose: this bar sits on the gift pages, and a link handled inside the app keeps the old page's script policy (C35). A full page load gives each page its own. */
+/* eslint-disable @next/next/no-html-link-for-pages -- Plain anchors on purpose: every page runs one script policy, but a link handled inside the app keeps the nonce and the header of the page the tab first loaded, report only on /send and /sent. A full page load gives each page a fresh nonce and its own header (C35, V3-C98). */
 import { VMark } from '@/components/gift/VMark.tsx'
 
 /**

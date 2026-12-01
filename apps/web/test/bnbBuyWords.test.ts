@@ -8,7 +8,8 @@ import { bnbBuyWords } from '../src/lib/bnbBuyWords.ts'
 
 const FRAME = ['bad_request', 'unavailable', 'server_error', 'bad_reply']
 const CHALLENGE = ['blocked_place', 'rate_limited', 'store_unavailable', 'bad_request']
-const QUOTE_PLAIN = ['blocked_place', 'rate_limited', 'store_unavailable', 'no_buy_session', 'bad_request']
+// alarm_raised comes from the route itself, before the quote's own checks, while the vault's purchase alarm is raised.
+const QUOTE_PLAIN = ['blocked_place', 'rate_limited', 'store_unavailable', 'no_buy_session', 'bad_request', 'alarm_raised']
 const VAULT_QUOTE = ['bad_request', 'bad_token', 'no_independent_price', 'bad_amount', 'bad_payer', 'unknown_vault', 'wrong_chain', 'chain_unavailable', 'upstream_unavailable', 'rfq_route', 'quote_refused', 'route_refused', 'second_price_unavailable', 'second_price_stale', 'price_off']
 const QUOTE = ['bad_token', 'no_independent_price', 'chain_unavailable', 'insufficient_balance', 'bad_key_proof', 'key_used', 'route_too_long', 'token_under_review', 'route_refused', 'quote_refused', ...VAULT_QUOTE]
 const APPROVAL = [
@@ -128,6 +129,13 @@ describe('bnbBuyWords', () => {
     expect(bnbBuyWords({ reason: 'relay_refused', code: 'timeout', keySaved: true }).text).toContain('Your gifts')
     expect(bnbBuyWords({ reason: 'lost_touch', keySaved: true }).text).toContain("The gift's key is saved in this browser.")
     expect(bnbBuyWords({ reason: 'lost_touch', keySaved: false }).text).not.toContain('saved in this browser')
+  })
+
+  it('says new gifts are paused on this chain while the purchase alarm is raised, and that trying later can help', () => {
+    expect(bnbBuyWords({ reason: 'server_refused', code: 'alarm_raised', keySaved: false })).toEqual({
+      text: 'Moi has paused new gifts on this chain while it checks a purchase it did not expect. Gifts already made are safe in the vault. Try again later.',
+      again: true,
+    })
   })
 
   it('a relay code is read as the relay meant it, and only for a relay refusal', () => {

@@ -126,6 +126,8 @@ const RELAYED_BEFORE = {
 
 const UNPREFIXED = {
   ...GATE,
+  // buy-quote answers this bare, ahead of its own prefixed checks, while the vault's purchase alarm is raised.
+  alarm_raised: 'Moi has paused new gifts on this chain while it checks a purchase it did not expect. Gifts already made are safe in the vault. Try again later.',
   unavailable: `Moi is not ready to take gifts just now. ${LATER}`,
   server_error: `Something went wrong on Moi's side. ${LATER}`,
   not_approved: 'Moi has no record of approving this purchase, so it will not send it. Press Send again.',

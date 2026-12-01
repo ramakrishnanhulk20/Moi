@@ -54,6 +54,7 @@ const COMMON: Readonly<Record<string, RefusalWords>> = {
   quote_unavailable: words(`Moi could not get a price just now. ${MINUTE}`, true),
   min_out_too_loose: words(`The price moved while Moi was checking it. ${NOTHING} Try again.`, true),
   bad_signature: words(`Moi's approval did not match this purchase. ${NOTHING} Try again.`, true),
+  alarm_raised: words('Moi has paused new gifts on this chain while it checks a purchase it did not expect. Gifts already made are safe in the vault. Try again later.', true),
 }
 
 // Moi's relay of a signed Permit2 purchase. Its codes are unprefixed, so they are read only for a relay refusal.

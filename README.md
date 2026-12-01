@@ -409,33 +409,33 @@ curl https://moigift.site/api/proof
 
 ## Test results
 
-These ran on 27 November 2026 with Node v26.7.0, npm 11.19.0 and forge 1.8.6. Each block below is the command, then the summary lines of its run exactly as printed.
+These ran on 1 December 2026 with Node v26.7.0, npm 11.19.0 and forge 1.8.6, except the BNB Chain contract run, which is from 27 November 2026. Each block below is the command, then the summary lines of its run exactly as printed.
 
 ```text
 cd apps/web && npx vitest run
- Test Files  31 passed (31)
-      Tests  862 passed (862)
+ Test Files  64 passed (64)
+      Tests  1643 passed (1643)
 
 cd chains/base/core && npm test
- Test Files  37 passed (37)
-      Tests  1149 passed (1149)
+ Test Files  47 passed (47)
+      Tests  1313 passed (1313)
 
 cd chains/bnb/core && npm test
- Test Files  32 passed | 2 skipped (34)
-      Tests  533 passed | 2 skipped (535)
+ Test Files  45 passed | 2 skipped (47)
+      Tests  721 passed | 2 skipped (723)
 
 cd chains/bnb/agent && npm test
- Test Files  4 passed (4)
-      Tests  50 passed (50)
+ Test Files  9 passed (9)
+      Tests  100 passed (100)
 
 cd chains/base/contracts && FOUNDRY_PROFILE=unit forge test --match-path "test/unit/*"
-Ran 2 test suites in 1.07s (1.09s CPU time): 92 tests passed, 0 failed, 0 skipped (92 total tests)
+Ran 6 test suites in 27.06s (36.86s CPU time): 166 tests passed, 0 failed, 0 skipped (166 total tests)
 
 cd chains/bnb/contracts && forge test
 Ran 8 test suites in 24.30s (50.05s CPU time): 127 tests passed, 0 failed, 0 skipped (127 total tests)
 ```
 
-That is 2,594 TypeScript tests and 219 contract tests passing. The 2 skipped BNB core tests are fork tests: they run with `MOI_FORK_TESTS=1` and need `anvil` and a network connection.
+That is 3,777 TypeScript tests and 293 contract tests passing. The 2 skipped BNB core tests are fork tests: they run with `MOI_FORK_TESTS=1` and need `anvil` and a network connection.
 
 The 127 BNB Chain contract tests are 79 unit tests, 8 fuzz tests at 10,000 runs each, 8 reentrancy tests, 10 fork tests against the real NVDAB token, 19 attack tests on a fork of the live vault, 2 test-vector checks and 1 invariant test.
 

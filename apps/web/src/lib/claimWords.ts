@@ -29,6 +29,8 @@ const CLAIM_WORDS: Readonly<Record<string, RefusalWords>> = {
   sender_daily_cap: { text: 'Moi has opened as many gifts from this sender as it can for today. Try again after midnight UTC, or ask the sender.', again: true },
   server_error: { text: `Moi's server is not ready. ${later}`, again: true },
   unavailable: { text: `Moi's server for this chain is not answering just now. ${later}`, again: true },
+  // The claim route answers this before the gate runs, while the vault's purchase alarm is raised.
+  alarm_raised: { text: 'Moi has paused opening gifts on this chain while it checks a purchase it did not expect. This gift is safe in the vault. Try again later.', again: true },
 }
 
 const CHAIN_WORDS: Readonly<Record<string, RefusalWords>> = {

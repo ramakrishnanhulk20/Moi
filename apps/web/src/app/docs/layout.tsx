@@ -5,9 +5,9 @@ import { DocsBrand } from '@/components/docs/DocsBrand.tsx'
 import { source } from '@/lib/source.ts'
 import '@/components/docs/docs.css'
 
-// "Open a gift" is a plain same-tab anchor, because /open runs under the gift page policy (C35) and only a full page
-// load applies it. Fumadocs draws a link item with next/link, or in a new tab when marked external, so this one is a
-// custom item. The classes are the ones Fumadocs gives its own link in the top bar and in the menu, so it looks the same.
+// "Open a gift" is a plain same-tab anchor: every page runs one script policy, and a full page load gives /open a
+// fresh nonce of its own (C35, V3-C98). Fumadocs draws a link item with next/link, or in a new tab when marked external,
+// so this one is a custom item. The classes are the ones Fumadocs gives its own link in the top bar and in the menu, so it looks the same.
 const BAR_LINK = 'text-sm text-fd-muted-foreground transition-colors hover:text-fd-accent-foreground data-[active=true]:text-fd-primary'
 const MENU_LINK =
   'relative flex flex-row items-center gap-2 rounded-lg p-2 text-start text-fd-muted-foreground wrap-anywhere transition-colors hover:bg-fd-accent/50 hover:text-fd-accent-foreground/80 hover:transition-none data-[active=true]:bg-fd-primary/10 data-[active=true]:text-fd-primary data-[active=true]:hover:transition-colors'

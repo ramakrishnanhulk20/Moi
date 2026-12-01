@@ -201,7 +201,7 @@ The website (the page that holds the link key):
 - V3-C44 Opening a page never claims. A claim is sent only after an explicit tap, and "claimed" shows only from the vault's claim event in a mined block.
 - V3-C55 A link exists only after the chain shows the gift (open, from this sender, in this token, under this claim key, for the expected amount). V3-C56: the claim key is made, its proof signed and its record saved before any wallet prompt.
 - V3-C57 Wallet replies are leads, not proof. V3-C59: Moi never builds an EIP-7702 authorization.
-- V3-C63 The claim page is sealed: a script policy that allows only nonce-carrying scripts, no framing, no referrer, and the key leaves the address bar once read.
+- V3-C63 Every page is sealed, the claim page included: a script policy that allows only nonce-carrying scripts (sent report only on `/send` and `/sent` for now, V3-C98), no framing, no referrer, and on the claim page the key leaves the address bar once read.
 - V3-C64 A personal gift's note is sealed under a key derived from the claim key. A drop's note is public and the send page says so.
 - V3-C65 Plain disclosures before anyone accepts: the vault holds the tokens, the sender can take them back until they are claimed, when the gift expires, and that the refund reaches the sender on its own.
 - V3-C66 One integer path for every figure, with decimals read from the token. V3-C71: the recipient is a wallet the friend controls on that chain. The vault's own recipient list is partial (V3-C24), so this rule is the real guard against a claim to an address that cannot use the stock.
@@ -212,7 +212,7 @@ Server, keys and platform:
 - V3-C31 Every upstream call has a timeout and a size cap, and its answer is schema-checked. Any failure means no quote, no signature and no relay.
 - V3-C53 Rate limits key on the platform-set client address, never on a header a client can set, and every route has a body cap and a time limit.
 - V3-C51 Records carry no raw identities, only keyed hashes.
-  - Not yet met in one place, an open item found on 30 Nov 2026: the claim gate's own log line still records the platform-set client address on every claim request (`clientKey` in `logLine`, `chains/escrow/core/src/gate.ts`), an IPv4 address as it arrived or an IPv6 address cut to its /64.
+  - Settled 1 Dec 2026, an open item found on 30 Nov 2026: the claim gate's log line no longer records the platform-set client address (`logLine`, `chains/escrow/core/src/gate.ts`). The address stays in memory only for the rate limiter and its store key.
 - V3-C60 Upstream data is matched by address, never by symbol or name, and the server connects only to fixed hosts.
 - V3-C67 The owner, approver and relayer keys are separate and the owner key never sits on the server. The server refuses to start if the chain is wrong, the vault's approver is not its key, the vault's owner is a key it holds, or the store does not answer.
   - Settled 30 Nov 2026 (commits fa99500, 481ba7b and c33f313). At boot a chain's new-vault routes stay off unless the approver key, its setting, the deploy record and the vault's `approver()` all agree, the chain id is right, and `owner()` is no key the server holds, where every key-shaped setting counts as held. The settings are `BASE_VAULT_APPROVER_KEY` and `BNB_VAULT_APPROVER_KEY`, separate keys per vault (V3-C81). On BNB the history and logs nodes (`BNB_HISTORY_RPC`, `BNB_LOGS_RPC`, both required) must prove at boot that they answer honestly: the vault's `nextGiftId` at the deploy block, and exactly the deploy receipt's 11 logs. The BNB purchase routes also need `BNB_PRIVATE_RPC` (V3-C87). Claims, hand-backs and refunds on BNB start without the purchase settings.
@@ -230,7 +230,7 @@ The website (added on 30 Nov 2026 from two reviews of the page code):
 - V3-C95 An answer that arrives after the screen moved on changes the screen only if it names the gift now on screen, by its stage, key and chain (commit 4d9c3a4).
 - V3-C96 A row on `/break` says "Refused, as it should be" only for the refusal its attack tests. Any other answer shows as not shown (commit 420a32b).
 - V3-C97 Every sentence about fees in public copy is pinned by a test to the code path that makes it true (commit 31c1371).
-- V3-C98 Not yet met. Every page runs the nonce script policy of V3-C63, because claim keys sit in the browser's local storage. Today only the gift and open pages do.
+- V3-C98 Met on every page (commit 9198356). Every page runs the nonce script policy of V3-C63, because claim keys sit in the browser's local storage, which every page of the site shares (`apps/web/src/lib/sitePolicy.ts`, `apps/web/src/proxy.ts`). `/send` and `/sent` send it as `Content-Security-Policy-Report-Only` until a real Coinbase or Base wallet and a WalletConnect phone wallet have connected under it, and are then enforced like every other page.
 - V3-C99 Not yet met. A "comes back by itself" line shows only while that vault's keeper has succeeded in the last 48 hours. The keeper routes record their last success, and 48 hours without one raises an alert.
 
 Not carried: V3-C58 (gifts made from a wallet's own swap) is not shipped, because both vaults buy inside the contract.

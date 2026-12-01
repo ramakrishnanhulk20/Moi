@@ -140,7 +140,7 @@ describe('handleClaimRequest: claims that pass', () => {
       reservationNonce(hashKey, { identityHash: ME, chainId: BASE, vault: BASE_VAULT, giftId: GIFT_ID, recipient: smartWallet }),
     )
     expect(logsOf(w)).toEqual([
-      { event: 'claim_relayed', slot: 'claimed', clientKey: CLIENT_IP, identityHash: ME, chainId: BASE, vault: BASE_VAULT, giftId: '12', txHash: TX_HASH },
+      { event: 'claim_relayed', slot: 'claimed', identityHash: ME, chainId: BASE, vault: BASE_VAULT, giftId: '12', txHash: TX_HASH },
     ])
   })
 
@@ -799,7 +799,7 @@ describe('handleClaimRequest: the store and the relayer', () => {
     const result = await handleClaimRequest(gateOf(w).deps, await claimRequest(w), { headers: {} as Headers, clientIp: CLIENT_IP })
     expect(result).toEqual(refusedWith('blocked_place'))
     expect(logsOf(w)).toEqual([
-      { event: 'claim_refused', code: 'blocked_place', detail: 'unexpected_failure: TypeError', clientKey: CLIENT_IP, chainId: BASE, vault: BASE_VAULT, giftId: '12' },
+      { event: 'claim_refused', code: 'blocked_place', detail: 'unexpected_failure: TypeError', chainId: BASE, vault: BASE_VAULT, giftId: '12' },
     ])
   })
 })
@@ -822,6 +822,26 @@ describe('handleClaimRequest: what a reply and a log line may carry', () => {
     expect(logsOf(w)[0]).toMatchObject({ detail: 'unloggable_detail' })
   })
 
+  it('never logs the client address, IPv4 or IPv6, while the rate limiter still counts on it', async () => {
+    // The fake's clientAddress reads IPv4 only, so the platform keys for each caller are given here, in the real form.
+    const KEYS: Readonly<Record<string, { address: string; aggregate: string }>> = {
+      '203.0.113.7': { address: '203.0.113.7', aggregate: '203.0.113.0/24' },
+      '2001:db8::1': { address: '2001:db8::/64', aggregate: '2001:db8::/48' },
+    }
+    for (const [ip, keys] of Object.entries(KEYS)) {
+      const w = world()
+      const logs: GateLogLine[] = []
+      const deps: GateDeps = { ...sharedOf(w), clientAddress: (asked) => KEYS[asked] ?? keys, adapters: [adapterOf(w)], log: (line) => logs.push(line) }
+      const ask = (input: unknown) => handleClaimRequest(deps, input, { headers: IN, clientIp: ip })
+      expect((await ask(await claimRequest(w))).kind).toBe('relayed')
+      expect(await ask(await claimRequest(w, { keySignature: await signClaim(w, smartWallet, wrongKey) }))).toEqual(refusedWith('bad_key_signature'))
+      expect(logs.map((line) => line.event)).toEqual(['claim_relayed', 'claim_refused'])
+      const written = JSON.stringify(logs)
+      for (const leak of ['203.0.113', '2001:db8', 'clientKey']) expect(written, ip).not.toContain(leak)
+      expect(w.limits, ip).toContain(`client ip:${keys.address}`)
+    }
+  })
+
   it('an approval and a relayed claim come back with only their own fields', async () => {
     const w = world({ slots: 2 })
     expect(Object.keys(await run(w, await claimRequest(w))).sort()).toEqual(['amount', 'blockNumber', 'hash', 'kind'])
@@ -829,7 +849,7 @@ describe('handleClaimRequest: what a reply and a log line may carry', () => {
     expect(Object.keys(approved).sort()).toEqual(['approval', 'deadline', 'epoch', 'kind'])
   })
 
-  it('logs every request once, with its code, identity hash and client key, and never a token, key or signature', async () => {
+  it('logs every request once, with its code and identity hash, and never a token, key or signature', async () => {
     const w = world({ slots: 2 })
     const relayed = await claimRequest(w)
     const walletProof = await outsideProof(w, OTHER)

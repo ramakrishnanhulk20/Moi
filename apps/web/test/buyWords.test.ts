@@ -24,6 +24,8 @@ const RELAY_FAILED = ['lock_lost', 'relayer_unsettled', 'store_unavailable', 'rp
 const RELAYED_BEFORE = ['pending', 'sent', 'reverted', 'no_event', 'timeout']
 // The read-only price route (ruling 1) answers the gate's codes and quoteBuy's behind its own prefix.
 const PRICE = ['blocked_place', 'rate_limited', 'store_unavailable', 'bad_request', 'upstream_error', ...QUOTE_BUY]
+// buy-quote answers this bare, before its own prefixed checks, while the vault's purchase alarm is raised (purchaseAlarm.ts).
+const ALARM_RAISED = 'alarm_raised'
 
 const BASE_CODES = [
   ...FRAME,
@@ -35,6 +37,7 @@ const BASE_CODES = [
   ...prefixed('relay_failed', RELAY_FAILED),
   ...prefixed('relayed_before', RELAYED_BEFORE),
   ...prefixed('price', PRICE),
+  ALARM_RAISED,
   'bad_reply',
   'no_reply',
 ]
@@ -91,6 +94,12 @@ describe('buyWords', () => {
       expect(words.length, code).toBeLessThanOrEqual(220)
       expect(words, code).toMatch(/[.!]$/)
     }
+  })
+
+  it('says new gifts are paused on this chain while the purchase alarm is raised', () => {
+    expect(wordsFor(ALARM_RAISED)).toBe(
+      'Moi has paused new gifts on this chain while it checks a purchase it did not expect. Gifts already made are safe in the vault. Try again later.',
+    )
   })
 
   it('gives a code it was never taught the plain fallback', () => {
