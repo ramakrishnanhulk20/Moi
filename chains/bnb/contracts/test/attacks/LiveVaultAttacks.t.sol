@@ -11,7 +11,9 @@ pragma solidity 0.8.28;
 // covers it with a mock), the relayer and claim page off chain (packages/core/scripts/attacks), a real mempool race
 // (C32 replays the victim's exact arguments from another address instead), mainnet gas prices, or anything that
 // changes on mainnet after the fork block. Judges may claim gifts 3 to 10 at any time, so each test reads which
-// live gifts are still open, and reads each one's own token, since live gifts are not all NVDAB.
+// live gifts are still open, and reads each one's own token, since live gifts are not all NVDAB. With
+// MOI_ATTACKS_FRESH_ONLY=1 every live gift counts as closed and fresh gifts on the live vault stand in, as they will
+// once the last live gift is claimed or refunded.
 
 import {Test, console} from "forge-std/Test.sol";
 import {IAccessControl} from "@openzeppelin/contracts/access/IAccessControl.sol";
@@ -24,6 +26,7 @@ import {GiftVault} from "../../src/GiftVault.sol";
 interface ILiveCompliance {
     function addToBlocklist(address token, address[] calldata addresses) external;
     function removeFromBlocklist(address token, address[] calldata addresses) external;
+    function blockedAddresses(address token, address user) external view returns (bool);
 }
 
 /// @dev The parts of Binance's bStock PauseManager these attacks drive.
@@ -75,6 +78,8 @@ contract LiveVaultAttacksTest is Test {
     address internal stranger;
     uint256 internal attackerPk;
     uint256 internal liveNextGiftId;
+    /// @dev MOI_ATTACKS_FRESH_ONLY: run as the suite will once every live gift has been claimed or refunded.
+    bool internal freshOnly;
     uint256 private _keyNonce;
 
     function setUp() public {
@@ -101,6 +106,8 @@ contract LiveVaultAttacksTest is Test {
         (attacker, attackerPk) = makeAddrAndKey("attack-attacker");
         vm.prank(VNVDAB);
         assertTrue(nvdab.transfer(sender, FUNDING));
+        freshOnly = vm.envOr("MOI_ATTACKS_FRESH_ONLY", false);
+        if (freshOnly) console.log("MOI_ATTACKS_FRESH_ONLY: every live gift counts as closed, so fresh gifts stand in");
     }
 
     function _newKey() internal returns (address key, uint256 pk) {
@@ -125,8 +132,9 @@ contract LiveVaultAttacksTest is Test {
         vm.stopPrank();
     }
 
-    /// @dev Every live gift still Open at the fork block. Bounded by MAX_SCAN.
+    /// @dev Every live gift still Open at the fork block. Bounded by MAX_SCAN. None under MOI_ATTACKS_FRESH_ONLY.
     function _openLiveGifts() internal view returns (uint256[] memory open) {
+        if (freshOnly) return new uint256[](0);
         uint256[] memory found = new uint256[](liveNextGiftId);
         uint256 count;
         for (uint256 id = 1; id < liveNextGiftId; ++id) {
@@ -139,10 +147,17 @@ contract LiveVaultAttacksTest is Test {
     }
 
     /// @dev The first live gift still Open, or a fresh one if judges have claimed them all since this was written.
-    function _aRealOpenGift() internal returns (uint256 giftId) {
+    function _aRealOpenGift() internal returns (uint256) {
+        return _aRealOpenGiftNotIn(address(0));
+    }
+
+    /// @dev The first live gift still Open whose token is not `avoid`, or a fresh NVDAB gift if there is none.
+    function _aRealOpenGiftNotIn(address avoid) internal returns (uint256 giftId) {
         uint256[] memory open = _openLiveGifts();
-        if (open.length > 0) return open[0];
-        console.log("no live gift is open at this block, so a fresh gift on the live vault stands in");
+        for (uint256 i = 0; i < open.length; ++i) {
+            if (VAULT.getGift(open[i]).token != avoid) return open[i];
+        }
+        console.log("no fitting live gift is open at this block, so a fresh NVDAB gift on the live vault stands in");
         (giftId,) = _newGift(7 days);
     }
 
@@ -153,12 +168,17 @@ contract LiveVaultAttacksTest is Test {
         assertEq(ILivePauseManager(PAUSE_MANAGER).isTokenPaused(token), paused);
     }
 
+    /// @dev Reads the real blocklist first, so a fresh gift's sender standing in for the live one is not added or
+    ///      removed twice, and checks the result.
     function _setBlocked(address token, address who, bool blocked) internal {
-        address[] memory list = new address[](1);
-        list[0] = who;
-        vm.prank(BLOCKLIST_OPS);
-        if (blocked) ILiveCompliance(COMPLIANCE).addToBlocklist(token, list);
-        else ILiveCompliance(COMPLIANCE).removeFromBlocklist(token, list);
+        if (ILiveCompliance(COMPLIANCE).blockedAddresses(token, who) != blocked) {
+            address[] memory list = new address[](1);
+            list[0] = who;
+            vm.prank(BLOCKLIST_OPS);
+            if (blocked) ILiveCompliance(COMPLIANCE).addToBlocklist(token, list);
+            else ILiveCompliance(COMPLIANCE).removeFromBlocklist(token, list);
+        }
+        assertEq(ILiveCompliance(COMPLIANCE).blockedAddresses(token, who), blocked, "the blocklist did not change");
     }
 
     function _assertOpen(uint256 giftId) internal view {
@@ -236,6 +256,10 @@ contract LiveVaultAttacksTest is Test {
             open[0] = _aRealOpenGift();
         }
         uint256 vaultBefore = nvdab.balanceOf(address(VAULT));
+        uint256[] memory heldBefore = new uint256[](open.length);
+        for (uint256 i = 0; i < open.length; ++i) {
+            heldBefore[i] = IERC20(VAULT.getGift(open[i]).token).balanceOf(address(VAULT));
+        }
         for (uint256 i = 0; i < open.length; ++i) {
             bytes memory sig = _sign(attackerPk, VAULT.claimDigest(open[i], attacker));
             vm.prank(relayer);
@@ -259,6 +283,9 @@ contract LiveVaultAttacksTest is Test {
         vm.stopPrank();
         for (uint256 i = 0; i < open.length; ++i) {
             _assertOpen(open[i]);
+            IERC20 token = IERC20(VAULT.getGift(open[i]).token);
+            assertEq(token.balanceOf(address(VAULT)), heldBefore[i], "a refused claim moved the gift's own token");
+            assertEq(token.balanceOf(attacker), 0);
         }
         assertEq(nvdab.balanceOf(address(VAULT)), vaultBefore);
         assertEq(nvdab.balanceOf(attacker), 0);
@@ -637,8 +664,11 @@ contract LiveVaultAttacksTest is Test {
 
     // C10: a misbehaving token can affect only its own gifts
 
+    /// @dev The live gift is one not in TSLAB, since TSLAB is the token broken here. TSLAB's own open gifts, if any,
+    ///      are owed the same afterwards.
     function test_attack_C10_brokenTokenCannotTouchNvdabGifts() public {
-        uint256 g = _aRealOpenGift();
+        uint256 g = _aRealOpenGiftNotIn(TSLAB);
+        uint256 tslabOwed = VAULT.liabilities(TSLAB);
         (uint256 fresh, uint256 pk) = _newGift(7 days);
         bytes memory sig = _sign(pk, VAULT.claimDigest(fresh, friend));
         (address key, uint256 keyPk) = _newKey();
@@ -664,7 +694,7 @@ contract LiveVaultAttacksTest is Test {
         vm.prank(stranger);
         VAULT.refund(g);
         assertEq(token.balanceOf(gift.sender), senderBefore + gift.amount);
-        assertEq(VAULT.liabilities(TSLAB), 0);
+        assertEq(VAULT.liabilities(TSLAB), tslabOwed, "the refused TSLAB gift added nothing owed");
         console.log("C10 TSLAB paused and every call to it reverting: NVDAB claim and live refund still pay; TSLAB gift REFUSED");
     }
 

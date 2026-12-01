@@ -234,9 +234,9 @@ contract BStockGiftVaultEdgesTest is BStockVaultSetup {
         assertGe(stock.balanceOf(address(vault)), vault.liabilities(address(stock)), "still solvent");
     }
 
-    /// @dev The auditor's probe of the one re-entry that would let a purchase count stock twice: createGift into the
-    ///      gift's own token from inside the trade. The inner gift's deposit lands between the purchase's before and
-    ///      after reads, so without the shared guard it would count once for the inner gift and again as received.
+    /// @dev The one re-entry that would let a purchase count stock twice: createGift into the gift's own token from
+    ///      inside the trade. The inner gift's deposit lands between the purchase's before and after reads, so without
+    ///      the shared guard it would count once for the inner gift and again as received.
     function test_trader_thatCreatesAGiftInsideTheTrade_isShut_andNothingIsCountedTwice() public {
         vm.etch(TRADER, address(new CreatingTrader()).code);
         for (uint256 slot = 0; slot < 8; ++slot) {
@@ -286,7 +286,7 @@ contract BStockGiftVaultEdgesTest is BStockVaultSetup {
         assertLt(bomb - honest, 400_000, "the vault paid for a copy of the answer");
     }
 
-    /// @dev V3-C21, ruling 1: an owed token that could be read before the trade and cannot be read after it is
+    /// @dev V3-C21: an owed token that could be read before the trade and cannot be read after it is
     ///      skipped, as one that failed before is, so the purchase lands. A token that breaks its own reads could lie
     ///      in them too, so failing the purchase would protect nothing, and its own gift cannot pay out while it
     ///      stays broken.
@@ -329,9 +329,10 @@ contract BStockGiftVaultEdgesTest is BStockVaultSetup {
         return LookalikeStock(_listedThenSwapped(address(new LookalikeStock("", "", address(0), address(0)))));
     }
 
-    /// @dev The auditor's lookalike freeze, now shut. Once the lookalike's maker makes every balance read of it
-    ///      revert, a purchase of a real stock still lands, real gifts still claim, and rescues of a real stock and of
-    ///      native coin still pay. Only the lookalike's own gift cannot leave while its maker keeps it broken.
+    /// @dev V3-C21: an owed lookalike that breaks its own reads freezes nothing but its own gift. Once its maker makes
+    ///      every balance read of it revert, a purchase of a real stock still lands, real gifts still claim, and
+    ///      rescues of a real stock and of native coin still pay. Only the lookalike's own gift cannot leave while its
+    ///      maker keeps it broken.
     function test_C21_brokenOwedLookalike_purchasesClaimsAndRescuesOfRealGiftsKeepWorking() public {
         LookalikeStock fake = _owedLookalike();
         uint256 fakeGift = vault.nextGiftId() - 1;
@@ -359,12 +360,13 @@ contract BStockGiftVaultEdgesTest is BStockVaultSetup {
         vault.refund(fakeGift);
     }
 
-    /// @dev The reviewer's repro (ruling 1). A listed stock with an open gift becomes a lookalike whose
-    ///      balanceOf(vault) reverts only while the vault's BSC-USD is at its resting value. A purchase reads it fine
-    ///      before the trade, while the vault holds the payer's coin, and not after it; before ruling 1 that refused
-    ///      every purchase with OtherTokenMoved. Now the NVDAB purchase lands, the native coin rescue lands with
-    ///      the token unreadable throughout, and, armed at zero, a BSC-USD rescue that leaves the token readable
-    ///      before paying and not after lands too. Once the token answers again its own gift is still owed in full.
+    /// @dev V3-C21 against a lookalike that breaks only at rest. A listed stock with an open gift becomes a lookalike
+    ///      whose balanceOf(vault) reverts only while the vault's BSC-USD is at its resting value. A purchase reads it
+    ///      fine before the trade, while the vault holds the payer's coin, and not after it. A vault that counted an
+    ///      owed token it can no longer read as moved would refuse every purchase with OtherTokenMoved; this one skips
+    ///      it. So the NVDAB purchase lands, the native coin rescue lands with the token unreadable throughout, and,
+    ///      armed at zero, a BSC-USD rescue that leaves the token readable before paying and not after lands too.
+    ///      Once the token answers again its own gift is still owed in full.
     function test_C21_restingLookalike_nvdabPurchaseAndRescuesStillLand() public {
         RestingLookalike resting = RestingLookalike(_listedThenSwapped(address(new RestingLookalike())));
         uint256 restingGift = vault.nextGiftId() - 1;
@@ -634,10 +636,10 @@ contract BStockGiftVaultEdgesTest is BStockVaultSetup {
         _assertOthersSafe();
     }
 
-    /// @dev The floor's promise probed where it matters, with the auditor's judgement that needs 90,000 of the
-    ///      100,000 gas, for the payer and for the vault, swept in 500-gas steps from 60,000. Any floor below the full
-    ///      RULE_READ_GAS plus the 64th the EVM holds back would let some attempt hand a read less than 90,000 and see
-    ///      it as a refusal. The 60,000 sweep above passes with a much lower floor.
+    /// @dev The floor's promise probed where it matters, with a judgement that needs 90,000 of the 100,000 gas, for
+    ///      the payer and for the vault, swept in 500-gas steps from 60,000. Any floor below the full RULE_READ_GAS
+    ///      plus the 64th the EVM holds back would let some attempt hand a read less than 90,000 and see it as a
+    ///      refusal. The 60,000 sweep above passes with a much lower floor.
     function test_ruleReadsNearTheCap_starvedCallerGetsRuleGasTooLow_neverARefusal() public {
         compliance.setExtraWork(payer, 90_000);
         compliance.setExtraWork(address(vault), 90_000);
@@ -728,9 +730,10 @@ contract BStockGiftVaultEdgesTest is BStockVaultSetup {
         assertEq(stock.balanceOf(friend), STOCK_OUT);
     }
 
-    /// @dev V3-C8 and the 6d loop rule: with all 32 tokens listed and an open gift in each, a purchase still reads
-    ///      every owed balance twice and stays far below a block. The stand-ins are plain tokens; a real bStock read
-    ///      goes through a beacon proxy and costs more, which the fork suite measures.
+    /// @dev V3-C8 and the rule that every loop has a cap that fits far inside a block: with all 32 tokens listed and
+    ///      an open gift in each, a purchase still reads every owed balance twice and stays far below a block. The
+    ///      stand-ins are plain tokens; a real bStock read goes through a beacon proxy and costs more, which the fork
+    ///      suite measures.
     function test_buyWithEveryTokenOwed_staysFarBelowABlock() public {
         uint256 listed = vault.listedTokens().length;
         uint256 max = vault.MAX_TOKENS();

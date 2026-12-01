@@ -75,8 +75,8 @@ interface IBStockBeacon {
 }
 
 /// @dev Code a beacon upgrade could point every bStock at. It runs the real SecuritiesToken code for every call,
-///      except that `token`'s balanceOf(`watched`) reverts while `watched` holds exactly `rest` BSC-USD: the
-///      reviewer's resting lookalike, arriving the only way a token with the pinned code can become one.
+///      except that `token`'s balanceOf(`watched`) reverts while `watched` holds exactly `rest` BSC-USD: a
+///      lookalike that breaks only at rest, arriving the only way a token with the pinned code can become one.
 contract RestingBStockLogic {
     address private constant USDT = 0x55d398326f99059fF775485246999027B3197955;
 
@@ -160,7 +160,7 @@ contract BStockGiftVaultForkTest is Test {
     bytes32 internal constant OPS_ROLE = keccak256("OPS_ROLE");
     /// @dev MetaMask's EIP-7702 delegate contract on BNB Chain.
     address internal constant METAMASK_DELEGATE = 0x63c0c19a282a1B52b07dD5a65b58948A07DAE32B;
-    /// @dev OKX's EIP-7702 delegator contract on BNB Chain. Ram's own BNB wallet is delegated to it today.
+    /// @dev OKX's EIP-7702 delegator contract on BNB Chain. Moi's owner wallet on BNB Chain is delegated to it today.
     address internal constant OKX_DELEGATOR = 0xe40ccB2D94975c51bff0C004eFDfd9B3a5796fA4;
     bytes4 internal constant TRADE_SELECTOR = 0xad43f73d;
     bytes32 internal constant TOKEN_PERMISSIONS_TYPEHASH = keccak256("TokenPermissions(address token,uint256 amount)");
@@ -1115,11 +1115,11 @@ contract BStockGiftVaultForkTest is Test {
         _assertOthersSafe();
     }
 
-    /// @dev Ruling 4 on real state, the auditor's lookalike now refused by the vault itself. Anyone can deploy a token
-    ///      that names the real compliance and pause contracts and a bStock's name and symbol, and before the pin the
-    ///      vault's own stock test let the owner list it. Its code is not the bStock proxy's, so the vault refuses
-    ///      it both after deployment and in the deployment's own list. The deploy script refuses it by address too
-    ///      (DeployBStockGiftVault.t.sol).
+    /// @dev V3-C37 on real state: a lookalike refused by the vault itself. Anyone can deploy a token that names the
+    ///      real compliance and pause contracts and a bStock's name and symbol, and without the code hash pin the
+    ///      vault's own stock test would let the owner list it. Its code is not the bStock proxy's, so the vault
+    ///      refuses it both after deployment and in the deployment's own list. The deploy script refuses it by
+    ///      address too (DeployBStockGiftVault.t.sol).
     function test_C37_lookalikeNamingTheRealRules_isRefusedByTheCodehashPin() public {
         LookalikeStock fake = new LookalikeStock("NVIDIA xStock", "NVDAB", COMPLIANCE, PAUSE_MANAGER);
         assertEq(fake.compliance(), COMPLIANCE, "the lookalike names the real compliance contract");
@@ -1165,12 +1165,12 @@ contract BStockGiftVaultForkTest is Test {
         assertEq(beacon.implementation(), logic, "every bStock now runs this code");
     }
 
-    /// @dev The reviewer's resting lookalike on real state (ruling 1). With the pin, the only way a listed token can
-    ///      turn into one is new code behind Binance's bStock beacon, which one key can upgrade. In the fork only,
-    ///      that key points the beacon at code that runs the real SecuritiesToken but makes TSLAB's balanceOf(vault)
-    ///      revert while the vault holds exactly its resting BSC-USD. TSLAB is listed and owed (the gift from
-    ///      setUp). A real NVDAB purchase with real call data reads TSLAB fine before the trade and not after it,
-    ///      and lands; so does a native coin rescue with TSLAB unreadable throughout, and, at a resting value of
+    /// @dev V3-C21 on real state, against a lookalike that breaks only at rest. With the pin, the only way a listed
+    ///      token can turn into one is new code behind Binance's bStock beacon, which one key can upgrade. In the fork
+    ///      only, that key points the beacon at code that runs the real SecuritiesToken but makes TSLAB's
+    ///      balanceOf(vault) revert while the vault holds exactly its resting BSC-USD. TSLAB is listed and owed (the
+    ///      gift from setUp). A real NVDAB purchase with real call data reads TSLAB fine before the trade and not after
+    ///      it, and lands; so does a native coin rescue with TSLAB unreadable throughout, and, at a resting value of
     ///      zero, a BSC-USD rescue that leaves TSLAB readable before paying and not after. While TSLAB stays broken
     ///      only its own gift is stuck, and once the beacon points back that gift pays in full.
     function test_C21_restingBStockAfterABeaconUpgrade_realNvdabPurchaseAndRescuesStillLand() public {
@@ -1294,8 +1294,8 @@ contract BStockGiftVaultForkTest is Test {
         _measure("refund at expiry", stranger, abi.encodeCall(vault.refund, (expiringId)));
     }
 
-    /// @dev V3-C8 and the 6d loop rule: with an open gift in all nine bStocks, a purchase reads every owed balance
-    ///      twice through the beacon proxies.
+    /// @dev V3-C8 and the rule that every loop has a cap that fits far inside a block: with an open gift in all nine
+    ///      bStocks, a purchase reads every owed balance twice through the beacon proxies.
     function test_f_gas_buyWhileAllNineStocksHaveOpenGifts() public {
         address[] memory nine = _nine();
         for (uint256 i = 0; i < nine.length; ++i) {
@@ -1371,9 +1371,9 @@ contract BStockGiftVaultForkTest is Test {
     // (i) EIP-7702 payers on the relayed path
 
     /// @dev A fresh key whose account holds the code an EIP-7702 upgrade to `delegate` leaves behind (0xef0100 and
-    ///      the delegate's address), the state Ram's own BNB wallet is in today. BNB Chain has run EIP-7702 since
-    ///      its Pascal upgrade, so from here on the fork runs Prague rules; under the suite's default Cancun rules
-    ///      that code would not run as a delegation.
+    ///      the delegate's address), the state Moi's owner wallet on BNB Chain is in today. BNB Chain has run EIP-7702
+    ///      since its Pascal upgrade, so from here on the fork runs Prague rules; under the suite's default Cancun
+    ///      rules that code would not run as a delegation.
     function _delegated(address delegate, string memory label) internal returns (address account, uint256 pk) {
         vm.setEvmVersion("prague");
         assertGt(delegate.code.length, 0, "the delegate is live on BNB Chain");
@@ -1425,8 +1425,8 @@ contract BStockGiftVaultForkTest is Test {
         _relayedBuyFrom7702Payer(METAMASK_DELEGATE, "moi v3 fork metamask 7702");
     }
 
-    /// @dev OKX's delegator, the one Ram's own BNB wallet is delegated to today: real Permit2 accepts the delegated
-    ///      payer's signature through ERC-1271.
+    /// @dev OKX's delegator, the one Moi's owner wallet on BNB Chain is delegated to today: real Permit2 accepts the
+    ///      delegated payer's signature through ERC-1271.
     function test_i_7702OkxPayer_realPermit2AcceptsThroughErc1271() public {
         _relayedBuyFrom7702Payer(OKX_DELEGATOR, "moi v3 fork okx 7702");
     }

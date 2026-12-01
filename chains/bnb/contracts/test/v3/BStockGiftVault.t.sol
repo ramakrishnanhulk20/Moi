@@ -146,9 +146,9 @@ contract BStockGiftVaultTest is BStockVaultSetup {
         vm.stopPrank();
     }
 
-    /// @dev Ruling 4: after deployment the owner cannot list a lookalike either, even one that names the listed
-    ///      stocks' own compliance and pause contracts and so passes every check but the code hash. A stand-in with
-    ///      the pinned code and the same rules lists.
+    /// @dev V3-C37, the code hash pin: after deployment the owner cannot list a lookalike either, even one that names
+    ///      the listed stocks' own compliance and pause contracts and so passes every check but the code hash. A
+    ///      stand-in with the pinned code and the same rules lists.
     function test_listToken_refusesATokenWithOtherCodeAfterDeploy() public {
         LookalikeStock fake = new LookalikeStock("NVIDIA xStock", "NVDAB", address(compliance), address(pause));
         assertEq(fake.compliance(), address(compliance), "the lookalike names the real stocks' rules");

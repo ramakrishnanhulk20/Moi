@@ -8,8 +8,8 @@ pragma solidity 0.8.28;
 // the simulated vault only, so after the broadcast readBack(address) reads the mined one from the chain.
 //
 // Environment, read by name (nothing else is read, and no key ever is):
-//   BNB_VAULT_OWNER        the owner wallet. Must be EXPECTED_OWNER, Ram's wallet: ownership given to any other
-//                          address could never be won back.
+//   BNB_VAULT_OWNER        the owner wallet. Must be EXPECTED_OWNER, Moi's owner wallet: ownership given to any
+//                          other address could never be won back.
 //   BNB_VAULT_APPROVER     the approver's address (Moi's server signs with its key). Not zero and not the owner.
 //   BNB_VAULT_SERVICE_END  unix time in seconds no gift may expire after (V3-C74): at least MIN_SERVICE_SPAN after
 //                          the deploy block, at most ten years out.
@@ -60,7 +60,7 @@ contract DeployBStockGiftVault is Script {
     /// @dev An upgrade of a bStock changes the code its beacon points at, never this hash, so a token with another
     ///      hash is not one of Binance's bStock proxies, whatever its getters answer.
     bytes32 public constant BSTOCK_PROXY_CODEHASH = 0xdf946913977a2ed76735b4b2e66f2272d1a76af911c4e520655888c9e32269f9;
-    /// @notice The only owner this script deploys with: Ram's wallet.
+    /// @notice The only owner this script deploys with: Moi's owner wallet, listed in the README.
     address public constant EXPECTED_OWNER = 0x96E854aBDdc5C618ca843956d1303017b586aB75;
     /// @notice Least time between the deploy block and BNB_VAULT_SERVICE_END, so the vault serves at least six months
     ///         of gifts, each of which may run up to 90 days.

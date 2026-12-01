@@ -253,10 +253,11 @@ contract LookalikeStock is BStockStandIn {
     }
 }
 
-/// @dev The reviewer's lookalike. Once armed, balanceOf(watched) reverts while watched's BSC-USD balance is `rest`
-///      and answers honestly otherwise. Armed on the vault at its resting BSC-USD, it reads fine before a trade,
-///      while the vault holds the payer's coin, and fails after it, once the vault's coin is back where it began.
-///      It keeps BStockStandIn's storage, so etched over a listed stand-in it is that stock after such an upgrade.
+/// @dev A lookalike that breaks only at rest. Once armed, balanceOf(watched) reverts while watched's BSC-USD
+///      balance is `rest` and answers honestly otherwise. Armed on the vault at its resting BSC-USD, it reads fine
+///      before a trade, while the vault holds the payer's coin, and fails after it, once the vault's coin is back
+///      where it began. It keeps BStockStandIn's storage, so etched over a listed stand-in it is that stock after
+///      such an upgrade.
 contract RestingLookalike is BStockStandIn {
     address private constant USDT = 0x55d398326f99059fF775485246999027B3197955;
 
@@ -414,8 +415,9 @@ contract HostileTrader {
     }
 }
 
-/// @dev The auditor's probe, etched over the trading contract's address. Pulls `pull` USDT, makes the one armed call
-///      into the vault and records how it went, then delivers `deliver` of the stock, like an honest trade.
+/// @dev A trading contract that calls back into the vault once in the middle of a trade, etched over the trading
+///      contract's address. Pulls `pull` USDT, makes the one armed call into the vault and records how it went, then
+///      delivers `deliver` of the stock, like an honest trade.
 contract CreatingTrader {
     address private constant USDT = 0x55d398326f99059fF775485246999027B3197955;
     bytes private _inner;

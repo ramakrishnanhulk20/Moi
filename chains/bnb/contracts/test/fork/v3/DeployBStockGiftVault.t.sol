@@ -2,7 +2,7 @@
 pragma solidity 0.8.28;
 
 // The rehearsal of the BNB Chain deploy of BStockGiftVault. It runs script/DeployBStockGiftVault.s.sol's own run()
-// on a fresh fork of the latest BNB Chain block, with the nine gift bStocks, Ram's wallet as owner and a stand-in
+// on a fresh fork of the latest BNB Chain block, with the nine gift bStocks, Moi's owner wallet and a stand-in
 // approver passed through the same environment names the real deploy reads, then checks what it made, and reads it
 // back with readBack(address) as the post-broadcast check does. Every test writes the same environment values, so
 // tests running side by side cannot disturb each other; a configuration a test changes is built in memory.
@@ -25,16 +25,17 @@ contract DeployBStockGiftVaultForkTest is Test {
     address internal constant PERMIT2 = 0x000000000022D473030F116dDEE9F6B43aC78BA3;
     address internal constant WBNB = 0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c;
     bytes4 internal constant TRADE_SELECTOR = 0xad43f73d;
-    /// @dev 30 June 2027 23:59:59 UTC, the service end Ram chose. The script refuses it from about 2 January 2027
-    ///      on, when it falls less than 180 days after the block.
+    /// @dev 30 June 2027 23:59:59 UTC, the service end the live vault was deployed with. The script refuses it from
+    ///      about 2 January 2027 on, when it falls less than 180 days after the block.
     uint64 internal constant SERVICE_END = 1_814_399_999;
-    address internal constant RAM_WALLET = 0x96E854aBDdc5C618ca843956d1303017b586aB75;
+    /// @dev Moi's owner wallet, the one EXPECTED_OWNER pins and the README lists as owner of every vault.
+    address internal constant OWNER_WALLET = 0x96E854aBDdc5C618ca843956d1303017b586aB75;
     bytes32 internal constant BSTOCK_PROXY_CODEHASH =
         0xdf946913977a2ed76735b4b2e66f2272d1a76af911c4e520655888c9e32269f9;
 
     DeployBStockGiftVault internal script;
     BStockGiftVault internal vault;
-    address internal owner = RAM_WALLET;
+    address internal owner = OWNER_WALLET;
     address internal approver = makeAddr("moi v3 deploy approver");
 
     function setUp() public {
@@ -101,7 +102,7 @@ contract DeployBStockGiftVaultForkTest is Test {
     }
 
     function test_ownerAndApproverAsGiven() public view {
-        assertEq(script.EXPECTED_OWNER(), RAM_WALLET, "the script pins Ram's wallet");
+        assertEq(script.EXPECTED_OWNER(), OWNER_WALLET, "the script pins Moi's owner wallet");
         assertEq(vault.owner(), owner);
         assertEq(vault.pendingOwner(), address(0), "no ownership transfer waiting");
         assertEq(vault.approver(), approver);
@@ -214,10 +215,10 @@ contract DeployBStockGiftVaultForkTest is Test {
         script.checkConfig(c);
     }
 
-    /// @dev The auditor's lookalike, refused twice (audit F1, ruling 4). Anyone can deploy a token that names
-    ///      Binance's real compliance and pause contracts and has a bStock's name and symbol. The script lists only
-    ///      the nine pinned bStocks, so it refuses the lookalike before anything is broadcast, and the deployed vault
-    ///      refuses it too, because its code is not the bStock proxy's.
+    /// @dev V3-C37: a lookalike is refused twice. Anyone can deploy a token that names Binance's real compliance and
+    ///      pause contracts and has a bStock's name and symbol. The script lists only the nine pinned bStocks, so it
+    ///      refuses the lookalike before anything is broadcast, and the deployed vault refuses it too, because its code
+    ///      is not the bStock proxy's.
     function test_scriptAndDeployedVaultRefuseALookalike() public {
         LookalikeStock fake =
             new LookalikeStock("NVIDIA xStock", "NVDAB", script.BSTOCK_COMPLIANCE(), script.BSTOCK_PAUSE_MANAGER());
@@ -253,7 +254,7 @@ contract DeployBStockGiftVaultForkTest is Test {
         script.readBack(address(vault));
     }
 
-    /// @dev NIT 1: readBack holds the mined owner to EXPECTED_OWNER itself. A vault owned by someone else is
+    /// @dev readBack holds the mined owner to EXPECTED_OWNER itself. A vault owned by someone else is
     ///      refused with OwnerNotExpected before the environment is compared, so a BNB_VAULT_OWNER edited to match
     ///      it could not pass it either.
     function test_readBackRefusesAVaultNotOwnedByTheExpectedOwner() public {
@@ -263,8 +264,8 @@ contract DeployBStockGiftVaultForkTest is Test {
         script.readBack(address(other));
     }
 
-    /// @dev Ruling 4 and NIT 1: readBack refuses a vault pinned to any other code hash, and one whose EIP-712 domain
-    ///      is not name "Moi", version "3", chain 56 and the vault itself. The other-hash vault lists nothing, since
+    /// @dev V3-C37 after the broadcast: readBack refuses a vault pinned to any other code hash, and one whose EIP-712
+    ///      domain is not name "Moi", version "3", chain 56 and the vault itself. The other-hash vault lists nothing, since
     ///      it could not list the nine; the hash is checked before the list. The domain is faked with vm.mockCall
     ///      and vm.chainId in this fork only.
     function test_readBackRefusesAnotherCodehashOrAnotherDomain() public {
@@ -294,12 +295,12 @@ contract DeployBStockGiftVaultForkTest is Test {
         script.checkDeployed(vault, c);
     }
 
-    /// @dev The line for the deploy packet: the nine bStocks this file proves and Ram's wallet, with placeholders for
-    ///      the rest, then the read-back line for after the broadcast.
+    /// @dev The broadcast command to deploy with: the nine bStocks this file proves and Moi's owner wallet, with
+    ///      placeholders for the rest, then the read-back line for after the broadcast.
     function test_printsTheBroadcastCommand() public view {
         string memory line = string.concat(
             "BNB_VAULT_OWNER=",
-            vm.toString(RAM_WALLET),
+            vm.toString(OWNER_WALLET),
             " BNB_VAULT_APPROVER=<APPROVER_ADDRESS> BNB_VAULT_SERVICE_END=<UNIX_SECONDS> BNB_VAULT_TOKENS=",
             _joined(_nine()),
             " ~/.foundry/bin/forge script script/DeployBStockGiftVault.s.sol:DeployBStockGiftVault",
