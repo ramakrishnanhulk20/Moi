@@ -9,7 +9,7 @@ import { parseGiftLink } from "@moi/escrow/link";
 import { loadBnbEscrowRecord, loadBnbGiftVaultRecord } from "@moi/escrow/records";
 import { getAddress, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
 import { privateKeyToAddress } from "viem/accounts";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { GiftError } from "../src/errors.ts";
 import { KEY_DROP_MARGIN_SECONDS, listPendingRecords, RECOVERY_WALK_MOST, savePendingRecord, settle, settlePendingRecords, type PendingRecord } from "../src/pending.ts";
 import { escrowGift, WALLET, type EscrowGift } from "./fakes.ts";
@@ -23,6 +23,8 @@ const KEY_ADDRESS = privateKeyToAddress(KEY);
 const OTHER_KEY_ADDRESS = privateKeyToAddress(`0x${"d2".repeat(32)}`);
 const LANDS_BEFORE = 1_795_000_900;
 const BLOCK = 40_000_123n;
+// giftV3.ts's wait between reads of a gift record (bnbBuyChain.ts POLL_MS).
+const POLL_MS = 1_500;
 
 const RECORD: PendingRecord = { key: KEY, vault: VAULT, sender: SENDER, landsBefore: LANDS_BEFORE, firstId: "10", createdAt: 1_795_000_000 };
 
@@ -36,9 +38,14 @@ type NodeOptions = {
   next?: bigint;
   gifts?: ReadonlyMap<bigint, Partial<EscrowGift>>;
   fails?: "getBlock" | "keyUsed" | "nextGiftId" | "getGift";
+  /** What each gift id's first reads answer, in turn, before its real record: a node still catching up. */
+  lags?: ("fails" | "empty")[];
 };
 
-/** A BNB Chain node whose latest block is `time` at `number`, recording every read it is asked. */
+/**
+ * A BNB Chain node whose latest block is `time` at `number`, recording every read it is asked. Every id below
+ * nextGiftId holds a gift, as on the vault, which never deletes one: `gifts`, or else a stranger's.
+ */
 function node(options: NodeOptions) {
   const seen = { blocks: 0, keyUsedAt: [] as unknown[], giftsRead: [] as bigint[], vaults: new Set<string>() };
   const client = {
@@ -49,7 +56,7 @@ function node(options: NodeOptions) {
     },
     readContract: async ({ address, functionName, args, blockNumber }: { address: Address; functionName: string; args?: readonly unknown[]; blockNumber?: bigint }) => {
       seen.vaults.add(address);
-      if (options.fails === functionName) throw new Error("The node did not answer.");
+      if (options.fails === functionName && functionName !== "getGift") throw new Error("The node did not answer.");
       if (functionName === "keyUsed") {
         seen.keyUsedAt.push(blockNumber);
         return args?.[0] === KEY_ADDRESS && options.used === true;
@@ -58,7 +65,10 @@ function node(options: NodeOptions) {
       if (functionName === "getGift") {
         const id = args?.[0] as bigint;
         seen.giftsRead.push(id);
-        const fields = options.gifts?.get(id);
+        const lag = options.lags?.[seen.giftsRead.filter((read) => read === id).length - 1];
+        if (options.fails === "getGift" || lag === "fails") throw new Error("The node did not answer.");
+        if (lag === "empty") return escrowGift();
+        const fields = options.gifts?.get(id) ?? (id < (options.next ?? 15n) ? { sender: STRANGER, claimKey: OTHER_KEY_ADDRESS } : undefined);
         return fields === undefined ? escrowGift() : escrowGift(fields);
       }
       throw new Error(`unexpected read ${functionName}`);
@@ -134,6 +144,10 @@ describe("savePendingRecord and listPendingRecords", () => {
 });
 
 describe("settle", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("keeps an unused key at landsBefore plus 300 seconds and drops it at plus 301", async () => {
     expect(KEY_DROP_MARGIN_SECONDS).toBe(300n);
     expect(await settle(RECORD, node({ time: LANDS_BEFORE + 300 }).client)).toEqual({ kind: "waiting" });
@@ -165,10 +179,27 @@ describe("settle", () => {
     expect(below.seen.giftsRead).toEqual([14n, 13n, 12n, 11n, 10n]);
   });
 
-  it("keeps the key on any failed read, and stops looking after RECOVERY_WALK_MOST gifts", async () => {
+  it("waits out a lagging node: a gift read that fails, then finds no gift, is tried again POLL_MS later, and the third finds it", async () => {
+    vi.useFakeTimers();
+    const lagging = node({ time: LANDS_BEFORE + 1, used: true, next: 15n, gifts: new Map([[12n, { sender: SENDER, claimKey: KEY_ADDRESS }]]), lags: ["fails", "empty"] });
+    let outcome: unknown;
+    void settle(RECORD, lagging.client).then((settled) => (outcome = settled));
+    await vi.advanceTimersByTimeAsync(2 * POLL_MS - 1);
+    expect(outcome).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(outcome).toEqual({ kind: "found", giftId: 12n });
+    for (const id of [14n, 13n, 12n, 11n, 10n]) expect(lagging.seen.giftsRead.filter((read) => read === id)).toHaveLength(3);
+  });
+
+  it("keeps the key on any failed read, a gift read included after 8 tries, and stops looking after RECOVERY_WALK_MOST gifts", async () => {
+    vi.useFakeTimers();
     for (const fails of ["getBlock", "keyUsed", "nextGiftId", "getGift"] as const) {
       const gifts = new Map([[12n, { sender: SENDER, claimKey: KEY_ADDRESS }]]);
-      expect(await settle(RECORD, node({ time: LANDS_BEFORE + 10_000, used: fails !== "keyUsed", gifts, fails }).client)).toEqual({ kind: "unknown" });
+      const chain = node({ time: LANDS_BEFORE + 10_000, used: fails !== "keyUsed", gifts, fails });
+      const settling = settle(RECORD, chain.client);
+      await vi.advanceTimersByTimeAsync(8 * POLL_MS);
+      expect(await settling).toEqual({ kind: "unknown" });
+      if (fails === "getGift") expect(chain.seen.giftsRead.filter((read) => read === 12n)).toHaveLength(8);
     }
     const elsewhere = node({ time: LANDS_BEFORE + 10_000 });
     expect(await settle({ ...RECORD, vault: OLD_VAULT }, elsewhere.client)).toEqual({ kind: "unknown" });

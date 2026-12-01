@@ -8,7 +8,7 @@ import { loadBnbEscrowRecord } from "@moi/escrow/records";
 import { encodeAbiParameters, encodeErrorResult, encodeEventTopics, encodeFunctionData, type Address, type Hex } from "viem";
 import { generatePrivateKey } from "viem/accounts";
 import { describe, expect, it } from "vitest";
-import { GiftError, takeBackGift } from "../src/gift.ts";
+import { GiftCancelled, GiftError, takeBackGift } from "../src/gift.ts";
 import { agentWallet, escrowChain, escrowGift, type ChainState, type EscrowGift } from "./fakes.ts";
 
 const VAULT = loadBnbEscrowRecord().address as Address;
@@ -34,10 +34,19 @@ function closedLog(giftId: bigint, sender: Address) {
   };
 }
 
-type Setup = { gift?: (wallet: Address) => Partial<EscrowGift>; reverts?: Hex; logs?: (wallet: Address) => ReturnType<typeof takenBackLog>[] };
+type Setup = {
+  gift?: (wallet: Address) => Partial<EscrowGift>;
+  reverts?: Hex;
+  logs?: (wallet: Address) => ReturnType<typeof takenBackLog>[];
+  /** Replaces the empty risks in the take-back's contract-call preview. */
+  callRisks?: Record<string, unknown>;
+  /** A run with --yes: nobody reads the question, and confirm always answers yes. */
+  unattended?: boolean;
+  confirm?: boolean;
+};
 
 function setup(options: Setup = {}) {
-  const wallet = agentWallet(generatePrivateKey(), { hashes: [HASH] });
+  const wallet = agentWallet(generatePrivateKey(), { hashes: [HASH], callRisks: options.callRisks });
   const state: ChainState = {
     now: 1_796_000_000n,
     listed: [NVDAB],
@@ -56,9 +65,10 @@ function setup(options: Setup = {}) {
     baw: wallet.runner,
     client: chain.client,
     pinned: Object.freeze({ chainId: 56 as const, vault: VAULT, serverOrigin: "https://moi.example", linkOrigin: "https://moigift.example" }),
+    unattended: options.unattended ?? false,
     confirm: async (question: string) => {
       questions.push(question);
-      return true;
+      return options.confirm ?? true;
     },
     log: (line: string) => lines.push(line),
   };
@@ -118,6 +128,36 @@ describe("takeBackGift", () => {
     );
     expect(t.chain.unsent).toHaveLength(1);
     expect(t.contractCalls()).toEqual([]);
+  });
+
+  it("with --yes, refuses a take-back Binance flags, naming the flag, and never executes it", async () => {
+    const t = setup({ callRisks: { riskBehaviors: [{ code: "SUSPICIOUS_CALL", level: "HIGH" }] }, unattended: true });
+    const err = await takeBackGift(t.deps, GIFT_ID).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(GiftError);
+    expect((err as Error).message).toContain("risk behaviour SUSPICIOUS_CALL");
+    expect((err as Error).message).toMatch(/Stopped before taking the gift back\. Nothing was sent\.$/);
+    expect(t.contractCalls().map((c) => c.cmd)).toEqual(["contract-call preview"]);
+  });
+
+  it("without --yes, shows Binance's flags before asking, and takes the gift back only on the sender's yes", async () => {
+    const callRisks = { riskDetails: [{ code: "RISK_CONTRACT", title: "Unverified contract", description: "This contract is new.", riskType: "CAUTION" }] };
+    const yes = setup({ callRisks });
+    expect((await takeBackGift(yes.deps, GIFT_ID)).event).toBe("GiftTakenBack");
+    expect(yes.lines).toContain('Binance flags this transaction: risk RISK_CONTRACT (CAUTION) "Unverified contract": This contract is new.');
+    expect(yes.questions).toHaveLength(1);
+    expect(yes.questions[0]).toMatch(/^Binance flagged this transaction, as shown above\. Take back gift 41/);
+    const no = setup({ callRisks, confirm: false });
+    await expect(takeBackGift(no.deps, GIFT_ID)).rejects.toBeInstanceOf(GiftCancelled);
+    expect(no.contractCalls().map((c) => c.cmd)).toEqual(["contract-call preview"]);
+  });
+
+  it("refuses a take-back whose preview names more than 50 flagged addresses, and never executes it", async () => {
+    const addresses = Object.fromEntries(Array.from({ length: 51 }, (_, i) => [`0x${(i + 1).toString(16).padStart(40, "0")}`, { riskDetails: [] }]));
+    const t = setup({ callRisks: { addresses } });
+    const err = await takeBackGift(t.deps, GIFT_ID).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(GiftError);
+    expect((err as Error).message).toMatch(/^Binance's preview came back in a shape Moi does not recognise/);
+    expect(t.contractCalls().map((c) => c.cmd)).toEqual(["contract-call preview"]);
   });
 
   it("does not count it done when the receipt holds no GiftTakenBack for this gift and sender", async () => {

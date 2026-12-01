@@ -2,9 +2,11 @@ import { MAX_SEALED_TEXT_BYTES, sealNote, type NoteResult } from "@moi/base/note
 import { bStockGiftVaultAbi } from "@moi/bnb/escrow/abi";
 import { giftLink, parseGiftLink } from "@moi/escrow/link";
 import { parseAddress, vaultByAddress } from "@moi/escrow/registry";
+import { giftState, type GiftState } from "@moi/escrow/state";
 import { keyProofDigest, keyProofTypedData, moiDomain, normaliseSignature, recoverStrict } from "@moi/escrow/typedData";
 import { decodeEventLog, encodeEventTopics, isAddressEqual, zeroAddress, type Address, type Hex, type PublicClient, type TransactionReceipt } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+import { sleep } from "./checks.ts";
 import { GiftError } from "./errors.ts";
 
 // The pieces of a gift in BNB Chain's version 3 vault, each made by the same shared code the send page and Moi's
@@ -14,6 +16,10 @@ import { GiftError } from "./errors.ts";
 const CHAIN_ID = 56;
 // Moi's relay answers only once the purchase is mined; the wait covers a node of ours that is a few blocks behind.
 const RECEIPT_WAIT_MS = 120_000;
+// The send page's reads of a just-made gift (bnbBuyChain.ts POLL_MS and GIFT_READ_TRIES): about 12 seconds for a node
+// that served the receipt from a backend a few blocks ahead of the one that answers getGift.
+const POLL_MS = 1_500;
+const GIFT_READ_TRIES = 8;
 const CREATED_TOPIC = encodeEventTopics({ abi: bStockGiftVaultAbi, eventName: "GiftCreated" })[0].toLowerCase();
 const BOUGHT_TOPIC = encodeEventTopics({ abi: bStockGiftVaultAbi, eventName: "GiftBought" })[0].toLowerCase();
 
@@ -109,12 +115,23 @@ export function linkFor(origin: string, vault: Address, giftId: bigint, key: Hex
 export type BoughtGift = Readonly<{ giftId: bigint; token: Address; slots: number; stockOut: bigint }>;
 
 /**
+ * What the agent asked the purchase to make: the claim key's address, the agent wallet that pays and sends the gift,
+ * the most USDT the purchase may take, and the least stock it must bring (the checked order's minStockOut).
+ */
+export type BoughtGiftAsked = Readonly<{ claimKey: Address; sender: Address; amountIn: bigint; minStockOut: bigint }>;
+
+/**
  * Why readBoughtGift found no gift, in the order its rules run. 'not_moi_vault': `vault` is not Moi's version 3 BNB
- * vault. 'receipt_unseen': no receipt within the wait, or the node did not answer. 'reverted': mined and undone.
- * 'unreadable_event': a vault log carries the GiftCreated or GiftBought topic but does not decode. 'not_one_created'
- * and 'not_one_bought': the vault emitted none or more than one of that event. 'other_gift': the GiftBought names
- * another gift. 'wrong_key': the event, or the vault's record, names another claim key. 'gift_unread': getGift did
- * not answer. 'record_mismatch': the vault's record holds another stock or slot count than the event.
+ * vault. 'receipt_unseen': no receipt within the wait, the node did not answer, or the receipt names no block.
+ * 'reverted': mined and undone. 'unreadable_event': a vault log carries the GiftCreated or GiftBought topic but does
+ * not decode. 'not_one_created' and 'not_one_bought': the vault emitted none or more than one of that event.
+ * 'other_gift': the GiftBought names another gift. 'wrong_key': the event, or the vault's record, names another claim
+ * key. 'wrong_sender': GiftCreated, or the vault's record, names a sender that is not the agent wallet. 'wrong_payer':
+ * GiftBought names a payer that is not the agent wallet. 'paid_more': GiftBought took more USDT than asked.
+ * 'under_floor': GiftBought brought less stock than the order's floor. 'more_than_bought': the gift shares out more
+ * stock (amountPerSlot times slots) than GiftBought received. 'gift_unread': in 8 reads at the receipt's block,
+ * getGift never answered a gift. 'not_open': the vault's record is not Open. 'record_mismatch': the record holds
+ * another stock, slot count or amount per slot than the event.
  */
 export type BoughtGiftRefusal =
   | "not_moi_vault"
@@ -125,26 +142,64 @@ export type BoughtGiftRefusal =
   | "not_one_bought"
   | "other_gift"
   | "wrong_key"
+  | "wrong_sender"
+  | "wrong_payer"
+  | "paid_more"
+  | "under_floor"
+  | "more_than_bought"
   | "gift_unread"
+  | "not_open"
   | "record_mismatch";
 
+// A state number the version 3 enum does not have is no state at all, so it can never read as Open.
+function stateOf(value: number): GiftState<"v3"> | null {
+  try {
+    return giftState("v3", value);
+  } catch {
+    return null;
+  }
+}
+
 /**
- * The gift purchase `txHash` made in `vault` for the claim key at `claimKeyAddress`. Waits up to two minutes for the
- * receipt, then decodes only the logs `vault` emitted, with the version 3 BNB vault's ABI. Answers the gift only when
- * the vault emitted exactly one GiftCreated and exactly one GiftBought, both for the same gift, the event and the
- * vault's own getGift both name this claim key, and the record holds the event's stock and slots. Otherwise answers a
- * BoughtGiftRefusal. Never throws.
+ * The vault's getGift record of `giftId`, read as the send page reads a just-made gift: up to 8 times, POLL_MS apart,
+ * at `blockNumber` when one is given. A read that fails or answers no gift (state None) counts as not yet, so a node a
+ * few blocks behind is waited out. Answers the first record that holds a gift, or null when none came. Never throws.
+ */
+export async function readGiftRecord(client: Pick<PublicClient, "readContract">, vault: Address, giftId: bigint, blockNumber?: bigint) {
+  for (let tries = 0; tries < GIFT_READ_TRIES; tries += 1) {
+    if (tries > 0) await sleep(POLL_MS);
+    try {
+      const read = await client.readContract({ address: vault, abi: bStockGiftVaultAbi, functionName: "getGift", args: [giftId], blockNumber });
+      if (stateOf(read.state) !== "None") return read;
+    } catch {
+      // A node without the block asked for yet answers an error rather than a gift: not yet, like an empty one.
+    }
+  }
+  return null;
+}
+
+/**
+ * The gift purchase `txHash` made in `vault` for what the agent `asked`, held to the send page's readBack rules.
+ * Waits up to two minutes for the receipt, then decodes only the logs `vault` emitted, with the version 3 BNB vault's
+ * ABI. Answers the gift only when the vault emitted exactly one GiftCreated and exactly one GiftBought, both for the
+ * same gift; GiftCreated names this claim key and `asked.sender` as sender; GiftBought names `asked.sender` as payer,
+ * took at most `asked.amountIn` and received at least `asked.minStockOut` and at least amountPerSlot times slots; and
+ * the vault's own getGift, read at the receipt's block by readGiftRecord, holds that claim key, state Open,
+ * `asked.sender` as sender, and the event's stock, slots and amount per slot. Otherwise answers a BoughtGiftRefusal.
+ * Never throws.
  */
 export async function readBoughtGift(
   client: Pick<PublicClient, "waitForTransactionReceipt" | "readContract">,
   vault: Address,
   txHash: Hex,
-  claimKeyAddress: Address,
+  asked: BoughtGiftAsked,
 ): Promise<BoughtGift | BoughtGiftRefusal> {
   const escrow = escrowVault(vault);
   if (escrow === null) return "not_moi_vault";
-  const key = parseAddress(claimKeyAddress);
+  const key = parseAddress(asked.claimKey);
   if (key === null) return "wrong_key";
+  const sender = parseAddress(asked.sender);
+  if (sender === null) return "wrong_sender";
   let receipt: TransactionReceipt;
   try {
     receipt = await client.waitForTransactionReceipt({ hash: txHash, timeout: RECEIPT_WAIT_MS });
@@ -152,6 +207,10 @@ export async function readBoughtGift(
     return "receipt_unseen";
   }
   if (receipt.status !== "success") return "reverted";
+  // The record is read at this block: a read at latest from a node behind it would find no gift and refuse a gift
+  // that landed.
+  const atBlock: unknown = receipt.blockNumber;
+  if (typeof atBlock !== "bigint") return "receipt_unseen";
 
   const fromVault = receipt.logs.filter((log) => parseAddress(log.address) === escrow);
   const topicOf = (log: (typeof fromVault)[number]) => log.topics[0]?.toLowerCase();
@@ -174,15 +233,18 @@ export async function readBoughtGift(
   if (bought.length !== 1 || paid === undefined) return "not_one_bought";
   if (paid.giftId !== made.giftId) return "other_gift";
   if (parseAddress(made.claimKey) !== key) return "wrong_key";
+  if (parseAddress(made.sender) !== sender) return "wrong_sender";
+  if (parseAddress(paid.payer) !== sender) return "wrong_payer";
+  if (paid.amountIn > asked.amountIn) return "paid_more";
+  if (paid.received < asked.minStockOut) return "under_floor";
+  if (made.amountPerSlot * BigInt(made.slots) > paid.received) return "more_than_bought";
 
-  let stored;
-  try {
-    stored = await client.readContract({ address: escrow, abi: bStockGiftVaultAbi, functionName: "getGift", args: [made.giftId] });
-  } catch {
-    return "gift_unread";
-  }
+  const stored = await readGiftRecord(client, escrow, made.giftId, atBlock);
+  if (stored === null) return "gift_unread";
   if (parseAddress(stored.claimKey) !== key) return "wrong_key";
+  if (stateOf(stored.state) !== "Open") return "not_open";
+  if (parseAddress(stored.sender) !== sender) return "wrong_sender";
   const token = parseAddress(made.token);
-  if (token === null || parseAddress(stored.token) !== token || stored.slots !== made.slots) return "record_mismatch";
+  if (token === null || parseAddress(stored.token) !== token || stored.slots !== made.slots || stored.amountPerSlot !== made.amountPerSlot) return "record_mismatch";
   return { giftId: made.giftId, token, slots: made.slots, stockOut: paid.received };
 }

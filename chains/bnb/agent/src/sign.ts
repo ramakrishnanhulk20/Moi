@@ -97,19 +97,29 @@ const riskItem = z
     riskType: z.string().max(32).nullable().optional(),
   })
   .loose();
+// The most flagged addresses a preview may name, as each of its lists may hold at most 50 items. The count is taken
+// before any entry is read, so an answer naming more is refused as unreadable without building a line for each.
+const MAX_FLAGGED_ADDRESSES = 50;
+const flaggedAddresses = z
+  .custom<Record<string, unknown>>((value) => typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).length <= MAX_FLAGGED_ADDRESSES)
+  .pipe(z.record(z.string().max(128), z.object({ riskDetails: z.array(riskItem).max(50).nullable().optional() }).loose()));
+
+/** Binance's risks block, in the same shape in a sign-message preview and a contract-call preview. */
+export const previewRisksSchema = z
+  .object({
+    riskDetails: z.array(riskItem).max(50).nullable().optional(),
+    addresses: flaggedAddresses.nullable().optional(),
+    riskBehaviors: z.array(z.unknown()).max(50).nullable().optional(),
+  })
+  .loose()
+  .nullable()
+  .optional();
+export type PreviewRisks = z.infer<typeof previewRisksSchema>;
 const previewSchema = z
   .object({
     requestId: z.string().regex(ID_TEXT),
     parsedMessage: z.object({ preCheckCode: z.string().max(64).nullable().optional() }).loose().nullable().optional(),
-    risks: z
-      .object({
-        riskDetails: z.array(riskItem).max(50).nullable().optional(),
-        addresses: z.record(z.string().max(128), z.object({ riskDetails: z.array(riskItem).max(50).nullable().optional() }).loose()).nullable().optional(),
-        riskBehaviors: z.array(z.unknown()).max(50).nullable().optional(),
-      })
-      .loose()
-      .nullable()
-      .optional(),
+    risks: previewRisksSchema,
     requireConfirmation: z.boolean().optional(),
   })
   .loose();
@@ -130,15 +140,23 @@ function behaviourName(b: unknown): string {
   return constant(named);
 }
 
-/** Everything in a preview that is not a plain yes: risk items, flagged addresses, risk behaviours, a pre-check code. */
-function flagsOf(data: z.infer<typeof previewSchema>): string[] {
-  const flags = (data.risks?.riskDetails ?? []).map((r) => `risk ${riskLine(r)}`);
-  for (const [addr, entry] of Object.entries(data.risks?.addresses ?? {})) {
-    for (const r of entry.riskDetails ?? []) flags.push(`address ${shown(addr, 42)} risk ${riskLine(r)}`);
+/**
+ * Everything in a Binance preview that is not a plain yes, one line each: every risk item, every flagged address's
+ * risk items, every risk behaviour, and a pre-check code that is not empty. Message signing and contract calls both
+ * judge a preview by this one rule. A line carries codes and a capped title; with `described`, a risk item's line
+ * also carries its capped description, for a person to read, never for a refusal.
+ */
+export function previewFlags(risks: PreviewRisks, preCheckCode: unknown, described = false): string[] {
+  const line = (r: z.infer<typeof riskItem>) => {
+    const description: unknown = (r as { description?: unknown }).description;
+    return described && typeof description === "string" && description !== "" ? `${riskLine(r)}: ${shown(description, 300)}` : riskLine(r);
+  };
+  const flags = (risks?.riskDetails ?? []).map((r) => `risk ${line(r)}`);
+  for (const [addr, entry] of Object.entries(risks?.addresses ?? {})) {
+    for (const r of entry.riskDetails ?? []) flags.push(`address ${shown(addr, 42)} risk ${line(r)}`);
   }
-  for (const b of data.risks?.riskBehaviors ?? []) flags.push(`risk behaviour ${behaviourName(b)}`);
-  const pre = data.parsedMessage?.preCheckCode;
-  if (typeof pre === "string" && pre !== "") flags.push(`pre-check code ${constant(pre)}`);
+  for (const b of risks?.riskBehaviors ?? []) flags.push(`risk behaviour ${behaviourName(b)}`);
+  if (typeof preCheckCode === "string" && preCheckCode !== "") flags.push(`pre-check code ${constant(preCheckCode)}`);
   return flags;
 }
 
@@ -241,7 +259,7 @@ export async function signTypedData(baw: BawRunner, wallet: Address, typedData: 
   }
   const preview = previewSchema.safeParse(previewed);
   if (!preview.success) throw new SignRefused("unreadable", "preview", `Binance's preview of ${label} came back in a shape Moi does not recognise, so nothing was signed`);
-  const flags = flagsOf(preview.data);
+  const flags = previewFlags(preview.data.risks, preview.data.parsedMessage?.preCheckCode);
   if (flags.length > 0) throw new SignRefused("flagged", flags.join("; "), `Binance flagged ${label}, so Moi did not sign it`);
   const approvalExpected = options.approvalExpected === true;
   if (preview.data.requireConfirmation === true && !approvalExpected) {
@@ -266,7 +284,7 @@ export async function signTypedData(baw: BawRunner, wallet: Address, typedData: 
       throw new SignRefused("needs_approval", said(signed.status), `Binance is holding ${label} for approval in the Binance App, which Moi did not expect, so Moi did not wait for it`);
     }
     if (orderId === null) throw new SignRefused("unreadable", said(signed.status), `Binance gave no signature for ${label} and no order to ask about`);
-    signed = await awaitResult(baw, orderId, label, said);
+    signed = await awaitResult(baw, orderId, label, said, approvalExpected);
   }
 
   const joined = assemble(signed.signature as string, signed.signatureRecovery);
@@ -282,8 +300,11 @@ export async function signTypedData(baw: BawRunner, wallet: Address, typedData: 
   return joined;
 }
 
-/** Asks for `orderId`'s result every 3 seconds until it has a signature, ends with none, or 3 minutes pass. */
-async function awaitResult(baw: BawRunner, orderId: string, label: string, said: (status: string) => string): Promise<Signed> {
+/**
+ * Asks for `orderId`'s result every 3 seconds until it has a signature, ends with none, or 3 minutes pass. Unless
+ * `approvalExpected`, the first answer that shows the Binance App holding the signature refuses with needs_approval.
+ */
+async function awaitResult(baw: BawRunner, orderId: string, label: string, said: (status: string) => string, approvalExpected: boolean): Promise<Signed> {
   const until = Date.now() + RESULT_WAIT_MS;
   let last = said(HELD_IN_APP);
   for (;;) {
@@ -308,6 +329,11 @@ async function awaitResult(baw: BawRunner, orderId: string, label: string, said:
     }
     if (hasSignature(reply.data)) return reply.data;
     if (NO_SIGNATURE.has(reply.data.status)) throw new SignRefused("not_signed", said(reply.data.status), `Binance did not sign ${label}`);
+    // A hold first seen here is the same surprise as one seen at execute: a sender who was never told to approve in
+    // the App may approve without knowing what, so it is refused, not waited on.
+    if (reply.data.status === HELD_IN_APP && !approvalExpected) {
+      throw new SignRefused("needs_approval", said(reply.data.status), `Binance is holding ${label} for approval in the Binance App, which Moi did not expect, so Moi did not wait for it`);
+    }
     last = said(reply.data.status);
   }
   throw new SignRefused("timeout", last, `Binance gave no signature for ${label} within 3 minutes, so Moi stopped waiting`);

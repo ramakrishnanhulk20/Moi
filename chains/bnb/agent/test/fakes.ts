@@ -121,6 +121,10 @@ export type AgentWalletOptions = {
   hashes?: readonly Hex[];
   /** Runs at each sign-message preview before it answers, so a test can see what is on disk at that moment. */
   onPreview?: (primaryType: string) => void;
+  /** Fields that replace the empty ones in every contract-call preview's risks: riskDetails, addresses, riskBehaviors. */
+  callRisks?: Record<string, unknown>;
+  /** The pre-check code every contract-call preview's simulation result carries; empty when not given. */
+  callPreCheck?: string;
 };
 
 /**
@@ -177,8 +181,8 @@ export function agentWallet(key: Hex, options: AgentWalletOptions = {}) {
       return {
         requestId,
         parsedTx: { transactionType: "ContractCall", contractAddress: flagOf(args, "--to") },
-        simulationResult: { simulationCode: "000000000", simulationErrorDetail: null, preCheckCode: "" },
-        risks: { riskDetails: [], addresses: {}, riskBehaviors: [] },
+        simulationResult: { simulationCode: "000000000", simulationErrorDetail: null, preCheckCode: options.callPreCheck ?? "" },
+        risks: { riskDetails: [], addresses: {}, riskBehaviors: [], ...structuredClone(options.callRisks) },
         requireConfirmation: false,
       };
     },
@@ -268,7 +272,7 @@ export function escrowChain(state: ChainState, sent: Record<string, { to: string
     waitForTransactionReceipt: async ({ hash }: { hash: Hex }) => {
       const receipt = state.receipts[hash.toLowerCase()];
       if (receipt === undefined) throw new Error("unknown transaction");
-      return { transactionHash: hash, ...receipt };
+      return { transactionHash: hash, blockNumber: 40_000_010n, ...receipt };
     },
     getTransaction: async ({ hash }: { hash: Hex }) => {
       const mined = sent[hash.toLowerCase()];

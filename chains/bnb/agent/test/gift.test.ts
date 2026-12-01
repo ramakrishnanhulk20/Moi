@@ -93,6 +93,12 @@ type Options = {
   allowances?: bigint[];
   flag?: string[];
   confirm?: boolean;
+  /** Replaces the empty risks in the approval's contract-call preview. */
+  callRisks?: Record<string, unknown>;
+  /** The pre-check code the approval's contract-call preview carries. */
+  callPreCheck?: string;
+  /** A run with --yes: nobody reads the questions, and confirm always answers yes. */
+  unattended?: boolean;
 };
 
 const savedRecords = (dir: string): Body[] => {
@@ -110,6 +116,8 @@ function world(options: Options = {}) {
   const wallet = agentWallet(key, {
     flag: options.flag,
     hashes: [APPROVE_HASH],
+    callRisks: options.callRisks,
+    callPreCheck: options.callPreCheck,
     onPreview: (primaryType) => atPreview.push({ primaryType, records: savedRecords(linkDir) }),
   });
   const state: ChainState = {
@@ -185,6 +193,7 @@ function world(options: Options = {}) {
     fetchImpl: fetchImpl as typeof fetch,
     approver: APPROVER.address,
     linkDir,
+    unattended: options.unattended ?? false,
     confirm: async (question) => {
       questions.push(question);
       return options.confirm ?? true;
@@ -278,6 +287,26 @@ describe("sendGift", () => {
     expect(savedRecords(w.linkDir)).toEqual([]);
   });
 
+  it("refuses an order whose floor is under the shares the sender agreed to, even one Moi's approver signed", async () => {
+    // The price fell 3 percent between the price step and the quote: the order is honest about it and passes the
+    // shared check, but its floor buys fewer shares than the "at least" the sender said yes to.
+    const moved = (STOCK_OUT * 97n) / 100n;
+    const floor = (moved * 99n + 99n) / 100n;
+    const w = world({
+      tamper: async (order, purchase) => {
+        const repriced: Purchase = { ...purchase, minStockOut: floor };
+        const serverOk = await APPROVER.sign({ hash: serverOkDigest(moiDomain(56, VAULT), repriced) });
+        return { ...order, stockOut: String(moved), minStockOut: String(floor), serverOk, typedData: wire(permit2BuyTypedData(VAULT, repriced, PERMIT_NONCE)) };
+      },
+    });
+    const err = await refused(sendGift(w.deps, INPUT));
+    expect(err.message).toBe("The price moved since you confirmed. Nothing was spent. Run the gift command again for a fresh price.");
+    expect(w.previewed(PERMIT)).toBe(0);
+    expect(w.wallet.calls.some((c) => c.cmd.startsWith("contract-call"))).toBe(false);
+    expect(w.routes()).toEqual(["buy-price", "buy-challenge", "buy-quote"]);
+    expect(savedRecords(w.linkDir)).toEqual([]);
+  });
+
   it("stops at Moi's refusal of the quote with Moi's words for it, and drops the key's record", async () => {
     const w = world({ quoteRefusal: "quote:insufficient_balance" });
     const err = await refused(sendGift(w.deps, INPUT));
@@ -310,8 +339,8 @@ describe("sendGift", () => {
     expect(existsSync(path.join(w.linkDir, "gift-41.txt"))).toBe(false);
   });
 
-  it("approves exactly the gift's USDT to Permit2 when the order says the allowance is short, then pays", async () => {
-    const w = world({ current: 0n, allowances: [AMOUNT_IN] });
+  it("approves exactly the gift's USDT to Permit2 when the chain says the allowance is short, though the order says enough, then pays", async () => {
+    const w = world({ current: PLENTY, allowances: [0n, AMOUNT_IN] });
     const result = await sendGift(w.deps, INPUT);
     expect(result.txs).toEqual([APPROVE_HASH, RELAY_HASH]);
     const previews = w.wallet.calls.filter((c) => c.cmd === "contract-call preview");
@@ -324,6 +353,58 @@ describe("sendGift", () => {
     const order = w.wallet.calls.map((c) => `${c.cmd}${c.primaryType === undefined ? "" : ` ${c.primaryType}`}`);
     expect(order.indexOf("contract-call execute")).toBeLessThan(order.indexOf(`sign-message preview ${PERMIT}`));
     expect(w.questions).toHaveLength(2);
+  });
+
+  it("asks for no approval when the chain says the allowance is enough, though the order says it is short", async () => {
+    const w = world({ current: 0n, allowances: [AMOUNT_IN] });
+    const result = await sendGift(w.deps, INPUT);
+    expect(result.txs).toEqual([RELAY_HASH]);
+    expect(w.wallet.calls.some((c) => c.cmd.startsWith("contract-call"))).toBe(false);
+    expect(w.questions).toHaveLength(1);
+  });
+
+  it("never asks for the payment signature when the order has too little time left by then, and drops the record", async () => {
+    const w = world({ allowances: [0n, AMOUNT_IN] });
+    // The sender sat on the approval question until 14 seconds were left, under the 15 the relay needs.
+    w.deps.confirm = async (question) => {
+      w.questions.push(question);
+      if (question.startsWith("Let Permit2")) w.state.now = DEADLINE - 14n;
+      return true;
+    };
+    const err = await refused(sendGift(w.deps, INPUT));
+    expect(err.message).toBe("Moi's price ran out of time before the payment was signed, so the agent did not ask for that signature. No USDT was spent. Run the gift command again for a fresh price.");
+    expect(w.wallet.calls.map((c) => c.cmd)).toContain("contract-call execute");
+    expect(w.previewed(PERMIT)).toBe(0);
+    expect(w.routes()).not.toContain("buy-relay");
+    expect(savedRecords(w.linkDir)).toEqual([]);
+  });
+
+  it("stops before any approval or payment signature when the chain gives no allowance to judge by, and drops the record", async () => {
+    const w = world({ allowances: [] });
+    const err = await refused(sendGift(w.deps, INPUT));
+    expect(err.message).toMatch(/could not read what your wallet lets Permit2 spend/);
+    expect(err.message).toMatch(/Nothing was spent/);
+    expect(w.wallet.calls.some((c) => c.cmd.startsWith("contract-call"))).toBe(false);
+    expect(w.previewed(PERMIT)).toBe(0);
+    expect(savedRecords(w.linkDir)).toEqual([]);
+  });
+
+  it.each<[string, Pick<Options, "callRisks" | "callPreCheck">, string]>([
+    ["a risk item", { callRisks: { riskDetails: [{ code: "RISK_APPROVE", title: "Token approval", riskType: "CAUTION" }] } }, "RISK_APPROVE"],
+    ["a flagged address", { callRisks: { addresses: { [PERMIT2]: { riskDetails: [{ code: "RISK_ADDRESS", title: "Address linked to phishing" }] } } } }, "RISK_ADDRESS"],
+    ["a risk behaviour", { callRisks: { riskBehaviors: [{ code: "UNLIMITED_APPROVAL", level: "HIGH" }] } }, "UNLIMITED_APPROVAL"],
+    ["a pre-check code", { callPreCheck: "TX_TO_RISKY_CONTRACT" }, "TX_TO_RISKY_CONTRACT"],
+  ])("with --yes, never executes an approval Binance flags with %s, names it, and drops the key's record", async (_label, flags, code) => {
+    const w = world({ ...flags, unattended: true, current: 0n, allowances: [0n, AMOUNT_IN] });
+    const err = await refused(sendGift(w.deps, INPUT));
+    expect(err.message).toContain(code);
+    expect(err.message).toMatch(/--yes/);
+    expect(err.message).toMatch(/Stopped before the approval\. Nothing was spent\.$/);
+    const commands = w.wallet.calls.map((c) => c.cmd);
+    expect(commands).toContain("contract-call preview");
+    expect(commands).not.toContain("contract-call execute");
+    expect(w.previewed(PERMIT)).toBe(0);
+    expect(savedRecords(w.linkDir)).toEqual([]);
   });
 
   it("stops before the payment signature when the allowance is still short after the approval, and drops the record", async () => {

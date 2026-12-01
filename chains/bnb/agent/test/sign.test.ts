@@ -122,6 +122,25 @@ describe("signTypedData through the fake baw", { timeout: 45_000 }, () => {
   });
 });
 
+describe("signTypedData and the size of Binance's preview", () => {
+  const flaggedAddresses = (count: number) => Object.fromEntries(Array.from({ length: count }, (_, i) => [`0x${(i + 1).toString(16).padStart(40, "0")}`, { riskDetails: [] }]));
+  const preview = (count: number) => ({ requestId: "b92e388154b64f06a258d2db1c34336f", parsedMessage: { preCheckCode: "" }, risks: { riskDetails: [], addresses: flaggedAddresses(count), riskBehaviors: [] }, requireConfirmation: false });
+
+  it("refuses a preview naming more than 50 flagged addresses as unreadable and never executes it, and signs at 50 with no risk in them", async () => {
+    const key = generatePrivateKey();
+    const wallet = privateKeyToAddress(key);
+    const typed = payerProof(wallet);
+    const { r, s, yParity } = await sign({ hash: hashTypedData(typed), privateKey: key });
+    const done = { orderId: "4ccb9131c9e04a7e891c71631741f72c", status: "COMPLETED", signature: `${r.slice(2)}${s.slice(2)}`, signatureRecovery: yParity === 0 ? "00" : "01" };
+    const many = fakeBaw({ "sign-message preview": preview(51), "sign-message execute": done });
+    const err = await refused(signTypedData(many.runner, wallet, typed, { label: "the payer proof" }));
+    expect(err.refusal).toBe("unreadable");
+    expect(many.calls.map((args) => `${args[0]} ${args[1]}`)).toEqual(["sign-message preview"]);
+    const most = fakeBaw({ "sign-message preview": preview(50), "sign-message execute": done });
+    expect(await recoverStrict(hashTypedData(typed), await signTypedData(most.runner, wallet, typed, { label: "the payer proof" }))).toBe(wallet);
+  });
+});
+
 describe("signTypedData waiting on the Binance App", () => {
   const preview = { requestId: "b92e388154b64f06a258d2db1c34336f", parsedMessage: { preCheckCode: "" }, risks: { riskDetails: [], addresses: {}, riskBehaviors: [] }, requireConfirmation: true };
   const held = { orderId: "4ccb9131c9e04a7e891c71631741f72c", status: "PENDING_CONFIRMATION", signature: null, signatureRecovery: null };
@@ -139,6 +158,28 @@ describe("signTypedData waiting on the Binance App", () => {
     await vi.advanceTimersByTimeAsync(6_000);
     expect(await recoverStrict(hashTypedData(typed), await signing)).toBe(wallet);
     expect(polls).toBe(2);
+  });
+
+  it("refuses at once when a result poll finds an App hold nobody expected, and never takes the signature that follows", async () => {
+    vi.useFakeTimers();
+    const key = generatePrivateKey();
+    const wallet = privateKeyToAddress(key);
+    const typed = payerProof(wallet);
+    const { r, s, yParity } = await sign({ hash: hashTypedData(typed), privateKey: key });
+    const done = { ...held, status: "COMPLETED", signature: `${r.slice(2)}${s.slice(2)}`, signatureRecovery: yParity === 0 ? "00" : "01" };
+    let polls = 0;
+    const { runner } = fakeBaw({
+      "sign-message preview": { ...preview, requireConfirmation: false },
+      "sign-message execute": { ...held, status: "PROCESSING" },
+      "sign-message result": () => (++polls < 2 ? held : done),
+    });
+    const signing = signTypedData(runner, wallet, typed, { label: "the payer proof" });
+    void signing.catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(6_000);
+    const err = await refused(signing);
+    expect(err.refusal).toBe("needs_approval");
+    expect(err.binance).toContain("status PENDING_CONFIRMATION");
+    expect(polls).toBe(1);
   });
 
   it("refuses when no signature comes within 3 minutes, and not a moment later", async () => {

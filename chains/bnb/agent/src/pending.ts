@@ -2,12 +2,11 @@ import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/p
 import path from "node:path";
 import { bStockGiftVaultAbi } from "@moi/bnb/escrow/abi";
 import { parseAddress, vaultByAddress } from "@moi/escrow/registry";
-import { giftState } from "@moi/escrow/state";
 import { isAddressEqual, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
 import { privateKeyToAddress } from "viem/accounts";
 import { z } from "zod";
 import { GiftError } from "./errors.ts";
-import { linkFor } from "./giftV3.ts";
+import { linkFor, readGiftRecord } from "./giftV3.ts";
 import { saveNewLink } from "./linkfile.ts";
 
 const MAX_KEY_FILE_BYTES = 4_096;
@@ -227,14 +226,17 @@ async function recoverBuy(making: MakingGift, reads: BuyRecoveryReads, block: Ch
   }
 }
 
-// The same reads the send page's bnbBuyChain hands recoverBuy, made on the agent's own node.
+// The same reads the send page's bnbBuyChain hands recoverBuy, made on the agent's own node, except that each gift is
+// read with readGiftRecord's patience. Every id below nextGiftId holds a gift, since the vault never deletes one, so
+// an empty answer is a node behind the one that gave nextGiftId; after 8 tries it throws, and recoverBuy keeps the key.
 function escrowReads(client: Pick<PublicClient, "readContract">): BuyRecoveryReads {
   return {
     keyUsed: (vault, key, blockNumber) => client.readContract({ address: vault, abi: bStockGiftVaultAbi, functionName: "keyUsed", args: [key], blockNumber }),
     nextGiftId: (vault) => client.readContract({ address: vault, abi: bStockGiftVaultAbi, functionName: "nextGiftId" }),
     giftAt: async (vault, id) => {
-      const gift = await client.readContract({ address: vault, abi: bStockGiftVaultAbi, functionName: "getGift", args: [id] });
-      return giftState("v3", gift.state) === "None" ? null : { sender: gift.sender, claimKey: gift.claimKey };
+      const gift = await readGiftRecord(client, vault, id);
+      if (gift === null) throw new Error("The vault's record of this gift could not be read.");
+      return { sender: gift.sender, claimKey: gift.claimKey };
     },
   };
 }

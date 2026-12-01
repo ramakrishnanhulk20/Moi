@@ -140,7 +140,7 @@ async function withDeps(yes: boolean, run: (deps: GiftDeps) => Promise<number>):
     return answer === "y" || answer === "yes";
   };
   try {
-    return await run({ baw: createBawRunner(), client, pinned, fetchImpl: fetch, approver: BNB_APPROVER, linkDir: linkDir(), confirm, log: say });
+    return await run({ baw: createBawRunner(), client, pinned, fetchImpl: fetch, approver: BNB_APPROVER, linkDir: linkDir(), unattended: yes, confirm, log: say });
   } finally {
     prompt?.close();
   }

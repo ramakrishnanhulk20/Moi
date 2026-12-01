@@ -35,7 +35,7 @@ import { saveNewLink } from "./linkfile.ts";
 import { removePendingRecord, savePendingRecord, type PendingRecord } from "./pending.ts";
 import type { EscrowPinned } from "./pinned.ts";
 import { preflight } from "./preflight.ts";
-import { signTypedData } from "./sign.ts";
+import { previewFlags, previewRisksSchema, signTypedData } from "./sign.ts";
 
 export { GiftCancelled, GiftError } from "./errors.ts";
 
@@ -48,6 +48,11 @@ export type GiftDeps = {
   /** The vault approver every ServerOk must recover to: BNB_APPROVER, from the deploy record, unless a test names its own. */
   approver: Address;
   linkDir: string;
+  /**
+   * True when the command runs with --yes: nobody reads the questions and `confirm` answers yes to every one, so a
+   * transaction Binance flags is refused instead of asked about.
+   */
+  unattended: boolean;
   confirm: (summary: string) => Promise<boolean>;
   log: (line: string) => void;
 };
@@ -85,6 +90,8 @@ const SHARE_FINEST = 12;
 const MAX_LISTED_TOKENS = 100;
 const TICKER_TEXT = /^[A-Za-z][A-Za-z0-9.]{0,11}$/;
 const UNREACHABLE_WORDS = "Moi's server did not answer, so the agent stopped. Nothing was spent. Try again in a minute.";
+// The send page's PRICE_MOVED stop, in the agent's words: the page prices the gift again, the agent asks for a new run.
+const PRICE_MOVED_WORDS = "The price moved since you confirmed. Nothing was spent. Run the gift command again for a fresh price.";
 const BSC_USD = getAddress(BNB_USDT);
 const PERMIT2_ADDRESS = getAddress(PERMIT2);
 const RECEIPT_TIMEOUT_MS = 120_000;
@@ -97,12 +104,15 @@ const TX_HASH = /^0x[0-9a-fA-F]{64}$/;
 
 const lower = (a: Address) => a.toLowerCase();
 
-const riskSchema = z.object({ title: z.string().max(500), description: z.string().max(2_000).optional() }).loose();
 const previewSchema = z
   .object({
     requestId: z.string().regex(ID_TEXT),
-    simulationResult: z.object({ simulationCode: z.string().max(32).nullable().optional() }).loose().nullable().optional(),
-    risks: z.object({ riskDetails: z.array(riskSchema).max(50).optional() }).loose().nullable().optional(),
+    simulationResult: z
+      .object({ simulationCode: z.string().max(32).nullable().optional(), preCheckCode: z.string().max(64).nullable().optional() })
+      .loose()
+      .nullable()
+      .optional(),
+    risks: previewRisksSchema,
     requireConfirmation: z.boolean().optional(),
   })
   .loose();
@@ -189,9 +199,10 @@ async function readyWallet(deps: Pick<GiftDeps, "baw" | "log">, need: { giftUsd?
  * shown as "at least N shares", and the sender's yes; a fresh claim key, its key proof and the sealed note, and the
  * key's record saved with landsBefore at chain time plus 900 seconds, before any signature; the payer proof (the
  * challenge checked, then signed by Binance); the quote, judged by the shared checkBnbOrder against what the agent
- * asked for, and the record moved to the order's deadline; an approval of exactly the gift's USDT to Permit2 only
- * when the order says the allowance is short, then the allowance read again on chain; the checked order's own Permit2
- * message signed by Binance; Moi's relay; the gift read back from the receipt and the vault; the link written to
+ * asked for, refused when its floor is under the "at least" figure the sender agreed to, and the record moved to the
+ * order's deadline; an approval of exactly the gift's USDT to Permit2 only when the chain says the allowance is
+ * short, then the allowance read again on chain; at least 15 seconds left on the order, then the checked order's own
+ * Permit2 message signed by Binance; Moi's relay; the gift read back from the receipt and the vault; the link written to
  * `${linkDir}/gift-<id>.txt`, and only then the record deleted. A stop before the Permit2 signature deletes the record,
  * a stop from it on keeps it and says where (C12: the key and the link never reach `log` or a thrown message).
  * Throws GiftError with a plain-English reason; GiftCancelled when `confirm` answers no.
@@ -219,7 +230,8 @@ export async function sendGift(deps: GiftDeps, input: GiftInput): Promise<GiftRe
   const buy = makeBuyClient({ origin: pinned.serverOrigin, fetch: deps.fetchImpl });
   const price = await buy.price({ vault, token: stock.address, slots: 1, amountIn });
   if (price.kind !== "price") throw new GiftError(price.kind === "refused" ? refusedWords(price.code, false) : UNREACHABLE_WORDS);
-  const shares = sharesText(rawToShares((price.stockOut * DISPLAY_FLOOR_PERCENT) / 100n, stock.uiMultiplier), stock.decimals);
+  const shownAtLeast = (price.stockOut * DISPLAY_FLOOR_PERCENT) / 100n;
+  const shares = sharesText(rawToShares(shownAtLeast, stock.uiMultiplier), stock.decimals);
   deps.log(`For ${usdText} USDT, your friend gets at least ${shares} shares of ${stock.symbol}.`);
   const question = `Buy at least ${shares} shares of ${stock.symbol} with ${usdText} USDT from your Binance agent wallet ${wallet}, as a gift that waits up to ${days} days to be opened?`;
   if (!(await deps.confirm(question))) throw new GiftCancelled("Stopped before buying. Nothing was spent.");
@@ -233,7 +245,7 @@ export async function sendGift(deps: GiftDeps, input: GiftInput): Promise<GiftRe
     const terms: GiftTerms = { token: stock.address, slots: 1, opensAt: 0n, expiry: now + BigInt(days) * DAY_SECONDS, gateToken: zeroAddress, gateMin: 0n, claimKey };
     const record: PendingRecord = { key, vault, sender: wallet, landsBefore: Number(now + LANDS_BEFORE_START_SECONDS), firstId: firstId.toString(), createdAt: Number(now) };
     const recordFile = await savePendingRecord(deps.linkDir, record);
-    return await pay(deps, { buy, wallet, stock, amountIn, usdText, key, keyProof, note, terms, record, recordFile });
+    return await pay(deps, { buy, wallet, stock, amountIn, usdText, shownAtLeast, key, keyProof, note, terms, record, recordFile });
   } catch (err) {
     throw withoutKey(err, key);
   }
@@ -245,6 +257,8 @@ type Buying = {
   stock: Stock;
   amountIn: bigint;
   usdText: string;
+  /** The stock, in token units, behind the "at least N shares" the sender said yes to. */
+  shownAtLeast: bigint;
   key: Hex;
   keyProof: Hex;
   note: Hex;
@@ -297,10 +311,20 @@ async function pay(deps: GiftDeps, p: Buying): Promise<GiftResult> {
     if (typeof checked === "string") {
       return await fail(new GiftError(`Moi's answer did not match the gift the agent asked for (${checked}), so your wallet was not asked to pay. Nothing was spent.`));
     }
+    // A signed, honest order can still carry a floor under the figure the sender agreed to, when the price fell after
+    // the price step; paying it could bring fewer shares than the sender was told (sendBuy.ts guardBnbQuote).
+    if (checked.minStockOut < p.shownAtLeast) return await fail(new GiftError(PRICE_MOVED_WORDS));
     await savePendingRecord(deps.linkDir, { ...p.record, landsBefore: Number(checked.deadline) });
 
     const txs: Hex[] = [];
-    if (order.permit2Allowance.current < p.amountIn) {
+    // The order's own allowance figure is the server's word, bound to nothing it signed; the chain decides.
+    const before = await permit2Allowance(client, wallet);
+    if (before === null) {
+      return await fail(
+        new GiftError("Moi could not read what your wallet lets Permit2 spend, so it stopped before asking for any approval or payment signature. Nothing was spent. Run the gift command again."),
+      );
+    }
+    if (before < p.amountIn) {
       deps.log(`Your wallet lets Permit2 spend less than this gift, so it first approves exactly ${p.usdText} USDT to Permit2. This one costs a small BNB fee.`);
       const approve: Call = { to: BSC_USD, data: encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [PERMIT2_ADDRESS, p.amountIn] }) };
       try {
@@ -314,12 +338,7 @@ async function pay(deps: GiftDeps, p: Buying): Promise<GiftResult> {
         if (err instanceof GiftError) return await fail(err);
         throw err;
       }
-      let allowed: bigint | null;
-      try {
-        allowed = await client.readContract({ address: BSC_USD, abi: erc20Abi, functionName: "allowance", args: [wallet, PERMIT2_ADDRESS] });
-      } catch {
-        allowed = null;
-      }
+      const allowed = await permit2Allowance(client, wallet);
       if (allowed === null || allowed < p.amountIn) {
         return await fail(
           new GiftError(
@@ -329,6 +348,14 @@ async function pay(deps: GiftDeps, p: Buying): Promise<GiftResult> {
           ),
         );
       }
+    }
+
+    // The approval and its question can take minutes, so the time left is judged again before the payment signature:
+    // a signature over an order that can no longer be sent only leaves a key to settle later.
+    if (checked.deadline - (await chainTime(client)) < RELAY_LEAST_SECONDS) {
+      return await fail(
+        new GiftError("Moi's price ran out of time before the payment was signed, so the agent did not ask for that signature. No USDT was spent. Run the gift command again for a fresh price."),
+      );
     }
 
     // From the payment signature on, a stop keeps the key: Binance may have signed even when its answer is lost.
@@ -363,7 +390,7 @@ async function pay(deps: GiftDeps, p: Buying): Promise<GiftResult> {
       );
     }
     txs.push(relayed.hash);
-    const found = await readBoughtGift(client, vault, relayed.hash, p.terms.claimKey);
+    const found = await readBoughtGift(client, vault, relayed.hash, { claimKey: p.terms.claimKey, sender: wallet, amountIn: p.amountIn, minStockOut: checked.minStockOut });
     if (typeof found === "string") {
       return await fail(new GiftError(`Moi sent the purchase in transaction ${relayed.hash}, but the agent could not read the gift back from BNB Chain (${found}).`));
     }
@@ -387,7 +414,7 @@ async function pay(deps: GiftDeps, p: Buying): Promise<GiftResult> {
 /** How a take-back ended: the vault's own event for this gift and the agent wallet, in transaction `hash`. */
 export type TakenBack = { giftId: bigint; hash: Hex; event: "GiftTakenBack" | "DropClosed" };
 
-export type TakeBackDeps = Pick<GiftDeps, "baw" | "client" | "pinned" | "confirm" | "log">;
+export type TakeBackDeps = Pick<GiftDeps, "baw" | "client" | "pinned" | "unattended" | "confirm" | "log">;
 
 // Why a version 3 vault undoes a take-back, by its own error's name (the send page's sentWords.ts VAULT_BACK_WORDS).
 const BACK_WORDS: Readonly<Record<string, string>> = {
@@ -511,11 +538,13 @@ type CallTexts = {
  * Previews `tx` through Binance's contract-call, shows the result, asks, executes and waits for a
  * successful receipt from the sender's wallet to `tx.to` whose mined calldata is exactly `tx.data`
  * (C48). The calldata is always built in this process from pinned addresses; nothing from a server
- * reaches here (C27). Throws HeldInApp with `texts.waiting()` when the Binance App holds the
- * transaction, and sends nothing after that.
+ * reaches here (C27). Anything the preview flags (a risk item, a flagged address, a risk behaviour
+ * or a pre-check code, by sign.ts previewFlags) is shown, and the question then says so; with
+ * `deps.unattended` it refuses before execute, naming the flags. Throws HeldInApp with
+ * `texts.waiting()` when the Binance App holds the transaction, and sends nothing after that.
  */
 async function contractCall(
-  deps: Pick<GiftDeps, "baw" | "client" | "confirm" | "log">,
+  deps: Pick<GiftDeps, "baw" | "client" | "unattended" | "confirm" | "log">,
   wallet: Address,
   tx: Call,
   texts: CallTexts,
@@ -531,10 +560,16 @@ async function contractCall(
     throw new GiftError(`Binance's simulation says this transaction would fail (code ${shown(code, 16)}), so nothing was signed. ${stopped}`);
   }
   deps.log(`Binance previewed it: the simulation passed${preview.requireConfirmation === true ? ", and the Binance App will ask you to approve it" : ""}.`);
-  for (const risk of preview.risks?.riskDetails ?? []) {
-    deps.log(`Binance flags a risk: ${shown(risk.title)}${risk.description === undefined ? "" : `: ${shown(risk.description, 300)}`}`);
+  const preCheck = preview.simulationResult?.preCheckCode;
+  const flags = previewFlags(preview.risks, preCheck);
+  for (const flag of previewFlags(preview.risks, preCheck, true)) deps.log(`Binance flags this transaction: ${flag}`);
+  // With --yes every question is answered yes unread, so a flag would be waved through by nobody.
+  if (flags.length > 0 && deps.unattended) {
+    throw new GiftError(
+      `Binance flagged this transaction (${shown(flags.join("; "), 1_000)}), and with --yes nobody is here to judge that, so Moi did not send it. Run the command again without --yes to read the flags and decide. ${stopped}`,
+    );
   }
-  if (!(await deps.confirm(question))) throw new GiftCancelled(stopped);
+  if (!(await deps.confirm(flags.length > 0 ? `Binance flagged this transaction, as shown above. ${question}` : question))) throw new GiftCancelled(stopped);
 
   const executed = executeSchema.safeParse(await deps.baw(["contract-call", "execute", "--requestId", preview.requestId]));
   if (!executed.success) throw new GiftError(`Binance's reply to sending the transaction was unreadable. Check your wallet in the Binance App. ${stopped}`);
@@ -613,6 +648,16 @@ function payerProofFrom(typedData: unknown, vault: Address, payer: Address, nowS
 }
 
 const chainTime = async (client: PublicClient): Promise<bigint> => (await client.getBlock({ blockTag: "latest" })).timestamp;
+
+/** The BSC-USD `wallet` lets Permit2 move, read from the chain; null when the node gives no number. */
+async function permit2Allowance(client: PublicClient, wallet: Address): Promise<bigint | null> {
+  try {
+    const allowed: unknown = await client.readContract({ address: BSC_USD, abi: erc20Abi, functionName: "allowance", args: [wallet, PERMIT2_ADDRESS] });
+    return typeof allowed === "bigint" ? allowed : null;
+  } catch {
+    return null;
+  }
+}
 
 const escrowNextGiftId = (client: PublicClient, vault: Address): Promise<bigint> =>
   client.readContract({ address: vault, abi: bStockGiftVaultAbi, functionName: "nextGiftId" });
