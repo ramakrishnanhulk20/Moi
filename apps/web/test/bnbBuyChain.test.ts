@@ -58,6 +58,9 @@ function fakeChain(chain: Chain = bsc) {
     calls: [] as string[],
     // The block each keyUsed call was asked at, as the call named it.
     keyUsedAt: [] as unknown[],
+    // How many getGift reads fail before one answers, as a node a few blocks behind would, and the block each named.
+    getGiftFailures: 0,
+    getGiftAt: [] as unknown[],
   }
   const call = ({ to, data }: { to: Address; data: Hex }, block: unknown): Hex => {
     const target = getAddress(to)
@@ -70,6 +73,11 @@ function fakeChain(chain: Chain = bsc) {
         return encodeFunctionResult({ abi: bStockGiftVaultAbi, functionName: 'keyUsed', result: state.used.has(getAddress(read.args[0] as Address)) })
       }
       if (read.functionName === 'getGift') {
+        state.getGiftAt.push(block)
+        if (state.getGiftFailures > 0) {
+          state.getGiftFailures -= 1
+          throw new Error('header not found')
+        }
         const gift = state.gifts.get(read.args[0] as bigint)
         const empty = { sender: zeroAddress, token: zeroAddress, claimKey: zeroAddress, amountPerSlot: 0n, slots: 0, state: 0 }
         const g = gift ?? empty
@@ -143,7 +151,8 @@ function fakeChain(chain: Chain = bsc) {
         if (method === 'eth_chainId') return numberToHex(chain.id)
         throw new Error(`No fake for ${method}.`)
       },
-    }),
+      // viem's own retries would hide a failing read; the reader's retry rhythm is what these tests check.
+    }, { retryCount: 0 }),
   })
   return { client, state }
 }
@@ -196,6 +205,16 @@ describe('bnbBuyChain', () => {
     const { client, state } = fakeChain()
     state.receipts.set(TX, { status: 'success', logs: [created(), boughtLog()] })
     expect(await bnbBuyChain(client, quick).readBack(TX, EXPECT)).toEqual({ kind: 'found', giftId: 7n, amountIn: E18, received: RECEIVED, perSlot: RECEIVED })
+  })
+
+  it('readBack reads the gift at the purchase block and waits out a node that is a few blocks behind', async () => {
+    const { client, state } = fakeChain()
+    state.receipts.set(TX, { status: 'success', logs: [created(), boughtLog()] })
+    state.getGiftFailures = 3
+    expect(await bnbBuyChain(client, quick).readBack(TX, EXPECT)).toEqual({ kind: 'found', giftId: 7n, amountIn: E18, received: RECEIVED, perSlot: RECEIVED })
+    expect(state.getGiftAt).toEqual(['0x100', '0x100', '0x100', '0x100'])
+    state.getGiftFailures = 100
+    expect(await bnbBuyChain(client, quick).readBack(TX, EXPECT)).toEqual({ kind: 'unknown' })
   })
 
   it('readBack refuses anything that is not this gift as asked', async () => {

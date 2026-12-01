@@ -16,6 +16,8 @@ const PERMIT2_ADDRESS = parseAddress(PERMIT2) as Address
 /** How long a purchase or an approval is waited for once its hash is known. */
 export const RECEIPT_WAIT_MS = 120_000
 const POLL_MS = 1_500
+// Tries at reading a just-made gift, POLL_MS apart: about 12 s for a node a few blocks behind.
+const GIFT_READ_TRIES = 8
 // A random 256-bit nonce is taken this many times before giving up; one used in 2^256 makes a second try a formality.
 const NONCE_TRIES = 4
 
@@ -104,8 +106,8 @@ export function bnbBuyChain(reader: PublicClient = bnbReader(), options: BnbBuyC
   const random = options.random ?? randomNonce
   const vaultRead = (vault: Address) => ({ address: vault, abi: bStockGiftVaultAbi }) as const
 
-  const getGift = async (vault: Address, id: bigint): Promise<BnbGift | null> => {
-    const gift = await reader.readContract({ ...vaultRead(vault), functionName: 'getGift', args: [id] })
+  const getGift = async (vault: Address, id: bigint, blockNumber?: bigint): Promise<BnbGift | null> => {
+    const gift = await reader.readContract({ ...vaultRead(vault), functionName: 'getGift', args: [id], ...(blockNumber === undefined ? {} : { blockNumber }) })
     const state = giftState('v3', gift.state)
     if (state === 'None') return null
     return {
@@ -152,12 +154,18 @@ export function bnbBuyChain(reader: PublicClient = bnbReader(), options: BnbBuyC
     if (paid.length !== 1 || purchase === undefined) return { kind: 'not_found' }
     const { amountIn, received } = purchase.args
     if (amountIn > expect.amountIn || received < expect.minStockOut || slots !== expect.slots || amountPerSlot * BigInt(slots) > received) return { kind: 'not_found' }
-    let gift: BnbGift | null
-    try {
-      gift = await getGift(expect.vault, giftId)
-    } catch {
-      return { kind: 'unknown' }
+    // Read at the purchase's own block, a few times: a node behind the one that served the receipt has no such block
+    // yet, and giving up on the first try would show a stop for a gift that landed.
+    let gift: BnbGift | null | undefined
+    for (let tries = 0; tries < GIFT_READ_TRIES && gift === undefined; tries += 1) {
+      if (tries > 0) await new Promise((resolve) => setTimeout(resolve, options.pollMs ?? POLL_MS))
+      try {
+        gift = await getGift(expect.vault, giftId, mined.blockNumber)
+      } catch {
+        gift = undefined
+      }
     }
+    if (gift === undefined) return { kind: 'unknown' }
     const agrees =
       gift !== null &&
       gift.state === 'Open' &&
