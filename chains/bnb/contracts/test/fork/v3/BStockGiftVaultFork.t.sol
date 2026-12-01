@@ -4,11 +4,12 @@ pragma solidity 0.8.28;
 // BStockGiftVault on a fork of the latest BNB Chain block, against real state: real BSC-USD, Binance's real trading
 // contract (and hostile code etched at its address), real Permit2, and the nine real bStocks with their live
 // compliance and pause contracts. A fresh vault is deployed in the fork listing all nine. Purchases run real
-// trading call data that scratchpad/bnb-vault-v3-fork/run-fork.mjs passes in as MOI_V3_ROUTES; without it every
-// test fails in setUp with a message naming that script, so no run can pass with the real trade left out. The
-// issuer's blocklist and pause accounts, checked with hasRole in setUp, are impersonated in the fork only. Nothing
-// here signs or sends a mainnet transaction.
-// Run: node scratchpad/bnb-vault-v3-fork/run-fork.mjs (gets call data, forks, runs).
+// trading call data that chains/bnb/contracts/script/run-fork.mjs passes in as MOI_V3_ROUTES. Without it the whole
+// suite is skipped in setUp, before any fork, with a message naming that script, so no run of this suite can pass
+// with the real trade left out; a MOI_V3_ROUTES that is set but does not decode fails setUp instead. The issuer's
+// blocklist and pause accounts, checked with hasRole in setUp, are impersonated in the fork only. Nothing here signs
+// or sends a mainnet transaction.
+// Run from the repo root: node chains/bnb/contracts/script/run-fork.mjs (gets call data, forks, runs).
 // Does NOT cover: live wallet apps (MetaMask, OKX, Binance Wallet) building or signing these messages, since the
 // EIP-7702 tests sign with a fresh key delegated to each vendor's live delegate, as a wallet signs typed data; any
 // trading route other than the ones passed in (run-fork.mjs records which, and when only gift 15's NVDAB route is
@@ -193,6 +194,13 @@ contract BStockGiftVaultForkTest is Test {
     uint256 private _keyCount;
 
     function setUp() public {
+        // Read as text first, so only an unset or empty value skips; anything else must decode in _loadRoutes.
+        if (bytes(vm.envOr("MOI_V3_ROUTES", string(""))).length == 0) {
+            vm.skip(
+                true,
+                "MOI_V3_ROUTES is not set: run node script/run-fork.mjs in chains/bnb/contracts, or node chains/bnb/contracts/script/run-fork.mjs from the repo root"
+            );
+        }
         if (block.chainid != 56) vm.createSelectFork("bsc");
         assertEq(block.chainid, 56);
         address[] memory nine = _nine();
@@ -238,9 +246,9 @@ contract BStockGiftVaultForkTest is Test {
 
     function _loadRoutes() internal {
         bytes memory raw = vm.envOr("MOI_V3_ROUTES", bytes(""));
-        require(raw.length != 0, "MOI_V3_ROUTES is not set: run node scratchpad/bnb-vault-v3-fork/run-fork.mjs");
+        require(raw.length != 0, "MOI_V3_ROUTES holds no bytes: run node chains/bnb/contracts/script/run-fork.mjs");
         Route[] memory list = abi.decode(raw, (Route[]));
-        require(list.length != 0, "MOI_V3_ROUTES holds no route: run node scratchpad/bnb-vault-v3-fork/run-fork.mjs");
+        require(list.length != 0, "MOI_V3_ROUTES holds no route: run node chains/bnb/contracts/script/run-fork.mjs");
         for (uint256 i = 0; i < list.length; ++i) {
             assertTrue(vault.isListed(list[i].stock), "a route buys a stock the vault lists");
             assertEq(bytes4(list[i].data), TRADE_SELECTOR, "a route calls the one trading function");
@@ -1146,7 +1154,7 @@ contract BStockGiftVaultForkTest is Test {
         for (uint256 i = 0; i < _routes.length; ++i) {
             if (_routes[i].stock == NVDAB) return _routes[i];
         }
-        revert("no NVDAB route in MOI_V3_ROUTES: run node scratchpad/bnb-vault-v3-fork/run-fork.mjs");
+        revert("no NVDAB route in MOI_V3_ROUTES: run node chains/bnb/contracts/script/run-fork.mjs");
     }
 
     /// @dev Points Binance's bStock beacon at `logic`, signed in the fork only by the beacon owner's key.

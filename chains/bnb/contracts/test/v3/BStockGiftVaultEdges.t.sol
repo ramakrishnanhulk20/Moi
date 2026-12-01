@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.28;
 
-// Edge tests for BStockGiftVault: a trading contract that turns hostile in each way listed in the work order, token
+// Edge tests for BStockGiftVault: a trading contract that turns hostile in each way HostileTrader models, token
 // rules that answer badly or refuse (V3-C35 to V3-C37), a listed and owed stock whose code is swapped for a lookalike
 // whose balance reads revert (at will, or only while the vault's BSC-USD is at rest), a caller that leaves too
 // little gas for a rule read, the addresses a purchase may call (V3-C79), trailing call data (V3-C33) and the gas of

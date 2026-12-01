@@ -333,7 +333,15 @@ sh install-deps.sh
 forge test
 ```
 
-The BNB Chain run includes 10 fork tests and 19 attack tests that read BNB Chain mainnet, so it needs a network connection. The Base run above is the unit profile and works offline. On Windows, a very deep folder path can make `install-deps.sh` stop with "cannot write keep file". Clone near the root of a drive, or run `git config --global core.longpaths true` first.
+The BNB Chain run includes 21 fork tests and 19 attack tests that read BNB Chain mainnet, so it needs a network connection. It skips one suite, the new vault's fork tests in `test/fork/v3/BStockGiftVaultFork.t.sol`, because they buy through Binance's real trading contract with call data that is only good for about 30 seconds and so cannot be kept in the repository. Forge lists that suite as one skipped `setUp()`, with the command to run instead. From the repository root, after `npm ci`:
+
+```sh
+node chains/bnb/contracts/script/run-fork.mjs
+```
+
+It needs no `.env` and no keys, and it sends nothing. It first asks a Moi site on `localhost:3010` for fresh call data. With no site running, it replays the real router call of BNB Chain gift 15 (1 USDT into NVDAB) with a new deadline and half the original minimum, since that minimum was set at 27 November's price. It then forks the latest block, runs both suites in `test/fork/v3`, and writes forge's output and a record of which routes ran to `chains/bnb/contracts/out/fork-run`.
+
+The Base run above is the unit profile and works offline. On Windows, a very deep folder path can make `install-deps.sh` stop with "cannot write keep file". Clone near the root of a drive, or run `git config --global core.longpaths true` first.
 
 To run the site, copy `.env.example` to `.env` at the repository root, fill in the settings below, and run:
 
@@ -409,7 +417,7 @@ curl https://moigift.site/api/proof
 
 ## Test results
 
-These ran on 1 December 2026 with Node v26.7.0, npm 11.19.0 and forge 1.8.6, except the BNB Chain contract run, which is from 27 November 2026. Each block below is the command, then the summary lines of its run exactly as printed.
+These ran on 1 December 2026 with Node v26.7.0, npm 11.19.0 and forge 1.8.6. Each block below is the command, then the summary lines of its run exactly as printed.
 
 ```text
 cd apps/web && npx vitest run
@@ -432,12 +440,15 @@ cd chains/base/contracts && FOUNDRY_PROFILE=unit forge test --match-path "test/u
 Ran 6 test suites in 27.06s (36.86s CPU time): 166 tests passed, 0 failed, 0 skipped (166 total tests)
 
 cd chains/bnb/contracts && forge test
-Ran 8 test suites in 24.30s (50.05s CPU time): 127 tests passed, 0 failed, 0 skipped (127 total tests)
+Ran 14 test suites in 33.03s (101.18s CPU time): 210 tests passed, 0 failed, 1 skipped (211 total tests)
+
+node chains/bnb/contracts/script/run-fork.mjs
+Ran 2 test suites in 24.67s (31.54s CPU time): 39 tests passed, 0 failed, 0 skipped (39 total tests)
 ```
 
-That is 3,777 TypeScript tests and 293 contract tests passing. The 2 skipped BNB core tests are fork tests: they run with `MOI_FORK_TESTS=1` and need `anvil` and a network connection.
+That is 3,777 TypeScript tests and 376 contract tests passing in the plain runs, and 28 more in the BNB Chain fork run. The 2 skipped BNB core tests are fork tests: they run with `MOI_FORK_TESTS=1` and need `anvil` and a network connection. The 1 skipped BNB Chain contract entry is the new vault's fork suite, skipped whole in its `setUp()` until `run-fork.mjs` passes it real call data.
 
-The 127 BNB Chain contract tests are 79 unit tests, 8 fuzz tests at 10,000 runs each, 8 reentrancy tests, 10 fork tests against the real NVDAB token, 19 attack tests on a fork of the live vault, 2 test-vector checks and 1 invariant test.
+The 210 BNB Chain contract tests that pass in the plain run are 149 unit tests (79 for the first vault, 39 for the new vault and 31 edge cases for the new vault), 8 fuzz tests at 10,000 runs each, 8 reentrancy tests, 10 fork tests against the real NVDAB token, 11 fork tests of the new vault's deploy script, 19 attack tests on a fork of the live first vault, 3 test-vector checks and 2 invariant tests. The fork run adds the new vault's 28 fork tests against real BSC-USD, Binance's trading contract, Permit2 and the nine bStocks, and runs the 11 deploy tests again.
 
 What these runs do not cover. The TypeScript suites run offline, so none touches a live network, a wallet or Privy's sign-in round trip. The Base contract run is the unit profile only: the Base fork tests and the invariant test in `chains/base/contracts/test/fork` and `test/invariant` were not part of it. The live proofs, the transactions above and the attack records below cover the chain side.
 

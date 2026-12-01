@@ -9,8 +9,9 @@ pragma solidity 0.8.28;
 // Run from chains/bnb/contracts (it forks the foundry.toml "bsc" node itself unless already on chain 56):
 //   ~/.foundry/bin/forge test --match-path test/fork/v3/DeployBStockGiftVault.t.sol -vv
 // Does NOT cover: the real deploying key, which no test holds; forge's own sending of the transaction and its fee;
-// explorer verification; gifts, purchases and claims on the deployed vault (BStockGiftVaultFork.t.sol and
-// scratchpad/bnb-vault-v3-live/simulate.mjs cover those); anything on the chain after the fork block.
+// explorer verification; gifts, purchases and claims on the deployed vault (BStockGiftVaultFork.t.sol covers those,
+// and a separate live check outside this suite deploys the vault, buys a gift through real Permit2 and claims it in
+// one simulation against live BNB Chain state, sending nothing); anything on the chain after the fork block.
 
 import {Test, console} from "forge-std/Test.sol";
 import {GiftEscrow} from "@moi/vault-core/GiftEscrow.sol";

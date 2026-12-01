@@ -8,7 +8,8 @@ pragma solidity 0.8.28;
 // production (payer, claim key, approver); a key is keccak256 of its label in the file and must never hold funds.
 // The approval is signed for the vault's approvalEpoch() after three stops and the two approver changes that lifted
 // the first two, so it is 5, not zero.
-// scratchpad/bnb-vault-v3-live/vectors-check.mjs recomputes every value with viem.
+// A separate check outside this suite recomputes every value in the file with viem, from the file's own inputs, and
+// compares Permit2's domain separator with real Permit2 on BNB Chain in one read-only call.
 // Does NOT cover: the vault accepting these signatures inside buyAndGift, claim or decline (the unit and fork suites
 // do), real Permit2 checking its digest (the fork suite and the live simulation do), other chain ids or vault
 // addresses, or the TypeScript tests that read the file.

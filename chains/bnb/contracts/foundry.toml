@@ -34,7 +34,7 @@ fail_on_revert = false
 # Tests and mocks are hostile on purpose (zero addresses, assembly bombs, raw calls), so only src/ is linted.
 ignore = ["test/**/*.sol"]
 exclude_lints = [
-    # The work order places ITokenCompliance and ICompliance in GiftVault.sol next to the vault.
+    # GiftVault.sol keeps ITokenCompliance and ICompliance, the bStock rule interfaces only it calls, beside the vault.
     "multi-contract-file",
     # Gift expiry is a time window by design (threat model C8); a few seconds of validator drift is accepted.
     "block-timestamp",

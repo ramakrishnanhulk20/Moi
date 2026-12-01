@@ -11,7 +11,7 @@ pragma solidity 0.8.28;
 // covers it with a mock), the relayer and claim page off chain (packages/core/scripts/attacks), a real mempool race
 // (C32 replays the victim's exact arguments from another address instead), mainnet gas prices, or anything that
 // changes on mainnet after the fork block. Judges may claim gifts 3 to 10 at any time, so each test reads which
-// live gifts are still open.
+// live gifts are still open, and reads each one's own token, since live gifts are not all NVDAB.
 
 import {Test, console} from "forge-std/Test.sol";
 import {IAccessControl} from "@openzeppelin/contracts/access/IAccessControl.sol";
@@ -42,7 +42,7 @@ interface ILiveBStock {
 }
 
 contract LiveVaultAttacksTest is Test {
-    /// @dev The vault Moi runs on BSC mainnet (STATE.md, README).
+    /// @dev The first vault Moi deployed on BSC mainnet, listed with its explorer link in the README.
     GiftVault internal constant VAULT = GiftVault(0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C);
     address internal constant NVDAB = 0x02Fca66C1D1aFB4E2A7884261eB00F63598a7436;
     address internal constant TSLAB = 0x5b1910eAaD6450E50f816082Aa078C41F10C292f;
@@ -153,12 +153,12 @@ contract LiveVaultAttacksTest is Test {
         assertEq(ILivePauseManager(PAUSE_MANAGER).isTokenPaused(token), paused);
     }
 
-    function _setBlocked(address who, bool blocked) internal {
+    function _setBlocked(address token, address who, bool blocked) internal {
         address[] memory list = new address[](1);
         list[0] = who;
         vm.prank(BLOCKLIST_OPS);
-        if (blocked) ILiveCompliance(COMPLIANCE).addToBlocklist(NVDAB, list);
-        else ILiveCompliance(COMPLIANCE).removeFromBlocklist(NVDAB, list);
+        if (blocked) ILiveCompliance(COMPLIANCE).addToBlocklist(token, list);
+        else ILiveCompliance(COMPLIANCE).removeFromBlocklist(token, list);
     }
 
     function _assertOpen(uint256 giftId) internal view {
@@ -207,11 +207,12 @@ contract LiveVaultAttacksTest is Test {
 
         uint256 g = _aRealOpenGift();
         GiftVault.Gift memory gift = VAULT.getGift(g);
+        IERC20 token = IERC20(gift.token);
         if (block.timestamp < gift.expiry) vm.warp(gift.expiry);
-        uint256 senderBefore = nvdab.balanceOf(gift.sender);
+        uint256 senderBefore = token.balanceOf(gift.sender);
         vm.prank(stranger);
         VAULT.refund(g);
-        assertEq(nvdab.balanceOf(gift.sender), senderBefore + gift.amount);
+        assertEq(token.balanceOf(gift.sender), senderBefore + gift.amount);
 
         bytes memory sig = _sign(attackerPk, VAULT.claimDigest(g, attacker));
         vm.prank(stranger);
@@ -220,7 +221,8 @@ contract LiveVaultAttacksTest is Test {
         vm.prank(relayer);
         vm.expectRevert(GiftVault.GiftNotOpen.selector);
         VAULT.claim(g, attacker, sig);
-        assertEq(nvdab.balanceOf(gift.sender), senderBefore + gift.amount);
+        assertEq(token.balanceOf(gift.sender), senderBefore + gift.amount);
+        assertEq(token.balanceOf(attacker), 0);
         assertEq(nvdab.balanceOf(attacker), 0);
         console.log("C1 refund then refund again and claim a live gift: REFUSED GiftNotOpen, paid once to its sender");
     }
@@ -480,15 +482,19 @@ contract LiveVaultAttacksTest is Test {
         VAULT.createGift(NVDAB, AMOUNT, key, expiry, "", proof);
         vm.stopPrank();
 
-        vm.prank(owner);
-        VAULT.pause();
         GiftVault.Gift memory gift = VAULT.getGift(g);
+        vm.startPrank(owner);
+        if (gift.token != NVDAB) VAULT.setTokenListed(gift.token, false);
+        VAULT.pause();
+        vm.stopPrank();
+        assertFalse(VAULT.isListed(gift.token));
         vm.warp(gift.expiry);
-        uint256 senderBefore = nvdab.balanceOf(gift.sender);
+        IERC20 token = IERC20(gift.token);
+        uint256 senderBefore = token.balanceOf(gift.sender);
         vm.prank(stranger);
         VAULT.refund(g);
-        assertEq(nvdab.balanceOf(gift.sender), senderBefore + gift.amount);
-        console.log("C5 live owner delists NVDAB then pauses: a claim and an expired live gift's refund still pay out");
+        assertEq(token.balanceOf(gift.sender), senderBefore + gift.amount);
+        console.log("C5 live owner delists NVDAB and the live gift's token, then pauses: a claim and the live refund still pay out");
     }
 
     function test_attack_C5_upgradeCallsFailAndNoProxySlotsAreSet() public {
@@ -529,17 +535,18 @@ contract LiveVaultAttacksTest is Test {
 
         GiftVault.Gift memory gift = VAULT.getGift(g);
         vm.warp(gift.expiry);
-        _setIssuerPause(NVDAB, true);
+        _setIssuerPause(gift.token, true);
         vm.prank(stranger);
         vm.expectRevert(ILiveBStock.TokenPaused.selector);
         VAULT.refund(g);
         _assertOpen(g);
-        _setIssuerPause(NVDAB, false);
-        uint256 senderBefore = nvdab.balanceOf(gift.sender);
+        _setIssuerPause(gift.token, false);
+        IERC20 token = IERC20(gift.token);
+        uint256 senderBefore = token.balanceOf(gift.sender);
         vm.prank(stranger);
         VAULT.refund(g);
-        assertEq(nvdab.balanceOf(gift.sender), senderBefore + gift.amount);
-        console.log("C6 Binance pauses NVDAB: claim and a live gift's refund REFUSED TokenPaused, gifts stay Open, both pay after unpause");
+        assertEq(token.balanceOf(gift.sender), senderBefore + gift.amount);
+        console.log("C6 Binance pauses NVDAB, then the live gift's token: claim and refund REFUSED TokenPaused, gifts stay Open, both pay after unpause");
     }
 
     // C7: a sender the token now refuses cannot exit through claim
@@ -547,12 +554,13 @@ contract LiveVaultAttacksTest is Test {
     function test_attack_C7_issuerBlockedSenderCannotExitThroughClaim() public {
         uint256 g = _aRealOpenGift();
         address liveSender = VAULT.getGift(g).sender;
+        address liveToken = VAULT.getGift(g).token;
         (uint256 fresh, uint256 pk) = _newGift(7 days);
         address freshWallet = makeAddr("blocked-sender-fresh-wallet");
         bytes memory sig = _sign(pk, VAULT.claimDigest(fresh, freshWallet));
 
-        _setBlocked(sender, true);
-        _setBlocked(liveSender, true);
+        _setBlocked(NVDAB, sender, true);
+        _setBlocked(liveToken, liveSender, true);
         assertFalse(VAULT.senderIsCompliant(fresh));
         assertFalse(VAULT.senderIsCompliant(g));
         vm.prank(relayer);
@@ -561,8 +569,8 @@ contract LiveVaultAttacksTest is Test {
         _assertOpen(fresh);
         assertEq(nvdab.balanceOf(freshWallet), 0);
 
-        _setBlocked(sender, false);
-        _setBlocked(liveSender, false);
+        _setBlocked(NVDAB, sender, false);
+        _setBlocked(liveToken, liveSender, false);
         assertTrue(VAULT.senderIsCompliant(g));
         vm.prank(relayer);
         VAULT.claim(fresh, freshWallet, sig);
@@ -651,10 +659,11 @@ contract LiveVaultAttacksTest is Test {
         assertEq(nvdab.balanceOf(friend), AMOUNT);
         GiftVault.Gift memory gift = VAULT.getGift(g);
         vm.warp(gift.expiry);
-        uint256 senderBefore = nvdab.balanceOf(gift.sender);
+        IERC20 token = IERC20(gift.token);
+        uint256 senderBefore = token.balanceOf(gift.sender);
         vm.prank(stranger);
         VAULT.refund(g);
-        assertEq(nvdab.balanceOf(gift.sender), senderBefore + gift.amount);
+        assertEq(token.balanceOf(gift.sender), senderBefore + gift.amount);
         assertEq(VAULT.liabilities(TSLAB), 0);
         console.log("C10 TSLAB paused and every call to it reverting: NVDAB claim and live refund still pay; TSLAB gift REFUSED");
     }

@@ -217,11 +217,11 @@ cd chains/bnb/contracts && forge test --match-path "test/attacks/*" --fork-url h
 npm run attacks --workspace=@moi/bnb
 ```
 
-The first attacks the live vault's code on a fork of mainnet. The second attacks the server code in process against a fresh vault on an anvil fork. Neither signs anything for mainnet. The contract attacks last ran on 8 October 2026 and the server attacks on 26 November 2026. Their last lines were:
+The first attacks the live vault's code on a fork of mainnet. The second attacks the server code in process against a fresh vault on an anvil fork. Neither signs anything for mainnet. The contract attacks last ran on 1 December 2026 and the server attacks on 26 November 2026. Their last lines were:
 
 ```text
-Suite result: ok. 19 passed; 0 failed; 0 skipped; finished in 17.20s (111.22s CPU time)
-Ran 1 test suite in 18.54s (17.20s CPU time): 19 tests passed, 0 failed, 0 skipped (19 total tests)
+Suite result: ok. 19 passed; 0 failed; 0 skipped; finished in 21.74s (167.92s CPU time)
+Ran 1 test suite in 22.31s (21.74s CPU time): 19 tests passed, 0 failed, 0 skipped (19 total tests)
 ```
 
 ```text
@@ -232,7 +232,7 @@ The second command needs Foundry's `anvil` and a built `chains/bnb/contracts/out
 
 ## Quick start for developers
 
-You need Node 22 or newer and npm, and Foundry for the contracts. Install Foundry with `curl -L https://foundry.paradigm.xyz | bash`, then run `foundryup` ([getfoundry.sh](https://getfoundry.sh) has the other ways). The repo pins no Foundry version: `foundry.toml` pins only the Solidity compiler, 0.8.28. The core and agent counts below were run on Node 26.7.0 and npm 11.19.0, and the forge counts with forge 1.8.1.
+You need Node 22 or newer and npm, and Foundry for the contracts. Install Foundry with `curl -L https://foundry.paradigm.xyz | bash`, then run `foundryup` ([getfoundry.sh](https://getfoundry.sh) has the other ways). The repo pins no Foundry version: `foundry.toml` pins only the Solidity compiler, 0.8.28. The core and agent counts below were run on Node 26.7.0 and npm 11.19.0, and the forge counts with forge 1.8.6.
 
 ```bash
 git clone https://github.com/ramakrishnanhulk20/Moi.git
@@ -242,7 +242,7 @@ npm test
 cd chains/bnb/contracts && sh install-deps.sh && forge test
 ```
 
-`npm test` type-checks, then runs the core and agent tests. `install-deps.sh` installs OpenZeppelin v5.7.0 and forge-std v1.17.0 into `chains/bnb/contracts/lib`. The forge run includes 10 fork tests and 19 attack tests that read BNB Chain mainnet, so it needs a network connection.
+`npm test` type-checks, then runs the core and agent tests. `install-deps.sh` installs OpenZeppelin v5.7.0 and forge-std v1.17.0 into `chains/bnb/contracts/lib`. The forge run includes 21 fork tests and 19 attack tests that read BNB Chain mainnet, so it needs a network connection. It skips the new vault's fork suite, `test/fork/v3/BStockGiftVaultFork.t.sol`, whose real trading call data is only good for about 30 seconds. To run that suite, go back to the repo root and run `node chains/bnb/contracts/script/run-fork.mjs`. It gets fresh call data from a local Moi site, or with none running replays gift 15's real router call with a new deadline and half its minimum, then forks the latest block and runs the suite. It needs no `.env` and sends nothing.
 
 Three more commands, each of which needs `.env`:
 
@@ -306,7 +306,7 @@ Moi's server answers six endpoints under `/api`, all JSON, with a fixed error co
 
 ## Test results
 
-The core and agent suites ran on 26 November 2026 on Node v26.7.0 and npm 11.19.0; the forge suite ran on 8 October 2026 with forge 1.8.1. The last lines of each run:
+The core and agent suites ran on 26 November 2026 on Node v26.7.0 and npm 11.19.0; the forge runs ran on 1 December 2026 with forge 1.8.6. The last lines of each run:
 
 ```text
 npm test --workspace=@moi/bnb
@@ -318,12 +318,15 @@ npm test --workspace=@moi/agent
       Tests  50 passed (50)
 
 forge test (in chains/bnb/contracts)
-Ran 8 test suites in 87.30s (130.38s CPU time): 127 tests passed, 0 failed, 0 skipped (127 total tests)
+Ran 14 test suites in 33.03s (101.18s CPU time): 210 tests passed, 0 failed, 1 skipped (211 total tests)
+
+node chains/bnb/contracts/script/run-fork.mjs (from the repo root)
+Ran 2 test suites in 24.67s (31.54s CPU time): 39 tests passed, 0 failed, 0 skipped (39 total tests)
 ```
 
-The 2 skipped core tests are fork tests. They run with `MOI_FORK_TESTS=1` and need `anvil` and a network connection.
+The 2 skipped core tests are fork tests. They run with `MOI_FORK_TESTS=1` and need `anvil` and a network connection. The 1 skipped forge entry is the new vault's fork suite, skipped whole in its `setUp()` until `run-fork.mjs` passes it real call data.
 
-The 127 forge tests are 79 unit tests, 8 fuzz tests at 10,000 runs each, 8 reentrancy tests, 10 fork tests against the real NVDAB token, 19 attack tests on a fork of the live vault, 2 test-vector checks, and 1 invariant test. That last one checks 4 invariants across 512 runs of 128 calls each (65,536 calls in all).
+The 210 forge tests that pass are 149 unit tests (79 for GiftVault, 39 for the new BStockGiftVault and 31 edge cases for it), 8 fuzz tests at 10,000 runs each, 8 reentrancy tests, 10 fork tests against the real NVDAB token, 11 fork tests of the new vault's deploy script, 19 attack tests on a fork of the live vault, 3 test-vector checks, and 2 invariant tests. GiftVault's invariant test checks 4 invariants across 512 runs of 128 calls each (65,536 calls in all). The fork run adds the new vault's 28 fork tests against real BSC-USD, Binance's trading contract, Permit2 and the nine bStocks, and runs the 11 deploy tests again.
 
 What these do not cover: the website's pages, its Content Security Policy and the Privy sign-in round trip have no unit tests in this run, and the Google leg of the claim-key leak check needs a real browser. The server attack run uses fakes for two outside services: a Privy token checker and a Binance API that replays recorded answers. Any b402 call in that run fails. The fork is a copy of mainnet at one block, so it says nothing about what an issuer changes later.
 
