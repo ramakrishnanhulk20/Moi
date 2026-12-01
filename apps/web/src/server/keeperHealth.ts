@@ -39,7 +39,7 @@ export async function markKeeperOk(store: Store, chainId: KeeperChainId, finishe
   if (!written) log({ event: 'keeper_ok_not_written', chainId })
 }
 
-// The skips a keeper makes by design: a gift it will never pay for, which its sender brings back (ruling L). Every
+// The skips a keeper makes by design: a gift it will never pay for, which its sender brings back. Every
 // other reason, including one added after this list, is a gift the run left waiting, so it fails closed.
 const SKIPS_BY_DESIGN: ReadonlySet<unknown> = new Set(['below_floor', 'price_refused', 'not_a_launch_stock'])
 

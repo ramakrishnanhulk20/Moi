@@ -1,6 +1,6 @@
 // Not covered here: BNB Chain and Binance's API themselves. A fake node answers the vault's listedTokens and each
 // token's own reads, and a fake API answers the RWA price, so this proves the list is the vault's and which stocks are
-// offered, not today's prices; routes-live.mjs reads the deployed /api/bnb/stocks.
+// offered, not today's prices; a separate live check, not part of this suite, reads the deployed /api/bnb/stocks.
 import { getAddress, type Address } from 'viem'
 import { describe, expect, it, vi } from 'vitest'
 import { BSTOCKS } from '@moi/bnb/escrow/value'

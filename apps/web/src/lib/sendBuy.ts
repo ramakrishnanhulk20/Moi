@@ -432,7 +432,7 @@ export function applyBnbBuyEvent(rows: readonly BnbSheetRow[] | null, event: Bnb
 /** The page's own refusal code for an order that would give each person less than the figure the sender saw. */
 export const PRICE_MOVED = 'price_moved'
 
-// Ruling R1, exact. The order's own floor is the least the purchase can bring, so it is what must cover the figure
+// The order's own floor is the least the purchase can bring, so it is what must cover the figure
 // shown. A head count that is not a whole number from 1 can share nothing out, so it fails closed.
 const under = (floor: bigint, slots: number, shown: bigint): boolean => !Number.isSafeInteger(slots) || slots < 1 || floor / BigInt(slots) < shown
 

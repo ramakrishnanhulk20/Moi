@@ -4,7 +4,7 @@ import { vaultByAddress } from '@moi/escrow/registry'
 import { findUnloggedPurchases, type GiftBoughtEvent, type GiftCreatedEvent, type UnloggedPurchase } from '@moi/escrow/serverOk'
 import type { SignatureLog } from './signatureLog.ts'
 
-// The stolen-key alarm (V3-C86, ruling 8), run after each chain's daily keeper. A vault accepts a purchase only with
+// The stolen-key alarm (V3-C86), run after each chain's daily keeper. A vault accepts a purchase only with
 // a ServerOk from its approver, and Moi logs every ServerOk before it leaves the server, so a GiftBought that no
 // logged ServerOk covers was paid for with an approval Moi did not give: the approver key is out. The alarm says so in
 // the platform log and in the store; stopping the approver stays a person's click.

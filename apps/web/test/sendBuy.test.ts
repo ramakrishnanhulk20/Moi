@@ -421,7 +421,7 @@ describe('settleVaultMaking', () => {
 })
 
 describe('the key drop', () => {
-  // The reviewer's case: a purchase due by 1000 lands at 998 and the read-back misses it. The sender presses Back at
+  // The race this guards: a purchase due by 1000 lands at 998 and the read-back misses it. The sender presses Back at
   // 1001, the time comes from a node that is up to date, and the key's use from one a few blocks behind.
   const DUE = making({ landsBefore: 1_000 })
   const unusedAt = (now: bigint, chainId: VaultChainId = 8453) => recovery(chainId, { used: false, now })

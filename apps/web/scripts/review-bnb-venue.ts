@@ -1,4 +1,4 @@
-// Prints BNB Chain's version 3 venue fingerprint (ruling 4, V3-C83) beside the review on record, and records it only
+// Prints BNB Chain's version 3 venue fingerprint (V3-C83) beside the review on record, and records it only
 // when asked to.
 //   npx tsx scripts/review-bnb-venue.ts            (from apps/web: prints, writes nothing)
 //   npx tsx scripts/review-bnb-venue.ts --record   (records the fingerprint it prints, read at that same block)

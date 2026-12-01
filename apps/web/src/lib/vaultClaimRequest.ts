@@ -8,8 +8,8 @@ import { decimalBig, hexBytes, postJson, type PostReply } from './buyCommon.ts'
 import { giftIdInRange, v3VaultAddress, type VaultChainId } from './vaultGiftRead.ts'
 
 // What a version 3 gift's page sends to Moi's gate on either chain, and how it reads the answer. The link's key
-// signs in the browser and never leaves it: the gate only ever sees the signature. Moi's relayer sends every claim
-// (ruling C), so no body here ever asks for an approval to send from a wallet.
+// signs in the browser and never leaves it: the gate only ever sees the signature. Moi's relayer sends every claim,
+// so a friend never pays a fee, and no body here ever asks for an approval to send from a wallet.
 
 /** Each chain's routes live under its own path, so a new chain adds a line here and never a default. */
 export const ROUTES: Readonly<Record<VaultChainId, string>> = Object.freeze({ 8453: '/api/base', 56: '/api/bnb' })

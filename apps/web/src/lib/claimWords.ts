@@ -8,7 +8,7 @@ export type RefusalWords = Readonly<{ text: string; again: boolean }>
 const later = 'Nothing was lost. Wait a minute and try again.'
 
 // No refusal says a gift goes back by itself. That holds only while its chain's keeper works, which these words cannot
-// see, and never for a gift under the $0.50 floor (ruling L); so each says who can bring it back, true either way.
+// see, and never for a gift under the $0.50 floor; so each says who can bring it back, true either way.
 const CLAIM_WORDS: Readonly<Record<string, RefusalWords>> = {
   bad_request: { text: 'Something in this link did not read correctly. Open the gift again from the link exactly as it was sent.', again: false },
   blocked_place: { text: 'These stock tokens cannot be received in the country you are in, so this gift cannot be opened here. It stays safe, and the sender can bring it back.', again: false },
@@ -136,7 +136,7 @@ export function knowsDeclineCode(code: string): boolean {
 }
 
 /**
- * The line a v3 gift's page shows while it sends a relayed claim once more (ruling N): only after
+ * The line a v3 gift's page shows while it sends a relayed claim once more: only after
  * 'relay_failed:simulation_failed', and only when the vault's approvalEpoch read after the failure is past the one
  * read before the claim, because Moi's go-ahead was signed for an epoch that has since ended. Null in every other
  * case, so the page retries only when this answers a line, and only once.

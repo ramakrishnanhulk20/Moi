@@ -234,7 +234,7 @@ export function whoPaysLine(way: VaultTakeBackWay, coin: string): string {
 }
 
 /**
- * The line that promises a gift comes back by itself, or null wherever that would not be true (ruling L): only a gift
+ * The line that promises a gift comes back by itself, or null wherever that would not be true: only a gift
  * saved in a version 3 vault, whose slot was worth at least $0.50 when it was made (slotSponsored), while it is open
  * and before its expiry by the chain's clock. Even then the promise is made only while `keeperWorking`, the gift's
  * chain keeper having run clean in the last 48 hours; otherwise the same place says how the sender brings it back.

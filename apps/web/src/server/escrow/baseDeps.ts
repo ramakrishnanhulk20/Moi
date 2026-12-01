@@ -31,7 +31,7 @@ import { signatureLog, type SignatureLog } from './signatureLog.ts'
 import { venueReviews, type VenueReviews } from './venueReview.ts'
 
 // Everything the version 3 Base routes run on, built once per server instance and only after the start-up checks
-// pass (ruling 23): the vault's approver key, its setting, the deploy record and the vault's approver() are one
+// pass (V3-C67): the vault's approver key, its setting, the deploy record and the vault's approver() are one
 // address, the vault's owner is no key this server holds, and the store answers. Any problem stops these routes
 // alone; the first vault's routes and BNB Chain's never build any of this.
 
@@ -132,7 +132,7 @@ export type ServerOkChainParts = Readonly<{
 }>
 
 /**
- * The ServerOkChain for one Base purchase, pinned to its quote (ruling 1, S7 ruling 2): latestBlock answers the
+ * The ServerOkChain for one Base purchase, pinned to its quote: latestBlock answers the
  * quote's own block and time, so the deadline is that block's time plus 300 seconds and every read decideServerOk
  * makes is at that block; quoteTrade answers the quote itself (quoteBuy's basis); readSecondPrice is
  * chainlinkSecondPrice; readVenue is baseVenue.ts's fingerprint beside the review stored for the stock's pool, and
@@ -291,7 +291,7 @@ export async function buildBaseEscrowDeps(
 export const baseEscrowDeps: LazyDeps<BaseEscrowDeps> = lazyDeps('base-escrow', () => buildBaseEscrowDeps())
 
 /**
- * Whether the request's body is a JSON object with its own `vault` field (ruling 21): a claim, decline or wallet
+ * Whether the request's body is a JSON object with its own `vault` field: a claim, decline or wallet
  * challenge for a version 3 vault names its vault, and one for the first vault never did. Read from a copy, so the
  * request is left whole for whichever route takes it, under http.ts's same size cap; anything that does not read as
  * such an object is false and goes to the first vault's handler, which refuses it as before.

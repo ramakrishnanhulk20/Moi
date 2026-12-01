@@ -278,7 +278,7 @@ describe('a version 3 row on either chain', () => {
     const drop = drawAny(sent(chainId, { people: 5, usdcIn: '25000000', claimKey: null }), v3Read(chainId, snapshot('Open', { slots: 5, claimed: 2 })))
     expect(drop).toMatch(/Whatever nobody has opened by [^<]+, you can bring back from Your gifts\./)
     expect(drop).not.toContain('by itself')
-    // Ruling L still holds on top: a gift Moi does not cover gets neither line.
+    // The $0.50 floor still holds on top: a gift Moi does not cover gets neither line.
     keepers.answer = null
     const small = drawAny(sent(chainId, { usdcIn: '400000' }), v3Read(chainId, snapshot('Open')))
     expect(small).not.toContain('If nobody opens it by')

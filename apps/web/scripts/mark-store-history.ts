@@ -1,4 +1,4 @@
-// Writes the store's history marker once (V3-C82, ruling 9).
+// Writes the store's history marker once (V3-C82).
 //   npx tsx scripts/mark-store-history.ts       (from apps/web)
 // The version 3 slot store answers historyIntact() as 'intact' only while this key exists, and the claim gate
 // refuses every approval until then. A flush, or a restore from a copy older than the marker, loses it, and every

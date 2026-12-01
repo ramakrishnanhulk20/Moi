@@ -129,7 +129,7 @@ export function bnbRefundCall(vault: Address, giftId: bigint): WalletCall {
 export type VaultTakeBackWay = 'moi_decline' | 'take_back' | 'close' | 'refund'
 
 /**
- * Who sends each way and pays its fee, and the vault's own event that counts it as done (ruling K): a way is done only
+ * Who sends each way and pays its fee, and the vault's own event that counts it as done: a way is done only
  * when that event, for this gift and its sender, is in a receipt from Moi's reader.
  */
 export const VAULT_WAYS: Readonly<Record<VaultTakeBackWay, Readonly<{ payer: 'moi' | 'sender' | 'any_wallet'; event: 'GiftDeclined' | TakeBackEvent }>>> = Object.freeze({
@@ -147,7 +147,7 @@ export const VAULT_WAYS: Readonly<Record<VaultTakeBackWay, Readonly<{ payer: 'mo
 export type VaultWayContext = Readonly<{ holdsKey: boolean; sponsored: boolean; chainNow: bigint; isDrop: boolean }>
 
 /**
- * The ways back for a version 3 gift, in order (rulings I and J). The first is the one to offer; any after it is what
+ * The ways back for a version 3 gift, in order. The first is the one to offer; any after it is what
  * the row falls back to when Moi will not send the first. A personal gift goes back by Moi's paid hand-back when this
  * browser holds its key and Moi sponsors it, and by the sending wallet otherwise: takeBack before its expiry, refund
  * from it on. A drop is closed by its sending wallet, and from its expiry on may also be refunded. A gift that is not
@@ -171,7 +171,7 @@ const DOLLARS = /^(0|[1-9][0-9]{0,77})$/
 
 /**
  * True when one slot of a saved gift was worth at least $0.50 when it was made, counted as the dollars paid split
- * between its people (Q5). A record with no figure, the first BNB site's '0' among them, or one that does not read,
+ * between its people. A record with no figure, the first BNB site's '0' among them, or one that does not read,
  * is not sponsored. Only a guess at which way to offer first: Moi's server prices the gift again before it pays.
  */
 export function slotSponsored(sent: Pick<SentGift, 'usdcIn' | 'people'>): boolean {

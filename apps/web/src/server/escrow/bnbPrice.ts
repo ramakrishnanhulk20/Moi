@@ -10,7 +10,7 @@ import { amountOf, exactKeys, priceCache, slotsOf, tokenOf, type PriceCache } fr
 import type { BnbDeps } from './bnbDeps.ts'
 import { UNAVAILABLE_ANSWER, type Handled, type RouteContext } from './frame.ts'
 
-// The BNB Chain price a sender sees while still typing (RAM 30 Nov): the price part of quoteVaultBuy, for the vault
+// The BNB Chain price a sender sees while still typing: the price part of quoteVaultBuy, for the vault
 // itself, before any wallet opens. Binance's route bytes are read and thrown away, never stored, and no payer, payer
 // proof, session or signature is involved.
 

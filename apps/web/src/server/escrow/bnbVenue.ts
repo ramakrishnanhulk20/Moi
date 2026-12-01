@@ -4,10 +4,10 @@ import { FEE_RECIPIENT, INNER_ROUTER, INNER_SELECTOR, TRADE_SELECTOR } from '@mo
 import type { VenueFingerprint, VenueReading } from '@moi/escrow/serverOk'
 import type { VenueReviews } from './venueReview.ts'
 
-// The BNB side of V3-C83 (ruling 4). Every BNB purchase runs one function of Binance's trading contract, which hands
+// The BNB side of V3-C83. Every BNB purchase runs one function of Binance's trading contract, which hands
 // the route to one inner router, so the venue is that pair whatever the stock. Both forward their calls to code held
 // elsewhere: the trading contract looks up a facet for each selector in its own storage and delegates to it, and the
-// inner router is an ERC-1967 proxy. So the fingerprint is the two contracts' code hashes, as ruling 4 names them,
+// inner router is an ERC-1967 proxy. So the fingerprint is the two contracts' code hashes,
 // and a settings hash over where each forwards (the trading function's facet, the router's implementation and admin)
 // with the code at each, read at one block: an upgrade behind either proxy changes it. A person records it with
 // apps/web/scripts/review-bnb-venue.ts, and any change stops every ServerOk with venue_changed until it is reviewed.
@@ -73,8 +73,8 @@ function slotAddress(word: Hex | undefined): Address {
  * The BNB venue at `blockNumber`, with every part it covers: the trading contract and the inner router with their
  * code; the facet the trading contract runs its trading function on (BNB_TRADE_FACET_SLOT) and the router's ERC-1967
  * implementation, each with its code; and the router's ERC-1967 admin with its code, if any. The fingerprint's venue
- * is the trading contract, its code hash keccak256 over the trading contract's and the inner router's code hashes
- * (ruling 4), and its settings hash keccak256 over the pins below, each pointer and each pointer's code hash. Throws
+ * is the trading contract, its code hash keccak256 over the trading contract's and the inner router's code hashes,
+ * and its settings hash keccak256 over the pins below, each pointer and each pointer's code hash. Throws
  * when a read fails, when the trading contract, the router, the facet or the implementation has no code there, or
  * when the trading function has no facet or the router no implementation, so a missing venue is never read as one.
  */

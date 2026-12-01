@@ -10,7 +10,7 @@ export const dynamic = 'force-dynamic'
 // A relayed claim waits for its receipt, up to two minutes.
 export const maxDuration = 180
 
-// A claim on the version 3 vault names its vault; a claim on the first vault never did (ruling 21). The version 3
+// A claim on the version 3 vault names its vault; a claim on the first vault never did. The version 3
 // approver signs no claim while that vault's purchase alarm is raised, or cannot be read.
 const escrowClaim = escrowPost(
   baseEscrowDeps,

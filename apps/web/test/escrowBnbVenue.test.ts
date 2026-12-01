@@ -1,7 +1,7 @@
 // Not covered here: BNB Chain itself. A fake node answers the code and storage reads the fingerprint makes, with the
 // facet table slot worked out here from the trading contract's selector independently of the module, so this proves
-// what changes the fingerprint, not that the live contracts still forward this way; boot-live.mjs and
-// review-bnb-venue.ts read them live.
+// what changes the fingerprint, not that the live contracts still forward this way; review-bnb-venue.ts and
+// a separate live check, not part of this suite, read them live.
 import { encodeAbiParameters, getAddress, keccak256, pad, toHex, type Address, type Hex } from 'viem'
 import { describe, expect, it, vi } from 'vitest'
 import { venueCheck } from '@moi/escrow/serverOk'
@@ -51,7 +51,7 @@ describe('the BNB venue fingerprint', () => {
     expect(reviewed.facet.address).toBe(addressOf('facet'))
     expect(reviewed.implementation.address).toBe(addressOf('implementation'))
     expect(reviewed.admin.address).toBe(addressOf('admin'))
-    // Ruling 4's code hash is still the two contracts' own code, so the pointers change the settings hash.
+    // The code hash is still over the two contracts' own code, so the pointers change the settings hash.
     expect(reviewed.fingerprint.codeHash).toBe(keccak256(`${keccak256('0x60806040523615607c57')}${keccak256('0x60806040526004361061').slice(2)}` as Hex))
     expect(venueCheck({ reviewed: reviewed.fingerprint, current: (await readBnbVenueParts(reader(chain()), 101n)).fingerprint }).verdict).toBe('unchanged')
 

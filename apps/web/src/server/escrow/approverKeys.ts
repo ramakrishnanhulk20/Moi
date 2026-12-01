@@ -6,7 +6,7 @@ import { parseAddress } from '@moi/escrow/registry'
 
 // Each version 3 vault has its own approver key (V3-C81), which signs its claim approvals and its ServerOks. Before
 // a chain's escrow routes serve anything, that key, the address its setting names, the deploy record and the vault's
-// approver() on chain must be one address (ruling 23), the vault's owner must be no key this server holds, and the
+// approver() on chain must be one address, the vault's owner must be no key this server holds, and the
 // key must differ from every other key the server holds (V3-C67). A key the server holds is any setting whose value
 // reads as a private key, whatever the setting is called, so a key added under a new name is never missed. A failure
 // stops that chain's escrow routes only. Every problem names settings and fixed text, never a value: these lines end
@@ -169,7 +169,7 @@ export async function withTimeout<T>(work: () => Promise<T>): Promise<T> {
 }
 
 /**
- * The boot check for `chain`'s escrow routes (ruling 23, V3-C67, V3-C81). Everything loadVaultApprover checks, then:
+ * The boot check for `chain`'s escrow routes (V3-C67, V3-C81). Everything loadVaultApprover checks, then:
  * the approver key differs from every other key the server holds; the reader's RPC reports the chain's id; the
  * vault's approver() at the latest block is the approver key's address; the vault's owner() is none of the keys the
  * server holds. Every problem is collected, so one run names them all. Each read fails after

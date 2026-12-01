@@ -22,7 +22,7 @@ const SIMULATE = ['not_ready', 'not_a_purchase', 'wrong_chain', 'reverted', 'app
 const RELAY = ['blocked_place', 'rate_limited', 'store_unavailable', 'bad_request', 'not_approved', 'relayer_busy']
 const RELAY_FAILED = ['lock_lost', 'relayer_unsettled', 'store_unavailable', 'rpc_unavailable', 'simulation_failed', 'gas_price_ceiling', 'daily_cap', 'reverted', 'no_event', 'timeout', 'not_relayable']
 const RELAYED_BEFORE = ['pending', 'sent', 'reverted', 'no_event', 'timeout']
-// The read-only price route (ruling 1) answers the gate's codes and quoteBuy's behind its own prefix.
+// The read-only price route answers the gate's codes and quoteBuy's behind its own prefix.
 const PRICE = ['blocked_place', 'rate_limited', 'store_unavailable', 'bad_request', 'upstream_error', ...QUOTE_BUY]
 // buy-quote answers this bare, before its own prefixed checks, while the vault's purchase alarm is raised (purchaseAlarm.ts).
 const ALARM_RAISED = 'alarm_raised'

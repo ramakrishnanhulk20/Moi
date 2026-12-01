@@ -12,7 +12,7 @@ import { runPurchaseAlarm, type AlarmEvents, type ReceiptEvents } from './purcha
 import type { SignatureLog } from './signatureLog.ts'
 
 // BNB Chain's daily job (GET /api/bnb/keeper, vercel.json): the version 3 refund keeper, then the stolen-key alarm
-// over the vault's purchases (ruling 8). The alarm reads GiftCreated from BNB_LOGS_RPC, the endpoint the proof count
+// over the vault's purchases (V3-C86). The alarm reads GiftCreated from BNB_LOGS_RPC, the endpoint the proof count
 // reads events from, and only through blocks BNB Chain treats as final; each purchase's GiftBought comes from its
 // transaction's receipt on BSC_RPC_URL (the official data seed by default), never from the logs endpoint.
 

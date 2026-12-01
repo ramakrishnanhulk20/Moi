@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 
 // The buy session ties a payer proof to the browser that asked for it (V3-C88): the challenge is stored under this
 // session's HMAC, and only a request carrying the same cookie can answer it. The value is Moi's own random id and
-// never comes from a request body. One cookie serves both chains (ruling 5).
+// never comes from a request body. One cookie serves both chains.
 
 export const BUY_SESSION_COOKIE = 'moi_buy_session'
 export const BUY_SESSION_MAX_AGE_SECONDS = 1_800

@@ -26,7 +26,7 @@ import type { SignatureLog } from './signatureLog.ts'
 // BnbDeps.buy) and answers 'unavailable' with 503, so the claims and hand-backs beside them never wait on those settings.
 
 const CHAIN_ID = 56
-/** How long the route bytes a quote names stay on the server for buy-relay (ruling 20): longer than the ServerOk's 300 seconds. */
+/** How long the route bytes a quote names stay on the server for buy-relay: longer than the ServerOk's 300 seconds. */
 export const ROUTE_BYTES_TTL_SECONDS = 900
 /** The longest buy-relay waits for the relayer's send lock. */
 export const RELAYER_LOCK_WAIT_MS = 15_000
@@ -37,7 +37,7 @@ export const RELAYER_LOCK_WAIT_MS = 15_000
  */
 export const PERMIT2_ROUTE_MAX_BYTES = 8_192
 /**
- * The oldest a quote's block may be by the server's clock, as on Base (S7 ruling 2). BNB Chain adds a block about every
+ * The oldest a quote's block may be by the server's clock, as on Base. BNB Chain adds a block about every
  * second or less, so an older one means the node has fallen behind. A ServerOk runs out 300 seconds after its quote's
  * block, so this bound leaves at least four minutes to send it.
  */
@@ -148,7 +148,7 @@ function placeRefusal(deps: Pick<BnbBuyDeps, 'shared' | 'rules'>, meta: RouteCon
   return decision.allowed ? null : refusal(trail, 'blocked_place', decision.reason)
 }
 
-// Ruling 15: the send ceiling, counted on the address the platform saw, never on anything the caller chose.
+// The send ceiling, counted on the address the platform saw, never on anything the caller chose.
 async function limitRefusal(deps: Pick<BnbBuyDeps, 'shared' | 'limiters'>, meta: RouteContext['meta'], trail: Trail): Promise<Refused | null> {
   let keys: ClientAddressKeys
   try {
@@ -403,7 +403,7 @@ async function quote(deps: BnbBuyDeps, body: unknown, { request, meta }: RouteCo
   if (signed.kind !== 'signed') return refusal(trail, `approval:${signed.code}`)
   if (signed.route.toLowerCase() !== q.routeHash.toLowerCase()) return refusal(trail, 'approval:bad_signature', 'route_mismatch')
 
-  // Ruling 2: the route must live at least as long as the ServerOk actually signed, checked from the bytes again.
+  // The route must live at least as long as the ServerOk actually signed, checked from the bytes again.
   trail.onThrow = 'quote:route_refused'
   const recheck = checkRoute(q.routerCallData, { stock: terms.token, amountIn, serverOkDeadline: signed.deadline })
   if (!recheck.ok) return refusal(trail, 'quote:route_refused', recheck.reason)
@@ -477,7 +477,7 @@ function parseRelayBody(deps: BnbBuyDeps, body: unknown): Omit<RelayBody, 'route
  * POST /api/bnb/buy-relay { chainId, vault, terms, note, keyProof, buy, routeHash, permitNonce, permitSignature,
  * serverOk }. In order: the place ('blocked_place'); the send ceiling ('rate_limited', 'store_unavailable'); the body,
  * strictly, for chain 56 and the version 3 BNB vault ('bad_request'); the ServerOk for exactly this purchase is in
- * Moi's signature log for the vault and recovers to the vault's approver (ruling 14, 'not_approved'); the route
+ * Moi's signature log for the vault and recovers to the vault's approver ('not_approved'); the route
  * bytes stored under routeHash are still there ('route_expired') and hash to it ('store_unavailable'); the relayer's
  * send lock within RELAYER_LOCK_WAIT_MS ('relayer_busy', 'store_unavailable'); then relayBuy, through the private RPC
  * only. Answers relayBuy's own result: { kind: 'sent', hash, blockNumber, bought, reused }, or its refusal code.

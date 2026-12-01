@@ -61,7 +61,7 @@ export const BNB_NODE_PROOF_BLOCKS = 5_000n
  * purchase alarm read logs from these nodes.
  */
 export const BNB_DEPLOY_RECEIPT_LOGS = 11
-/** The version 3 relayer's day cap in wei unless BNB_ESCROW_RELAYER_DAILY_CAP_WEI names another: 0.01 BNB (ruling 11). */
+/** The version 3 relayer's day cap in wei unless BNB_ESCROW_RELAYER_DAILY_CAP_WEI names another: 0.01 BNB. */
 export const DEFAULT_BNB_ESCROW_DAILY_CAP_WEI = 10_000_000_000_000_000n
 /**
  * The relayer's gas price ceiling in wei unless MOI_RELAYER_MAX_GAS_PRICE_WEI names another: 3 gwei, the default
@@ -253,7 +253,7 @@ export function watchStoreOn(store: Store): WatchStore {
 }
 
 /**
- * A ServerOkChain for one quote (S7 ruling 2, ruling 1): latestBlock answers the quote's own block, so the ServerOk is
+ * A ServerOkChain for one quote: latestBlock answers the quote's own block, so the ServerOk is
  * decided at the very block the quote's price and route came from, and its deadline is that block's time plus 300.
  * quoteTrade answers the quote's own priceBasis.quote. The second price and the venue are read at that block, the
  * approver state from the chain at that block. Every read named for any other block throws, so the decision can

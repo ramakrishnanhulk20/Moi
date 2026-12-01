@@ -18,7 +18,7 @@ function failedPart(event: string, error: unknown): void {
 }
 
 // Called once a day by the platform's schedule (vercel.json), which sends CRON_SECRET as a bearer token. Anyone
-// else gets 401 before anything is built or read (C30). One schedule runs three parts in turn (ruling 18): the first
+// else gets 401 before anything is built or read (C30). One schedule runs three parts in turn: the first
 // vaults' keeper as before, then the version 3 vault's refund keeper, then its purchase alarm. Each part's failure is
 // its own, so a version 3 start-up problem never stops the first vaults' refunds, nor the reverse; the reply lists
 // every part, and is a 500 while any of them did not run, the alarm failed at any step, or the alarm found a purchase

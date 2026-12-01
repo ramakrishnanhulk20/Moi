@@ -8,7 +8,7 @@ export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 export const maxDuration = 180
 
-// A decline on the version 3 vault names its vault; a decline on the first vault never did (ruling 21).
+// A decline on the version 3 vault names its vault; a decline on the first vault never did.
 const escrowDecline = escrowPost(baseEscrowDeps, (deps, body, { meta }) => handleEscrowDecline(deps.decline, body, { clientIp: meta.clientIp }))
 
 export async function POST(request: Request): Promise<Response> {

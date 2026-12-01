@@ -8,7 +8,7 @@ import { stockByToken } from '@moi/base/stocks'
 import { parseAddress } from '@moi/escrow/registry'
 import type { VenueFingerprint } from '@moi/escrow/serverOk'
 
-// The Base half of V3-C83 (ruling 4). A version 3 purchase swaps in the Aero pool the vault lists for the stock, and
+// The Base half of V3-C83. A version 3 purchase swaps in the Aero pool the vault lists for the stock, and
 // that pool takes its fee from the swap hook its factory names for it. The owner of Aero's factory can point the pool
 // at another hook, and the vault's owner can re-list the stock on another pool, and either would change what a
 // purchase trades on without any code of ours changing. So the code of the pool and of its hook, which hook it is,

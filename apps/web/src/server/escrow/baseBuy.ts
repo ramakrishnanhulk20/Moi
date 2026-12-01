@@ -18,9 +18,9 @@ import type { SignatureLog } from './signatureLog.ts'
 
 // The three purchase routes of Moi's version 3 vault on Base. buy-challenge hands a session the one-time message that
 // proves it controls the paying wallet; buy-quote prices the purchase, has the approver sign its ServerOk at the very
-// block the price came from (ruling 1), and hands back exactly what the wallet sends or signs; buy-relay sends a signed
-// purchase through Moi's relayer, and only one whose ServerOk Moi itself logged (ruling 14). Each refuses a blocked
-// or unknown place first (ruling 12) and counts the caller on the send ceiling (ruling 15).
+// block the price came from, and hands back exactly what the wallet sends or signs; buy-relay sends a signed
+// purchase through Moi's relayer, and only one whose ServerOk Moi itself logged. Each refuses a blocked
+// or unknown place first and counts the caller on the send ceiling.
 
 /** The chain reads the purchase routes make beyond the adapter's. baseDeps.ts builds them on the Base client. */
 export type BaseBuyChain = Readonly<{
@@ -50,7 +50,7 @@ export type BaseBuyDeps = Readonly<{
 }>
 
 /**
- * S7 ruling 2: the quote block must be recent. Base adds a block every second or less, so a quote block older than this
+ * The quote block must be recent. Base adds a block every second or less, so a quote block older than this
  * by the server's clock means a node that has fallen behind. A ServerOk then runs out 300 seconds after that block,
  * so this bound leaves at least four minutes to send it, which also clears the paymaster's 60-second margin.
  */
@@ -293,7 +293,7 @@ const WATCH_CODES: Readonly<Record<string, string>> = {
 /**
  * POST /api/base/buy-quote: the ServerOk body without minStockOut and route, plus `keyProof` (the claim key's
  * KeyProof over the payer, 65 bytes) and `path` ('allowance' or 'signed'). Refuses at the first failure, every code
- * prefixed by its step (ruling 13):
+ * prefixed by its step:
  * quote: the place ('quote:blocked_place'); the send ceiling ('quote:rate_limited'); the buy session cookie, never a
  * new one here ('quote:no_session'); the strict body for this vault ('quote:bad_request'); the payer holds amountIn
  * USDC at the latest block ('quote:insufficient_balance'); the key proof recovers to terms.claimKey for this vault and

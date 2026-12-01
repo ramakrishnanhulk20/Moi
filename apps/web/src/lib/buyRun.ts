@@ -41,7 +41,7 @@ export type BuyWay = 'batch' | 'signed' | 'two'
 export type WayFacts = Readonly<{ canBatch: boolean; sponsored: boolean; ethEnough: boolean; smartWallet: boolean; deployed: boolean }>
 
 /**
- * The way a purchase is sent (map section 3, rulings 3, 5 and 6). A sponsored wallet batches through the paymaster.
+ * The way a purchase is sent. A sponsored wallet batches through the paymaster.
  * A batching wallet batches when it can pay its fee, and otherwise is relayed so Moi pays. A wallet that cannot batch
  * is relayed. A smart wallet that is not yet deployed is never relayed: it batches when it can and sends two
  * transactions when it cannot.
@@ -345,7 +345,7 @@ export async function runBaseBuy(input: BaseBuyInput, ports: BuyPorts, onRow: (r
     return hashes.size === 1 ? ([...hashes][0] ?? null) : null
   }
 
-  // Ruling 4: a batch the wallet could not send reuses this same ServerOk on the signed path while there is room.
+  // A batch the wallet could not send reuses this same ServerOk on the signed path while there is room.
   const fallBack = async (): Promise<BaseBuyOutcome> => {
     const now = await chain.now()
     if (!mayRelay || now === undefined || deadline - now < BigInt(FALLBACK_ROOM_SECONDS)) return waitOut('no_batch')

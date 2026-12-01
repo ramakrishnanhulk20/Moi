@@ -9,7 +9,7 @@ import type { Store } from '@moi/base/store'
 import { runPurchaseAlarm, type AlarmEvents, type PurchaseAlarmResult, type ReceiptEvents } from './purchaseAlarm.ts'
 import type { SignatureLog } from './signatureLog.ts'
 
-// Base's side of the stolen-key alarm (ruling 8): the version 3 vault's GiftCreated logs, and each one's transaction
+// Base's side of the stolen-key alarm (V3-C86): the version 3 vault's GiftCreated logs, and each one's transaction
 // receipt for its GiftBought, both read from the Base mainnet client and decoded by the vault reader's own
 // decodeEvent, so the alarm and every other reader agree on what a vault event is. The shared alarm in
 // purchaseAlarm.ts decides what is unlogged.

@@ -1,4 +1,4 @@
-// Prints the venue fingerprint (V3-C83, ruling 4) of every stock Moi's version 3 Base vault lists, beside the review
+// Prints the venue fingerprint (V3-C83) of every stock Moi's version 3 Base vault lists, beside the review
 // recorded for it, and records the fingerprints as reviewed only when asked.
 //   npx tsx scripts/review-base-venue.ts            (from apps/web; reads only)
 //   npx tsx scripts/review-base-venue.ts --record   (also stores each fingerprint printed as the reviewed one)

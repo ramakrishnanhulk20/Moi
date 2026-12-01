@@ -439,7 +439,7 @@ describe('a suffix the wallet adds after the batch', () => {
 
 type BuyChange = Partial<{ payer: Address; token: Address; deadline: bigint; signer: PrivateKeyAccount; signedMinOut: bigint }>
 
-// Built as the server builds a version 3 purchase: S7's allowanceBatch, carrying a ServerOk the approver signed over
+// Built as the server builds a version 3 purchase: buyCalls' allowanceBatch, carrying a ServerOk the approver signed over
 // the purchase. `signer` and `signedMinOut` sign something other than what the batch carries.
 async function purchase(c: BuyChange = {}): Promise<AllowanceBatch> {
   const payer = c.payer ?? SENDER

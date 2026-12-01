@@ -8,7 +8,7 @@ import { clientLogHash } from './baseBuy.ts'
 import type { BaseEscrowDeps } from './baseDeps.ts'
 import type { Handled, RouteContext } from './frame.ts'
 
-// The price a sender sees while still typing (RAM 30 Nov): quoteBuy for the ask, before any wallet opens. It takes no
+// The price a sender sees while still typing: quoteBuy for the ask, before any wallet opens. It takes no
 // payer, no payer proof and no session, signs nothing and stores nothing, so it answers what Moi would quote and never
 // anything a purchase can be made from; buy-quote prices the purchase again when the sender sends.
 

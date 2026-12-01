@@ -1,7 +1,7 @@
-// Not covered here: how the page lays the words out, or whether each sentence is the best one (the head chef reads
-// every line). These tests prove that every refusal code the BNB Chain purchase routes publish, as listed in the P2
-// map (section 5) and the price route, and every stop reason of the run, has words of its own rather than the
-// fallback, and that the words keep the house rules.
+// Not covered here: how the page lays the words out, or whether each sentence is the best one (a person reads
+// every line). These tests prove that every refusal code the BNB Chain purchase routes and the price route publish,
+// and every stop reason of the run, has words of its own rather than the fallback, and that the words keep the
+// house rules.
 import { describe, expect, it } from 'vitest'
 import type { BnbBuyStopReason } from '../src/lib/bnbBuyRun.ts'
 import { bnbBuyWords } from '../src/lib/bnbBuyWords.ts'

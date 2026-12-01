@@ -3,7 +3,7 @@ import type { Store } from '@moi/base/store'
 import { parseAddress } from '@moi/escrow/registry'
 import type { VenueFingerprint } from '@moi/escrow/serverOk'
 
-// The store side of V3-C83 (ruling 4): the fingerprint a person last reviewed for each venue a purchase can trade
+// The store side of V3-C83: the fingerprint a person last reviewed for each venue a purchase can trade
 // on, under `<prefix>venue_review:{<chainId>}:<venue id>`. A ServerOk is signed only while the venue's fingerprint now
 // matches the one recorded here, so a venue whose code or settings changed stops purchases until it is reviewed
 // again. How a chain computes its fingerprint is its own; this module stores and reads it. The per-block fee is never

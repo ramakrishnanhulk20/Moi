@@ -7,7 +7,7 @@ import { postRoute } from '@/server/route.ts'
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
-// A challenge for the version 3 vault names its vault; one for the first vault never did (ruling 21).
+// A challenge for the version 3 vault names its vault; one for the first vault never did.
 const escrowChallenge = escrowPost(baseEscrowDeps, (deps, body, { meta }) => handleEscrowWalletChallenge(deps.challenge, body, meta))
 
 export async function POST(request: Request): Promise<Response> {

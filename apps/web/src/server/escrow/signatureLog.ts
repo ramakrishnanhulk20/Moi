@@ -3,7 +3,7 @@ import type { Store } from '@moi/base/store'
 import { parseAddress, vaultByAddress } from '@moi/escrow/registry'
 import { MAX_ALARM_ITEMS, type PriceProvider, type SecondPriceBasis, type ServerOkLog, type ServerOkLogEntry } from '@moi/escrow/serverOk'
 
-// Moi's own record of every ServerOk its approvers sign (V3-C86), one hash per vault (ruling 7): the field is the
+// Moi's own record of every ServerOk its approvers sign (V3-C86), one hash per vault: the field is the
 // ServerOk digest, the value the entry as JSON with every integer as decimal text. The alarm reads it back to find a
 // purchase no entry covers, which is how a stolen approver key shows itself; buy-relay reads it to relay only what
 // Moi signed. Entries hold a hash of the signature, never the signature.

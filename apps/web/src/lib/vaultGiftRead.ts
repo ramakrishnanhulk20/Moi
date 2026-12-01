@@ -110,7 +110,7 @@ function moiReader(chainId: VaultChainId): VaultReader {
 /**
  * Shares in one slot of a bStock gift: amountPerSlot x uiMultiplier / 1e18, rounded down, in the token's smallest
  * unit, where the multiplier is ERC-8056 fixed point with 18 decimals (1e18 is one token per share). Integer math
- * only. The one place the page works out BNB shares (ruling O). Throws RangeError for a value that is not a whole
+ * only. The one place the page works out BNB shares. Throws RangeError for a value that is not a whole
  * number of zero or more.
  */
 export function bStockShares(amountPerSlot: bigint, uiMultiplier: bigint): bigint {
