@@ -377,7 +377,7 @@ describe('handleClaimRequest: limits, sign-in and the recipient', () => {
 })
 
 describe('handleClaimRequest: the gift, its value and the key', () => {
-  it('price_unavailable: a gift with no value (a BNB createGift gift, Q5) or no gift at all, with no slot reserved', async () => {
+  it('price_unavailable: a gift with no value (a BNB createGift gift) or no gift at all, with no slot reserved', async () => {
     const unpriced = bnbWorld({}, { value: { kind: 'refuse', detail: 'no_price_source', permanent: true } })
     expect(await run(unpriced, await claimRequest(unpriced))).toEqual(refusedWith('price_unavailable'))
     expect(logsOf(unpriced)[0]).toMatchObject({ detail: 'no_price_source' })

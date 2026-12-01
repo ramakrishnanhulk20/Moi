@@ -1211,7 +1211,7 @@ function fakeCounters(start: Readonly<Record<string, bigint>> = {}) {
 const sendV3 = (w: World, call: VaultCall, deps = escrowDepsOf(w), counters: EscrowCounters = fakeCounters().counters) =>
   underLock(deps, (lock) => relayVaultCall(deps, lock, call, call.generation === 'v3' ? counters : undefined))
 
-describe('version 3 calls: only the vault the registry names, in its own argument order (F2)', () => {
+describe('version 3 calls: only the vault the registry names, in its own argument order', () => {
   it('a v3 claim reaches the v3 vault with the approver signature before the deadline, encoded by B20GiftVault', async () => {
     const call = v3Calls.claim
     const w = v3World(call)
@@ -1338,7 +1338,7 @@ describe('relayVaultCall: the Builder Code on every v3 call (C43)', () => {
   })
 })
 
-describe('relayVaultCall: relayed purchases, their proof, the 80 percent and the two shares (V3-C27, R4)', () => {
+describe('relayVaultCall: relayed purchases, their proof, the 80 percent and the two shares (V3-C27)', () => {
   const purchase = v3Calls.buyAndGift
   const caps = purchaseCapsFor(CAP)
   const payerName = `payer ${PAYER}`

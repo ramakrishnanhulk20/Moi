@@ -31,7 +31,7 @@ import { approvalDigest, claimTypedData, moiDomain, recoverStrict } from '@moi/e
 import {
   adapterOf,
   approver,
-  BNB_DECLARATION as S3_PLACEHOLDER_DECLARATION,
+  BNB_DECLARATION as PLACEHOLDER_DECLARATION,
   bnbWorld,
   claimKey,
   CLIENT_IP,
@@ -61,7 +61,7 @@ const EVERY_UA_REGION = Array.from({ length: 100 }, (_, n) => String(n).padStart
 const baseRefuses = (country: string, region: string) => !countryDecision(country, region).allowed
 const binanceRefuses = (country: string, region: string) => !checkEligibility({ country, region }, true).ok
 
-describe('BNB Chain region rules (V3-C26, V3-C49, Q8)', () => {
+describe('BNB Chain region rules (V3-C26, V3-C49)', () => {
   it('refuses exactly the countries Base or the BNB eligibility check refuses, for every two-letter code', () => {
     for (const code of EVERY_CODE) {
       const either = baseRefuses(code, '01') || binanceRefuses(code, '01')
@@ -530,10 +530,10 @@ describe('handleClaimRequest on BNB Chain: the same sign-in, one-slot, value and
     expect(await run(small, await claimRequest({ path: 'wallet' }))).toMatchObject({ kind: 'approved', epoch: VAULT_EPOCH })
   })
 
-  it('refuses a blocked place and the S3 placeholder declaration before any chain read', async () => {
+  it('refuses a blocked place and the placeholder declaration before any chain read', async () => {
     const s = await bnbSetup()
     expect(await run(s, await claimRequest(), NL)).toEqual({ kind: 'refused', code: 'blocked_place' })
-    expect(await run(s, await claimRequest({ declarationHash: S3_PLACEHOLDER_DECLARATION }))).toEqual({ kind: 'refused', code: 'declaration_required' })
+    expect(await run(s, await claimRequest({ declarationHash: PLACEHOLDER_DECLARATION }))).toEqual({ kind: 'refused', code: 'declaration_required' })
     expect(s.node.requests).toEqual([])
   })
 

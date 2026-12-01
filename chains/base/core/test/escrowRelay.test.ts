@@ -281,7 +281,7 @@ describe('escrowRelayer: the relayer @moi/escrow\'s gate is handed for the versi
   })
 })
 
-describe('relayBuy: one signed purchase, simulated first, relayed once (V3-C27, V3-C85, R4)', () => {
+describe('relayBuy: one signed purchase, simulated first, relayed once (V3-C27, V3-C85)', () => {
   it('simulates before it sends, sends once to the v3 vault with the Builder Code, and keeps the outcome a week', async () => {
     const w = world()
     expect(await buyOnce(w)).toMatchObject({ kind: 'sent', hash: TX_HASH, bought: { giftId: GIFT_ID, payer: PAYER, amountIn: AMOUNT_IN } })

@@ -155,7 +155,7 @@ describe('handleDeclineRequest', () => {
     }
   })
 
-  it('Q7: a slot below $0.50 at creation is refused with nothing sent; exactly $0.50 is relayed', async () => {
+  it('a slot below $0.50 at creation is refused with nothing sent; exactly $0.50 is relayed', async () => {
     const below = world({}, { usd8PerSlot: SPONSOR_GAS_FLOOR_USD8 - 1n })
     expect(await run(below, await declineRequest(below))).toEqual(refused('gas_not_sponsored'))
     expect([below.sent, below.relayCalls]).toEqual([[], []])
@@ -164,7 +164,7 @@ describe('handleDeclineRequest', () => {
     expect((await run(atFloor, await declineRequest(atFloor))).kind).toBe('relayed')
   })
 
-  it('gas_not_sponsored: a gift with no value, such as a BNB createGift gift (Q5); store_unavailable when the cache cannot say', async () => {
+  it('gas_not_sponsored: a gift with no value, such as a BNB createGift gift; store_unavailable when the cache cannot say', async () => {
     const unpriced = bnbWorld({}, { value: { kind: 'refuse', detail: 'no_price_source', permanent: true } })
     expect(await run(unpriced, await declineRequest(unpriced))).toEqual(refused('gas_not_sponsored'))
     expect(logsOf(unpriced)[0]).toMatchObject({ detail: 'no_price_source' })

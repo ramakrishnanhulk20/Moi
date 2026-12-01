@@ -147,7 +147,7 @@ function giftOf(more: Partial<EscrowGift> = {}): EscrowGift {
 const ref = (giftId: bigint) => ({ chainId: 56, vault: VAULT, giftId })
 const createdAt = (giftId: bigint, block: bigint) => (at: bigint) => (at >= block ? giftId + 1n : giftId)
 
-describe('purchaseValue (V3-C47, Q5)', () => {
+describe('purchaseValue (V3-C47)', () => {
   it('is the BSC-USD spent, in dollars with 8 decimals, for the gift and one slot', () => {
     expect(purchaseValue(25n * DOLLAR, 1)).toEqual({ kind: 'priced', perSlotUsd8: 25n * USD8, totalUsd8: 25n * USD8 })
     expect(purchaseValue(1_000n * DOLLAR, 500)).toEqual({ kind: 'priced', perSlotUsd8: 2n * USD8, totalUsd8: 1_000n * USD8 })
