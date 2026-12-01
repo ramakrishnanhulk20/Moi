@@ -97,6 +97,8 @@ type Options = {
   callRisks?: Record<string, unknown>;
   /** The pre-check code the approval's contract-call preview carries. */
   callPreCheck?: string;
+  /** The authorityChanges the approval's contract-call preview carries; left out when not given. */
+  callAuthorityChanges?: unknown[] | null;
   /** A run with --yes: nobody reads the questions, and confirm always answers yes. */
   unattended?: boolean;
 };
@@ -118,6 +120,7 @@ function world(options: Options = {}) {
     hashes: [APPROVE_HASH],
     callRisks: options.callRisks,
     callPreCheck: options.callPreCheck,
+    callAuthorityChanges: options.callAuthorityChanges,
     onPreview: (primaryType) => atPreview.push({ primaryType, records: savedRecords(linkDir) }),
   });
   const state: ChainState = {
@@ -404,6 +407,24 @@ describe("sendGift", () => {
     expect(commands).toContain("contract-call preview");
     expect(commands).not.toContain("contract-call execute");
     expect(w.previewed(PERMIT)).toBe(0);
+    expect(savedRecords(w.linkDir)).toEqual([]);
+  });
+
+  it("never sends an approval whose preview says it changes who controls the wallet, even attended with a yes waiting, and drops the record", async () => {
+    const entry = { authorityType: "OWNER", newAuthority: STRANGER.address };
+    const w = world({ callAuthorityChanges: [entry], unattended: false, confirm: true, current: 0n, allowances: [0n, AMOUNT_IN] });
+    const err = await refused(sendGift(w.deps, INPUT));
+    expect(err.message).toBe(
+      "Binance says this transaction would change who controls your wallet, which no Moi transaction does, so Moi did not send it. Stopped before the approval. Nothing was spent.",
+    );
+    expect(w.lines).toContain(`Binance says this transaction changes who controls your wallet: ${JSON.stringify(entry)}`);
+    expect(w.questions).toHaveLength(1);
+    expect(w.questions.some((q) => q.startsWith("Let Permit2"))).toBe(false);
+    const commands = w.wallet.calls.map((c) => c.cmd);
+    expect(commands).toContain("contract-call preview");
+    expect(commands).not.toContain("contract-call execute");
+    expect(w.previewed(PERMIT)).toBe(0);
+    expect(w.signed(PERMIT)).toBe(0);
     expect(savedRecords(w.linkDir)).toEqual([]);
   });
 

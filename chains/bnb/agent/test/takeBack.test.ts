@@ -40,13 +40,15 @@ type Setup = {
   logs?: (wallet: Address) => ReturnType<typeof takenBackLog>[];
   /** Replaces the empty risks in the take-back's contract-call preview. */
   callRisks?: Record<string, unknown>;
+  /** The authorityChanges the take-back's contract-call preview carries; left out when not given. */
+  callAuthorityChanges?: unknown[] | null;
   /** A run with --yes: nobody reads the question, and confirm always answers yes. */
   unattended?: boolean;
   confirm?: boolean;
 };
 
 function setup(options: Setup = {}) {
-  const wallet = agentWallet(generatePrivateKey(), { hashes: [HASH], callRisks: options.callRisks });
+  const wallet = agentWallet(generatePrivateKey(), { hashes: [HASH], callRisks: options.callRisks, callAuthorityChanges: options.callAuthorityChanges });
   const state: ChainState = {
     now: 1_796_000_000n,
     listed: [NVDAB],
@@ -158,6 +160,36 @@ describe("takeBackGift", () => {
     expect(err).toBeInstanceOf(GiftError);
     expect((err as Error).message).toMatch(/^Binance's preview came back in a shape Moi does not recognise/);
     expect(t.contractCalls().map((c) => c.cmd)).toEqual(["contract-call preview"]);
+  });
+
+  it("refuses a preview listing more than 50 authority changes as unreadable, and goes ahead as before on an empty or null list", async () => {
+    const many = setup({ callAuthorityChanges: Array.from({ length: 51 }, (_, i) => ({ authorityType: "OWNER", index: i })) });
+    const err = await takeBackGift(many.deps, GIFT_ID).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(GiftError);
+    expect((err as Error).message).toBe("Binance's preview came back in a shape Moi does not recognise, so nothing was signed. Stopped before taking the gift back. Nothing was sent.");
+    expect(many.contractCalls().map((c) => c.cmd)).toEqual(["contract-call preview"]);
+    for (const callAuthorityChanges of [[], null]) {
+      const t = setup({ callAuthorityChanges });
+      expect(await takeBackGift(t.deps, GIFT_ID)).toEqual({ giftId: GIFT_ID, hash: HASH, event: "GiftTakenBack" });
+      expect(t.contractCalls().map((c) => c.cmd)).toEqual(["contract-call preview", "contract-call execute"]);
+      expect(t.questions).toHaveLength(1);
+      expect(t.lines.some((line) => line.includes("who controls your wallet"))).toBe(false);
+    }
+  });
+
+  it("refuses a take-back whose preview says it changes who controls the wallet, with or without --yes, showing the entry and never asking or executing", async () => {
+    const entry = { authorityType: "OWNER", newAuthority: STRANGER };
+    for (const unattended of [false, true]) {
+      const t = setup({ callAuthorityChanges: [entry], unattended });
+      const err = await takeBackGift(t.deps, GIFT_ID).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(GiftError);
+      expect((err as Error).message).toBe(
+        "Binance says this transaction would change who controls your wallet, which no Moi transaction does, so Moi did not send it. Stopped before taking the gift back. Nothing was sent.",
+      );
+      expect(t.lines).toContain(`Binance says this transaction changes who controls your wallet: ${JSON.stringify(entry)}`);
+      expect(t.questions).toEqual([]);
+      expect(t.contractCalls().map((c) => c.cmd)).toEqual(["contract-call preview"]);
+    }
   });
 
   it("does not count it done when the receipt holds no GiftTakenBack for this gift and sender", async () => {

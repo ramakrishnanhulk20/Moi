@@ -108,7 +108,11 @@ const previewSchema = z
   .object({
     requestId: z.string().regex(ID_TEXT),
     simulationResult: z
-      .object({ simulationCode: z.string().max(32).nullable().optional(), preCheckCode: z.string().max(64).nullable().optional() })
+      .object({
+        simulationCode: z.string().max(32).nullable().optional(),
+        preCheckCode: z.string().max(64).nullable().optional(),
+        authorityChanges: z.array(z.unknown()).max(50).nullable().optional(),
+      })
       .loose()
       .nullable()
       .optional(),
@@ -538,10 +542,13 @@ type CallTexts = {
  * Previews `tx` through Binance's contract-call, shows the result, asks, executes and waits for a
  * successful receipt from the sender's wallet to `tx.to` whose mined calldata is exactly `tx.data`
  * (C48). The calldata is always built in this process from pinned addresses; nothing from a server
- * reaches here (C27). Anything the preview flags (a risk item, a flagged address, a risk behaviour
- * or a pre-check code, by sign.ts previewFlags) is shown, and the question then says so; with
- * `deps.unattended` it refuses before execute, naming the flags. Throws HeldInApp with
- * `texts.waiting()` when the Binance App holds the transaction, and sends nothing after that.
+ * reaches here (C27). A preview whose simulation lists any authority change (a change to who
+ * controls the wallet) is refused outright, with or without `deps.unattended`, after each entry is
+ * logged and before any question, because no Moi call changes one. Anything the preview flags (a
+ * risk item, a flagged address, a risk behaviour or a pre-check code, by sign.ts previewFlags) is
+ * shown, and the question then says so; with `deps.unattended` it refuses before execute, naming
+ * the flags. Throws HeldInApp with `texts.waiting()` when the Binance App holds the transaction,
+ * and sends nothing after that.
  */
 async function contractCall(
   deps: Pick<GiftDeps, "baw" | "client" | "unattended" | "confirm" | "log">,
@@ -558,6 +565,19 @@ async function contractCall(
   const code = preview.simulationResult?.simulationCode;
   if (code !== undefined && code !== null && code !== "" && code !== SIMULATION_OK) {
     throw new GiftError(`Binance's simulation says this transaction would fail (code ${shown(code, 16)}), so nothing was signed. ${stopped}`);
+  }
+  const authority = preview.simulationResult?.authorityChanges;
+  if (authority !== undefined && authority !== null && authority.length > 0) {
+    for (const entry of authority) {
+      let text: string | undefined;
+      try {
+        text = JSON.stringify(entry);
+      } catch {
+        text = undefined;
+      }
+      deps.log(`Binance says this transaction changes who controls your wallet: ${typeof text === "string" ? shown(text, 300) : "an entry Moi cannot read"}`);
+    }
+    throw new GiftError(`Binance says this transaction would change who controls your wallet, which no Moi transaction does, so Moi did not send it. ${stopped}`);
   }
   deps.log(`Binance previewed it: the simulation passed${preview.requireConfirmation === true ? ", and the Binance App will ask you to approve it" : ""}.`);
   const preCheck = preview.simulationResult?.preCheckCode;

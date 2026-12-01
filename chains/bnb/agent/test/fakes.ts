@@ -125,6 +125,8 @@ export type AgentWalletOptions = {
   callRisks?: Record<string, unknown>;
   /** The pre-check code every contract-call preview's simulation result carries; empty when not given. */
   callPreCheck?: string;
+  /** The authorityChanges every contract-call preview's simulation result carries; left out when not given. */
+  callAuthorityChanges?: unknown[] | null;
 };
 
 /**
@@ -181,7 +183,12 @@ export function agentWallet(key: Hex, options: AgentWalletOptions = {}) {
       return {
         requestId,
         parsedTx: { transactionType: "ContractCall", contractAddress: flagOf(args, "--to") },
-        simulationResult: { simulationCode: "000000000", simulationErrorDetail: null, preCheckCode: options.callPreCheck ?? "" },
+        simulationResult: {
+          simulationCode: "000000000",
+          simulationErrorDetail: null,
+          preCheckCode: options.callPreCheck ?? "",
+          ...(options.callAuthorityChanges === undefined ? {} : { authorityChanges: structuredClone(options.callAuthorityChanges) }),
+        },
         risks: { riskDetails: [], addresses: {}, riskBehaviors: [], ...structuredClone(options.callRisks) },
         requireConfirmation: false,
       };
