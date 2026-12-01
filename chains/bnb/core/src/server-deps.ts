@@ -61,9 +61,9 @@ async function readJudge(source: Readonly<Record<string, string | undefined>>, c
   return { judge: pool !== null && seed !== null && code !== undefined ? { seed, pool, code } : null, privyAppId };
 }
 
-// S10: the version 3 vault's purchases go out only through the private RPC, so this relayer, which shares that
-// wallet's nonces, offers a purchase still waiting there again before a claim takes a later nonce. Unset means none;
-// a value that is set must be one createPrivateRpc accepts. Makes no request.
+// The version 3 vault's purchases go out only through the private RPC (V3-C87), so this relayer, which shares
+// that wallet's nonces, offers a purchase still waiting there again before a claim takes a later nonce. Unset means
+// none; a value that is set must be one createPrivateRpc accepts. Makes no request.
 function readPrivateRpc(source: Readonly<Record<string, string | undefined>>, bad: string[]): PrivateRpc | null {
   try {
     const url = privateRpcUrlFrom(source);

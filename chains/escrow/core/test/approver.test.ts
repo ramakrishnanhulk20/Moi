@@ -1,6 +1,7 @@
-// Not covered here: a live chain and the real Base and BNB adapters (S4, S5). A fake adapter answers every read,
-// so this file proves the order of the checks, each refusal code, that the approval is signed over the epoch read at
-// the decision block, and the deadline bounds; not how a node, a token's rules or the token watch really answer.
+// Not covered here: a live chain and the real Base and BNB adapters, which their own suites run behind this
+// approver. A fake adapter answers every read, so this file proves the order of the checks, each refusal code, that
+// the approval is signed over the epoch read at the decision block, and the deadline bounds; not how a node, a
+// token's rules or the token watch really answer.
 import { getAddress, type Address, type Hex } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'

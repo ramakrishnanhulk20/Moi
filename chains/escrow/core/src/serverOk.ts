@@ -32,7 +32,7 @@ export { MAX_BUY_WINDOW_SECONDS }
 
 // V3-C47 on what the payer pays, Base's bounds today (quote.ts MAX_USDC_IN, send.ts DROP_LEAST_EACH_USDC): at most
 // $100 for a personal gift and $1,000 for a drop, and at least $1 a person in a drop. A purchase is valued at the
-// stablecoin it spent (ruling Q5), which is never more than amountIn, so every purchase OKed here fits the gate's
+// stablecoin it spent, which is never more than amountIn, so every purchase OKed here fits the gate's
 // $105 and $1,050 caps with 5 percent to spare. Dollars carry 8 decimals.
 export const PERSONAL_BUY_CAP_USD8 = 10_000_000_000n
 export const DROP_BUY_CAP_USD8 = 100_000_000_000n
@@ -41,7 +41,7 @@ export const DROP_LEAST_EACH_USD8 = 100_000_000n
 /** V3-C22: the trade's quote may sit at most this far from the second price, either way. Base's pool rule today. */
 export const SECOND_PRICE_GAP_LIMIT_BPS = 500n
 /**
- * minStockOut may sit at most this far below the checked quote (Base's ruling C3, a 99 percent floor). Aero's pool
+ * minStockOut may sit at most this far below the checked quote (a 99 percent floor, V3-C22). Aero's pool
  * fee moves on its own from block to block (218 to 399 parts per million within minutes, threat model V3-C22), so a
  * trade can land under a different fee than its quote saw; this floor holds about 55 times that swing.
  */
@@ -77,7 +77,7 @@ function pinned(address: string): Address {
 
 /**
  * Tokens that never get a ServerOk, whatever price source is wired in: SPYB and QQQB on BNB Chain, which have no
- * independent price feed (Ram's ruling of 28 November 2026, "The 7 with a second check"). They stay listed on the
+ * independent price feed (decided 28 November 2026). They stay listed on the
  * vault, so gifts of stock already held still work. Every other token is held to the second-price rule instead, so
  * a token with no independent feed is refused there; this pin keeps these two refused even if a price source is
  * wired in for them by mistake. Lifting one needs an independent feed pinned first and a new ruling.
@@ -96,7 +96,8 @@ const PROVIDERS: ReadonlySet<string> = new Set<PriceProvider>(['aero', 'binance'
 export type TradeQuestion = Readonly<{ token: Address; amountIn: bigint; route: Hex; payer: Address }>
 
 /**
- * The trade's own quote at one block, from the venue or API that builds the trade (S7 on Base, S8 on BNB Chain).
+ * The trade's own quote at one block, from the venue or API that builds the trade (Base's buyQuote.ts, BNB Chain's
+ * routeQuote.ts).
  * `stockOut` is the raw stock units `amountIn` buys on `route`, after the venue's fees at that block.
  */
 export type TradeQuote = Readonly<{ provider: PriceProvider; token: Address; amountIn: bigint; route: Hex; stockOut: bigint }>
@@ -122,7 +123,7 @@ export type VenueFingerprint = Readonly<{ venue: Address; codeHash: Hex; setting
 export type VenueReading = Readonly<{ reviewed: VenueFingerprint | null; current: VenueFingerprint }>
 
 /**
- * What a chain supplies for one of its version 3 vaults, beside its ChainAdapter (S12a wires it from the same
+ * What a chain supplies for one of its version 3 vaults, beside its ChainAdapter (apps/web wires it from the same
  * adapter). Each read throws on an RPC failure, a timeout or an answer that does not decode.
  */
 export type ServerOkChain = Pick<ChainAdapter, 'chainId' | 'vault' | 'rules' | 'approverAccount'> &

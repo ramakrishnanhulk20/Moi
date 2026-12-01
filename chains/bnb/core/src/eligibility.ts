@@ -3,9 +3,9 @@ export type EligibilityReason = "restricted_place" | "unknown_place" | "no_decla
 export type EligibilityResult = { ok: true } | { ok: false; reason: EligibilityReason };
 
 // The union of two sources, each code tagged with where it comes from:
-// [web3]   the Binance Web3 API prohibited regions page (reference/program/forms.md section D,
-//          saved in full at reference/gift/terms/binance-web3-api-prohibited-regions.md)
-// [bstocks] the bStocks terms (reference/briefs/gift-feasibility.md section 6): "Tokenized
+// [web3]   the Binance Web3 API prohibited regions page,
+//          https://web3.binance.com/en/dev-docs/web3-api-prohibited-regions
+// [bstocks] the bStocks terms in Binance's launch press release of 12 June 2026: "Tokenized
 //          Securities are not offered, sold, distributed, made available, or accessible in the
 //          United States or to, or for the account or benefit of, U.S. persons."
 // The bStocks sentences name no other country. This is the issuer's list, not one Moi invented

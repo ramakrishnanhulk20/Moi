@@ -189,7 +189,7 @@ contract B20GiftVaultForkTest is B20GiftVaultForkSetup {
         assertTrue(IUSDCState(USDC).authorizationState(wallet, _buyNonce(o)));
     }
 
-    // Audit L-1. NVDAc has real, thin Aero pools at spacings 1 and 50 beside the listed one at 10. Orders signed while
+    // V3-C21. NVDAc has real, thin Aero pools at spacings 1 and 50 beside the listed one at 10. Orders signed while
     // the vault trades NVDAc at 10 fail once the owner lists it at 50, on both pay paths, and on the relayed path even
     // with a serverOk signed again for the new pool, because the payer's USDC signature names the old one. Listed at
     // 10 again, the same signatures buy in the pinned pool.

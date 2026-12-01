@@ -32,13 +32,13 @@ import type { makePublicClient } from '../chain.ts'
 import { gasWithMargin, usdcAllowanceSlot } from '../quote.ts'
 import { b20GiftVaultAbi } from './abi.ts'
 
-// The two ways a v3 Base purchase reaches the vault (DECISIONS 27 Nov, item 4), built from one order so they can
+// The two ways a v3 Base purchase reaches the vault, built from one order so they can
 // never disagree. The allowance batch is for a wallet that batches: the payer approves the vault and calls
 // buyAndGift in one confirmation. The signed path is for a wallet that cannot: the payer signs one USDC
 // authorization and Moi's relayer sends buyAndGift with it. simulateBuy proves either one against Base before it is
 // handed over. Nothing here signs or sends anything.
 
-/** Q9: a purchase's gas limit is 1.5 times the node's estimate, because the Aero fee hook needs its reserve in hand. */
+/** A purchase's gas limit is 1.5 times the node's estimate, because the Aero fee hook needs its reserve in hand. */
 export const BUY_GAS_MARGIN_PERCENT = 150n
 /**
  * The highest purchase limit ever handed over. Measured use is about 637,000 gas by allowance and 670,000 relayed on
@@ -56,7 +56,7 @@ const ROUTE = /^0x[0-9a-fA-F]{64}$/
 
 /**
  * `data` followed by zero bytes and then DATA_SUFFIX, with just enough zeros that the whole is a whole number of
- * 32-byte words (Q11). A batching wallet ABI-encodes each call's data as a bytes value and pads the last one to a
+ * 32-byte words. A batching wallet ABI-encodes each call's data as a bytes value and pads the last one to a
  * word, and Base reads the Builder Code only from the end of the transaction's own data: with the call already
  * word-aligned, nothing follows the suffix and the transaction ends in the 8021 marker. The vault ignores the
  * trailing bytes (V3-C33). Throws TypeError for data that is not whole bytes of hex.
@@ -492,7 +492,7 @@ function planOf(shape: AllowanceBatch | RelayedBuy): Plan | BuyFailure {
  * ('not_a_purchase'), and must carry a serverOk ('not_ready'); the client and the RPC must be Base mainnet
  * ('wrong_chain'); buyAndGift's gas is estimated at the latest block from the shape's sender, with the payer's
  * allowance to the vault already in place for the allowance batch ('reverted' with the refusal if the estimate
- * reverts); the limit is 1.5 times the estimate, rounded up (Q9), and at most BUY_GAS_CAP ('gas_over_cap'); then one
+ * reverts); the limit is 1.5 times the estimate, rounded up, and at most BUY_GAS_CAP ('gas_over_cap'); then one
  * eth_simulateV1 block on top of that same block runs the vault's stock balance read, the approval (allowance batch
  * only), buyAndGift with exactly that limit, and the balance read again. The simulated block is a fresh one, the path
  * on which the Aero fee hook has no fee cached for the block and needs the most gas, so a limit that passes here

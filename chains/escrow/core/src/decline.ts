@@ -57,7 +57,7 @@ type Trail = {
 }
 
 /**
- * The one entry point for Moi relaying a decline on a version 3 vault, on either chain (Q7). A decline only sends
+ * The one entry point for Moi relaying a decline on a version 3 vault, on either chain. A decline only sends
  * a personal gift back to its own sender, so it is open to everyone: no country, declaration or sign-in, and
  * neither a pause nor an approver stop touches it. In order:
  * 1. a strict schema { chainId, vault, giftId, keySignature }, the vault one of Moi's version 3 vaults served here
@@ -142,7 +142,7 @@ async function runChecks(deps: DeclineDeps, input: unknown, trail: Trail): Promi
   const signer = await recoverStrict(declineDigest(moiDomain(chainId, vault), giftId), keySignature)
   if (signer === null || !isAddressEqual(signer, gift.claimKey)) return refused('bad_key_signature')
 
-  // Q7: Moi pays a decline's gas, like a claim's, only for a slot worth at least the floor at creation.
+  // V3-C27: Moi pays a decline's gas, like a claim's, only for a slot worth at least the floor at creation.
   trail.onThrow = 'chain_unavailable'
   const value = await adapter.valueAtCreation(gift, { chainId, vault, giftId })
   if (value?.kind === 'store_unavailable') return refused('store_unavailable', loggableDetail(value.detail))

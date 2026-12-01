@@ -2,7 +2,8 @@
 // the chain, the sign-in, the limiters, the slot store, the wallet proof and the relayer, each keeping the contract
 // adapter.ts states, while the real gate.ts, approver.ts, registry.ts and typedData.ts run over them. So this file
 // proves the order of the checks, every refusal code, what is recorded before an approval leaves, the epoch and
-// history rules, and what is logged; S4 and S5 prove Base's and BNB Chain's real code keeps the same contracts.
+// history rules, and what is logged; chains/base/core/test/escrowGate.test.ts and
+// chains/bnb/core/test/escrowAdapter.test.ts prove Base's and BNB Chain's real code keeps the same contracts.
 import { getAddress, keccak256, zeroHash, type Address, type Hex } from 'viem'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {

@@ -8,9 +8,9 @@ import { bnbTokenWatch, readReserve, type WatchStore } from './tokenWatch.ts'
 import { bnbValueAtCreation } from './value.ts'
 import { escrowVault } from './vault.ts'
 
-// BNB Chain's side of the shared version 3 gate (brief F7): until now a BNB claim had no sign-in, no one-slot rule,
+// BNB Chain's side of the shared version 3 gate: until now a BNB claim had no sign-in, no one-slot rule,
 // no value bound and no approver. Everything chain-specific is read here; the slot store, the approver key, the
-// wallet proof and the relayer are handed in, because apps/web builds them (S12a) and this package builds no store.
+// wallet proof and the relayer are handed in, because apps/web builds them and this package builds no store.
 // Only plain strings, numbers and bigints cross into @moi/escrow, which runs its own viem copy.
 
 export type BnbEscrowAdapterDeps = Readonly<{
@@ -33,7 +33,7 @@ function present(value: unknown, what: string): void {
 
 /**
  * The ChainAdapter for BNB Chain's version 3 vault, BStockGiftVault, the one the registry names as taking new gifts
- * there. Reads go through S2's escrowVault, each pinned to the block it is given; the token rules and recipient
+ * there. Reads go through vault.ts's escrowVault, each pinned to the block it is given; the token rules and recipient
  * refusals are read as the vault reads them (rules.ts); the token watch keys carry the vault (tokenWatch.ts); the
  * value is what a purchase spent (value.ts); the places and the declaration are BNB Chain's own (region.ts). A
  * holders-only drop is refused 'gate_token_not_listed', because BNB Chain lists no gate token and the shared rule

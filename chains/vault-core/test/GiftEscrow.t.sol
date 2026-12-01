@@ -959,7 +959,7 @@ contract GiftEscrowTest is EscrowSetup {
         assertTrue(escrow.approverStopped());
     }
 
-    /// @dev The review's ruling 3: one epoch per approver term. A stop and a change that takes effect each add one,
+    /// @dev V3-C13 and V3-C80: one epoch per approver term. A stop and a change that takes effect each add one,
     ///      the change from its effectiveAt whether or not anything has settled it, and nothing else moves it.
     function test_approvalEpoch_movesByOneOnEachStopAndEachChangeThatTakesEffect_andOnNothingElse() public {
         assertEq(escrow.approvalEpoch(), 0);
@@ -1067,7 +1067,7 @@ contract GiftEscrowTest is EscrowSetup {
         escrow.checkServerOk(sender, terms, 100, 90, bytes32(0), deadline, ok);
     }
 
-    /// @dev The audit's F3. A change that is due but not yet in storage has already handed purchase approvals to
+    /// @dev V3-C17. A change that is due but not yet in storage has already handed purchase approvals to
     ///      the new approver, so the first purchase after effectiveAt settles before it checks the signature.
     function test_checkServerOk_usesTheApproverInEffect_evenBeforeAnyoneSettles() public {
         vm.prank(owner);
@@ -1320,9 +1320,10 @@ contract GiftEscrowTest is EscrowSetup {
         assertEq(surcharge.balanceOf(address(escrow)), 2 * AMOUNT + 5);
     }
 
-    /// @dev The audit's accepted item 3, decided again. An owed token whose balanceOf fails used to block every
-    ///      rescue. No gift in it can pay out either, because every payout reads that balance, so the check
-    ///      before paying now leaves it out, whether it reverts or burns all the gas it is handed.
+    /// @dev V3-C39, a gap first kept on purpose and then decided again (threat model section 6.7). An owed token
+    ///      whose balanceOf fails used to block every rescue. No gift in it can pay out either, because every payout
+    ///      reads that balance, so the check before paying now leaves it out, whether it reverts or burns all the gas
+    ///      it is handed.
     function test_rescueSurplus_anUnreadableOwedTokenNoLongerBlocksOtherRescues() public {
         (FragileReadToken fragile, uint256 giftId) = _fragileGift();
         FragileReadToken.Mode[2] memory modes = [FragileReadToken.Mode.Revert, FragileReadToken.Mode.BurnGas];
@@ -1342,14 +1343,14 @@ contract GiftEscrowTest is EscrowSetup {
         vm.prank(owner);
         vm.expectRevert(FragileReadToken.ReadRefused.selector);
         escrow.rescueSurplus(address(fragile), stranger);
-        // The payout reads the balance under the same cap as the check and refuses a failed read (ruling 2).
+        // The payout reads the balance under the same cap as the check and refuses a failed read (V3-C3 (b)).
         vm.prank(sender);
         vm.expectRevert(abi.encodeWithSelector(GiftEscrow.PayoutMismatch.selector, address(fragile)));
         escrow.takeBack(giftId);
         assertEq(escrow.liabilities(address(fragile)), AMOUNT);
     }
 
-    /// @dev The review's ruling 1. An owed token that turns unreadable while the rescue pays is skipped, the same as
+    /// @dev V3-C8 (a). An owed token that turns unreadable while the rescue pays is skipped, the same as
     ///      one that was unreadable before: a token able to break its own reads could lie in them too, so its failure
     ///      says nothing either way, and none of its gifts can pay out while it stays broken.
     function test_rescueSurplus_anOwedTokenThatTurnsUnreadableDuringItIsSkipped() public {
@@ -1395,9 +1396,10 @@ contract GiftEscrowTest is EscrowSetup {
         assertEq(escrow.liabilities(address(mis)), AMOUNT);
     }
 
-    /// @dev The reviewer's repro, in the core. The owed token answers only while the vault holds more than a resting
-    ///      amount of what the rescue pays out, so it reads fine before paying and fails after. Before ruling 1 such a
-    ///      token, once gifted, froze every rescue of native coin and of the token it watches.
+    /// @dev A case found in review, run in the core. The owed token answers only while the vault holds more than a
+    ///      resting amount of what the rescue pays out, so it reads fine before paying and fails after. Before V3-C8 (a)
+    ///      also skipped a read that fails after the rescue pays, such a token, once gifted, froze every rescue of
+    ///      native coin and of the token it watches.
     function test_rescueSurplus_aTokenReadableOnlyAwayFromRestNoLongerBlocksARescue() public {
         RestingToken resting = new RestingToken();
         _listedGift(resting, 1);
@@ -1421,7 +1423,7 @@ contract GiftEscrowTest is EscrowSetup {
         assertEq(escrow.liabilities(address(resting)), AMOUNT);
     }
 
-    /// @dev Ruling 1 makes the floor carry the alias check: a read that fails after the rescue pays is skipped, so a
+    /// @dev V3-C8 (a) makes the floor carry the alias check: a read that fails after the rescue pays is skipped, so a
     ///      read the caller starved there would let a rescue through an alias lower the real token unseen. The real
     ///      address here runs out of gas unless handed nearly all of BALANCE_READ_GAS, and the rescue goes through
     ///      the alias with its gas limit swept one step at a time past both reads. No limit may let it pay; each is

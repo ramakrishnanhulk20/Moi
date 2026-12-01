@@ -1,7 +1,8 @@
 // A fake chain adapter and fake shared services for the gate, decline and wallet challenge tests. Each fake keeps
 // the contract adapter.ts states, the slot store mirroring @moi/base store.ts's scripts, with the one v3 change:
 // a lapse is charged only for a 'wallet' approval signed for the vault's current epoch. Nothing here touches a
-// network; the real Base and BNB adapters are proven against these contracts in S4 and S5.
+// network; chains/base/core/test/escrowGate.test.ts and chains/bnb/core/test/escrowAdapter.test.ts hold the real
+// Base and BNB adapters to these contracts.
 import { randomBytes } from 'node:crypto'
 import { getAddress, keccak256, stringToBytes, toHex, verifyTypedData, type Address, type Hash, type Hex } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
@@ -72,7 +73,7 @@ export const mailboxOf = (email: string): Hex => keccak256(stringToBytes(`mailbo
 export const ME = identityOf('did:privy:me')
 export const OTHER = identityOf('did:privy:other')
 
-// Base's list as chains/base/core/src/country.ts holds it, and BNB Chain's union with Binance's own (Q8).
+// Base's list as chains/base/core/src/country.ts holds it, and BNB Chain's union with Binance's own.
 const UKRAINE = new Map([['UA', new Set(['43', '40', '14', '09'])]])
 export const BASE_REGIONS: RegionRules = {
   blockedCountries: new Set(['US', 'PR', 'GU', 'VI', 'AS', 'MP', 'UM', 'GB', 'CA', 'AU', 'SG', 'CU', 'IR', 'KP', 'SY']),

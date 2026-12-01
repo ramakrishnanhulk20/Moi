@@ -486,7 +486,7 @@ async function judgeCodeRefusal(deps: JudgeDeps, body: unknown, ctx: JudgeCtx): 
  *    judge can retry. Any
  *    other relayer error (a timeout, a node naming another hash, a store error) may follow a
  *    broadcast, so every mark and the hour's count stay and the answer is 202 claim_pending; a
- *    retry by the same judge is then 409 already_claimed (F1). A relayer answer that reuses an
+ *    retry by the same judge is then 409 already_claimed (C26). A relayer answer that reuses an
  *    earlier claim belongs to another request: the gift stays taken, the judge's marks are
  *    released, and the answer is 503 try_again;
  * 7. 200 {ok: true, giftId (decimal text), txHash}. A 200 means "submitted"; the page confirms the
@@ -691,7 +691,7 @@ async function judgeClaim(deps: JudgeDeps, body: unknown, ctx: JudgeCtx): Promis
     } catch (err) {
       const refused = refusalCode(err);
       if (refused === null) {
-        // WHY (F1): the claim may be on chain. Freeing the marks would let this judge retry and be
+        // WHY (C26): the claim may be on chain. Freeing the marks would let this judge retry and be
         // handed the next gift as well, so the judge, the network and the gift all stay marked.
         return fail("claim_pending");
       }

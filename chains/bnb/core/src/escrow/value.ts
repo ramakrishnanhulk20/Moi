@@ -6,7 +6,7 @@ import { CHAIN_ID } from '../chain.ts'
 import { bStockGiftVaultAbi } from './abi.ts'
 import { escrowVault, type EscrowEvent } from './vault.ts'
 
-// V3-C47 on BNB Chain, as ruled (Q5) on 28 November 2026: a gift bought through the vault is worth the BSC-USD it
+// V3-C47 on BNB Chain, as decided on 28 November 2026: a gift bought through the vault is worth the BSC-USD it
 // spent, which GiftBought records at the creation block, so no oracle is needed. A gift made with createGift has no
 // such record and no price source on this chain, so it gets no sponsored gas and no approval; it can still be
 // declined, taken back or refunded. The caps themselves live in the shared gate.
@@ -128,7 +128,7 @@ export async function giftCreationBlock(history: PublicClient, vault: Address, g
 type Logged<N extends EscrowEvent['eventName']> = Extract<EscrowEvent, { eventName: N }> & Readonly<{ transactionHash: Hash | null }>
 
 /**
- * GiftCreated and GiftBought for `giftId` in block `blockNumber`, each decoded by S2's reader, which counts a log
+ * GiftCreated and GiftBought for `giftId` in block `blockNumber`, each decoded by vault.ts's reader, which counts a log
  * only when this vault emitted it. Throws unless exactly one GiftCreated is there, when more than one GiftBought
  * is, or when a GiftBought sits in another transaction or names a payer other than the gift's sender.
  */
@@ -163,7 +163,7 @@ export type ValueDeps = Readonly<{ history: PublicClient; vault: Address }>
 const MEMO_LIMIT = 4_096
 
 /**
- * The gift's value at its creation block (V3-C47, Q5), as the shared gate reads it: priced from GiftBought.amountIn
+ * The gift's value at its creation block (V3-C47), as the shared gate reads it: priced from GiftBought.amountIn
  * for a purchase; 'refuse' with detail 'created_without_purchase' for a createGift gift; 'refuse' with
  * 'not_this_vault' for a reference to any other chain or vault. Both refusals are permanent, since neither a past
  * block nor a reference can change. The gift handed in must be the one the vault recorded (token, sender, claim

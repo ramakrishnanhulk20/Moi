@@ -50,7 +50,7 @@ import { classifyRefusal, loggable, type PrivateRpc, type SendOutcome } from './
 import { escrowVault, type EscrowEvent } from './vault.ts'
 
 // The BNB relayer for the version 3 vault, BStockGiftVault. Its one wallet is the same one that serves the first BNB
-// vault (Q10), and here it sends four calls and nothing else: relayed purchases (buyAndGift paid by the payer's
+// vault, and here it sends four calls and nothing else: relayed purchases (buyAndGift paid by the payer's
 // Permit2 signature), claims, declines and refunds, each to this one vault under its pinned selector. Every send is
 // simulated at the latest block, takes its gas limit from eth_estimateGas plus 30 percent under a cap per call
 // kind (V3-C27, V3-C75), is counted against this vault's day caps before it goes out, and counts as done only from
@@ -82,11 +82,11 @@ for (const [name, selector] of Object.entries(ESCROW_SELECTORS)) {
   }
 }
 
-/** The gas limit is the latest-block estimate plus 30 percent, rounded up (DECISIONS 28 Nov, Q9). */
+/** The gas limit is the latest-block estimate plus 30 percent, rounded up (V3-C27). */
 export const GAS_PAD_PERCENT = 130n
 
 /**
- * The highest gas limit the relayer signs for each call, after the pad (DECISIONS 28 Nov, Q9). Each sits above the
+ * The highest gas limit the relayer signs for each call, after the pad. Each sits above the
  * measured worst case (chains/vault-core/ARCHITECTURE.md section 8) once the 21,000 base, the call data, the
  * roughly 106,600 gas every payout read must have left (V3-C27) and the pad are added, with room for a few more
  * listed tokens:
@@ -324,7 +324,7 @@ function parseClaim(c: ClaimToRelay) {
   })
 }
 
-/** claim(giftId, recipient, keySignature, approverSignature, deadline), the version 3 argument order (F2). Throws like buyAndGiftCallData. */
+/** claim(giftId, recipient, keySignature, approverSignature, deadline), the version 3 argument order. Throws like buyAndGiftCallData. */
 export function claimCallData(claim: ClaimToRelay): Hex {
   const c = parseClaim(claim)
   return encodeFunctionData({ abi: bStockGiftVaultAbi, functionName: 'claim', args: [c.giftId, c.recipient, c.keySignature, c.approval, c.deadline] })
@@ -992,7 +992,7 @@ export function createEscrowRelayer(opts: Readonly<{
 
   /**
    * Relays a personal gift's decline signed by its claim key, only when `decline.sender` is the gift's sender in the
-   * vault and one slot was worth at least $0.50 at creation by `slotValue` (Q7). 'sent' only with the vault's
+   * vault and one slot was worth at least $0.50 at creation by `slotValue` (V3-C27). 'sent' only with the vault's
    * GiftDeclined for this gift and sender.
    */
   async function relayDecline(lock: RelayerLock, decline: DeclineToRelay): Promise<DeclineRelayResult> {

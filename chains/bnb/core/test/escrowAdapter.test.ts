@@ -1,8 +1,8 @@
 // Not covered here: a real BNB Chain node, the real slot store, sign-in, limiters, wallet proof and relayer. The
 // chain is a fake EIP-1193 node that decodes each call against the real ABIs; the shared services and the slot
-// store are S3's fakes (chains/escrow/core/test/fakeAdapter.ts). So this proves the BNB adapter keeps the contract
-// adapter.ts states and that the shared gate and approver run on it end to end; a separate live run, not part of
-// this suite, reads the live chain.
+// store are the shared package's fakes (chains/escrow/core/test/fakeAdapter.ts). So this proves the BNB adapter
+// keeps the contract adapter.ts states and that the shared gate and approver run on it end to end; a separate live
+// run, not part of this suite, reads the live chain.
 import {
   createPublicClient,
   custom,
@@ -212,7 +212,7 @@ function bnbChain(more: Partial<BnbState> = {}) {
       case 'nextGiftId':
         return block >= CREATED ? GIFT_ID + 1n : GIFT_ID
       default:
-        // The vault's pause and everything else stay off the claim path (F3).
+        // The vault's pause and everything else stay off the claim path (V3-C7).
         throw new Error(`the claim path read the vault's ${fn}`)
     }
   }
@@ -322,7 +322,7 @@ function watchStore(): WatchStore {
   }
 }
 
-/** The BNB adapter over a fake chain, with S3's slot store, wallet proof and relayer, and NVDAB reviewed for the vault. */
+/** The BNB adapter over a fake chain, with the fake slot store, wallet proof and relayer, and NVDAB reviewed for the vault. */
 async function bnbSetup(more: Partial<BnbState> = {}, options: Readonly<{ review?: boolean }> = {}) {
   const w = bnbWorld()
   const fake = adapterOf(w)

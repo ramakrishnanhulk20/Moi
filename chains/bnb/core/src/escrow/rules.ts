@@ -41,7 +41,7 @@ export type RuleGetter = 'compliance' | 'pauseManager'
 
 const ADDRESS_LIMIT = 1n << 160n
 
-/** The client with every readContract pinned to `blockNumber`, the way S2's reader expects a pinned client. */
+/** The client with every readContract pinned to `blockNumber`, the way vault.ts's reader expects a pinned client. */
 export function atBlock(client: PublicClient, blockNumber: bigint): PublicClient {
   const readContract = ((parameters: Parameters<PublicClient['readContract']>[0]) =>
     client.readContract({ ...parameters, blockNumber } as Parameters<PublicClient['readContract']>[0])) as PublicClient['readContract']

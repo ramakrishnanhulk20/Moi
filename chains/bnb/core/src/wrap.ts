@@ -853,7 +853,7 @@ async function wrap(deps: WrapDeps, giftIdText: string, paymentHeader: string | 
   if (outcome.kind === "pending") return retryLater("settlement_pending", STATUS.settlement_pending);
   if (outcome.kind === "unexpected") return fail("settlement_unexpected");
 
-  // WHY (C42): b402 saying a payment settled is not proof that money reached Ram's wallet. The
+  // WHY (C42): b402 saying a payment settled is not proof that money reached the payee wallet. The
   // receipt is read from the chain here, and only a Transfer of exactly the price marks the gift.
   // Every answer below that marks nothing keeps the gift held and the payment bound, so a replay
   // of the same header resumes here.

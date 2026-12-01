@@ -52,7 +52,7 @@ export type BaseEscrowAdapterDeps = Readonly<{
   store: Store
   /** The version 3 vault's own approver key (V3-C81). Its setting is read in apps/web, never here. */
   approverAccount: ApproverAccount
-  /** The relayer for this vault, built in S9. */
+  /** The relayer for this vault. */
   relayer: ClaimRelayer
 }>
 
@@ -188,7 +188,7 @@ function unavailable(detail: string): GiftValueReading {
  *   the recipient as receiver, and the transfer pause) and the original sender's own sender scope (V3-C48).
  * - holderGate: gateTokens.ts's gateDecision on Base's list of gate tokens.
  * - valueAtCreation: a purchase is worth the USDC it spent, from the vault's own GiftBought log in the gift's
- *   creation block; a createGift gift is priced by Chainlink at that block through valueCache.ts, as today (Q5).
+ *   creation block; a createGift gift is priced by Chainlink at that block through valueCache.ts, as today (V3-C47).
  * - rules: Base's region list and declaration; countryStamp: Coinbase's stamp, which can only deny (V3-C50).
  * - slots, tokenWatch: slotStore.ts and tokenWatch.ts here, keyed by this vault; walletProof: walletProof.ts.
  * Throws unless the client names Base mainnet, the approver is an account with an address and a signer, and the

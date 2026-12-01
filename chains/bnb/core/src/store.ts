@@ -169,7 +169,7 @@ export const keys = {
   },
   // The version 3 relayer's day spend (V3-C27), keyed by chain and vault so each vault has its own caps: everything
   // it sent for the vault that day, its purchases, and one sending wallet's share. The wallet's nonce and send lock
-  // stay keyed by the relayer above, because one wallet serves both BNB vaults (Q10).
+  // stay keyed by the relayer above, because one wallet serves both BNB vaults.
   escrowSpent(vault: Address, dayUtc: string): StoreKey {
     return key(canonicalAddress(vault), "escrowspent", canonicalDay(dayUtc));
   },

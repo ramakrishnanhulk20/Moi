@@ -153,9 +153,10 @@ contract MisleadingReadToken is PlainToken {
     }
 }
 
-/// @dev The reviewer's repro shape. Once armed, balanceOf answers only while the account holds more than `rest` of a
-///      cue token (native coin when the cue is zero) and reverts at rest, so a rescue of the cue reads it fine before
-///      paying and finds it unreadable after. Transfers never read balanceOf, so they keep working. Anyone may arm it.
+/// @dev A token shaped like a case found in review. Once armed, balanceOf answers only while the account holds
+///      more than `rest` of a cue token (native coin when the cue is zero) and reverts at rest, so a rescue of the cue
+///      reads it fine before paying and finds it unreadable after. Transfers never read balanceOf, so they keep
+///      working. Anyone may arm it.
 contract RestingToken is PlainToken {
     address public cue;
     uint256 public rest;

@@ -1,4 +1,4 @@
-// Records a human review of the stock tokens against Moi's version 3 vault on Base (V3-C68, ruling Q4). That vault
+// Records a human review of the stock tokens against Moi's version 3 vault on Base (V3-C68). That vault
 // keeps a token watch of its own, under keys that carry the vault, so a review recorded for the old vault never passes
 // for it: each launch stock is reviewed here once before the vault's first approval, and again whenever the watch
 // holds it. For each token it reads the state at the latest block, prints it beside the last reviewed one and the hold

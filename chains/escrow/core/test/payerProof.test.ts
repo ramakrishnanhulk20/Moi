@@ -1,7 +1,8 @@
 // Not covered here: a real Redis store, a real chain's ERC-1271 call and a real wallet's signing prompt. A map
 // stands in for the store's SET NX EX and GETDEL, and a stand-in contract check accepts an owner key's signature
 // for one smart wallet. So this file proves the typed message, the one-time take, every binding (session, payer,
-// chain and vault), the expiry and the signature rules; S12a proves the real store and verifier keep the contracts.
+// chain and vault), the expiry and the signature rules; apps/web/test/escrowServer.test.ts
+// proves the real store and verifier keep the contracts.
 import {
   concat,
   domainSeparator,

@@ -18,7 +18,7 @@ import { USDT } from '../chain.ts'
 
 // The router call data a version 3 BNB vault hands Binance's trading contract in buyAndGift, checked from the bytes
 // alone, so nothing Binance says about a route is taken on trust. The trading contract publishes no source, so the
-// layout here is read from its live answers and from traced calls (docs/RD-BRIEF-VAULTS-BNB.md Q2): the trading
+// layout here is read from its live answers and from traced calls: the trading
 // contract pulls the input from its caller, hands the route to one inner router, and sends everything it receives
 // back to its caller. Every field below has a stated meaning or a required value, the bytes must re-encode to
 // exactly themselves, and anything else is refused. The vault still enforces its own limits on chain (exact
@@ -38,7 +38,7 @@ export const INNER_ROUTER: Address = pin('0x3d90f66B534Dd8482b181e24655A9e826531
 export const INNER_SELECTOR: Hex = '0x47ee97ff'
 /**
  * The trading contract's own fee recipient. The trading contract reverts "positiveSlippage recipient mismatch" for
- * any other (reference/vaults-bnb/q2-fee-sim-output.txt), so a change means its owner changed a setting and a person
+ * any other (seen in a simulated trade with another address), so a change means its owner changed a setting and a person
  * should look before Moi signs again.
  */
 export const FEE_RECIPIENT: Address = pin('0xd2a27f8FdbaAeC431D59046A8BCe4E5db665A271')

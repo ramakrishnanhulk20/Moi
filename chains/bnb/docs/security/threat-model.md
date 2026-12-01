@@ -3,7 +3,7 @@
 This file says who would attack Moi, what they want, how their data reaches it, and the rules the code
 must keep. Section C is the definition of done. Every rule is numbered so changes and tests can cite
 it. Written at the architecture gate on 2026-10-07 from `docs/security/system-description.md`, before any
-code, by the reviewer using the prompt in the Monad Foundation's article on writing secure code with LLMs.
+code, in review, using the prompt in the Monad Foundation's article on writing secure code with LLMs.
 Rules marked "Ram's call" wait on a decision, which is recorded with the rule.
 
 ## A. App-class risk profile
@@ -479,7 +479,7 @@ read from the chain with a Transfer of the exact price in a listed asset to the 
 C43. The server refuses to start unless the vault's relayer() equals the address of its relayer key, and
 the mainnet deploy refuses to run without an owner handover target.
 
-### Added after Ram's Fable audit (2026-10-08)
+### Added after the AI audit (2026-10-08)
 C44. (Retired with C24.)
 One Transfer inside one settlement receipt marks one gift, once. Before a gift is marked, the exact
 Transfer the receipt check (C42) accepted is bound in the store to that vault and gift id, under the

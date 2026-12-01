@@ -148,7 +148,7 @@ export function escrowCounters(store: Store, chainId: number): EscrowCounters {
 /** A refund for the keeper to relay: the gift and its own sender, whom the vault's GiftRefunded must name. */
 export type RefundToRelay = Readonly<{ giftId: bigint; sender: Address }>
 
-/** A v3 claim in B20GiftVault's order: the approver's signature before the deadline (brief F2). */
+/** A v3 claim in B20GiftVault's order: the approver's signature before the deadline. */
 export function escrowClaimCall(a: ClaimToRelay): EscrowVaultCall {
   return {
     generation: 'v3',
@@ -257,7 +257,7 @@ async function holds(store: Store, key: string, value: string): Promise<boolean 
 }
 
 /**
- * Relays one signed purchase, buyAndGift on the relayed path, through relayVaultCall (V3-C27, V3-C85, R4), under
+ * Relays one signed purchase, buyAndGift on the relayed path, through relayVaultCall (V3-C27, V3-C85), under
  * the relayer `lock` from withRelayerLock. In this order:
  * 1. Moi pays only for its own vault calls: a purchase with no payment signature (the allowance path, which spends
  *    the caller's own USDC) or whose payer is the relayer is refused ('not_relayable') before any request;
@@ -363,9 +363,9 @@ export type EscrowRelayer = ClaimRelayer &
   Readonly<{ relayBuy: (lock: HeldLock, purchase: PurchaseToRelay) => Promise<BuyRelayResult> }>
 
 /**
- * The ClaimRelayer @moi/escrow's adapter injects (S4), for the version 3 vault in `deps`, plus relayBuy:
+ * The ClaimRelayer @moi/escrow's adapter injects, for the version 3 vault in `deps`, plus relayBuy:
  * - withRelayerLock: relayer.ts's lock for deps.chainId, the one the old vault's sends take too, so both vaults share
- *   one nonce sequence (V3-C52, Q10);
+ *   one nonce sequence (V3-C52);
  * - relayClaim: a v3 claim in B20GiftVault's argument order, 'sent' only with the vault's GiftClaimed for that gift
  *   and recipient;
  * - relayDecline: a v3 decline, 'sent' only with the vault's GiftDeclined for that gift and its sender;

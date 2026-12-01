@@ -13,7 +13,7 @@ import {
   type TokenWatchDeps,
 } from '../tokenWatch.ts'
 
-// Today's token watch for a version 3 vault (V3-C68, ruling Q4). tokenWatch.ts keys a token by chain alone, so a
+// Today's token watch for a version 3 vault (V3-C68). tokenWatch.ts keys a token by chain alone, so a
 // hold set for one vault would stop the other vault on the same chain. Here every key it reads and writes sits
 // under `<prefix>vault:<vault>:`, the store prefix extended with the vault, while every check and the review itself
 // stay tokenWatch.ts's own code. The old vault keeps the plain prefix, so nothing here ever reads or writes its keys.

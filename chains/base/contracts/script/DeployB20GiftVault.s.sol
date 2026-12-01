@@ -71,9 +71,9 @@ contract DeployB20GiftVault is Script {
     address public constant ROUTER = 0x9Ee35Bf1bd69a03c6F0393582030fCe8Bb93D418;
     /// @notice Aero's Slipstream CLFactory on Base, as fixed in the vault.
     address public constant CL_FACTORY = 0x9CB220581b91b0C83223012FE69688b92aD07a76;
-    /// @notice Moi's owner wallet, the only owner this script deploys with (audit I-2). The vault refuses to
-    ///         renounce and ownership moves only by a two-step transfer the owner signs, so a mistyped owner could
-    ///         never be corrected.
+    /// @notice Moi's owner wallet, the only owner this script deploys with (version 3 threat model, section 3d).
+    ///         The vault refuses to renounce and ownership moves only by a two-step transfer the owner signs, so a
+    ///         mistyped owner could never be corrected.
     address public constant PINNED_OWNER = 0x96E854aBDdc5C618ca843956d1303017b586aB75;
     /// @notice Nearest past the deploy block SERVICE_END may be.
     /// @dev Twice the vault's 90-day MAX_LIFETIME, so a gift made in the first three months is never cut short by

@@ -57,13 +57,15 @@ return 'written'`,
 
 /**
  * The key whose presence shows the store still holds its whole history (V3-C82): a flush or a restore from an
- * older copy loses it. S12a writes and guards it; this module only reads it.
+ * older copy loses it. apps/web's store-history script writes it once and never replaces it; this module only
+ * reads it.
  */
 export function historyMarkerKey(store: Store): string {
   return `${store.prefix}history`
 }
 
-// A marker is whatever S12a writes, so only its outer form is held here: printable ASCII with no spaces, bounded.
+// A marker is whatever that script writes, so only its outer form is held here: printable ASCII with no spaces,
+// bounded.
 const MARKER = /^[\x21-\x7e]{1,256}$/
 const IDENTITY = /^0x[0-9a-fA-F]{64}$/
 const LOWER_HASH32 = /^0x[0-9a-f]{64}$/
@@ -129,7 +131,7 @@ function checkRecord(a: ApprovalRecord): void {
 
 // An approval counts against its person only when the person was handed it to send from their own wallet, and
 // only while the vault still accepts it: one signed for an earlier epoch was killed by a stop or an approver
-// change before the person could use it (brief 5.4).
+// change before the person could use it (V3-C46).
 function charged(entry: Pick<ApprovalEntry, 'path' | 'epoch'>, epochNow: bigint): boolean {
   return entry.path === 'wallet' && entry.epoch === epochNow
 }

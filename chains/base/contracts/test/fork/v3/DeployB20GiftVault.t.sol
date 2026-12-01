@@ -151,7 +151,7 @@ contract DeployB20GiftVaultForkTest is Test {
         vm.expectRevert(DeployB20GiftVault.ApproverIsOwner.selector);
         script.checkConfig(c);
 
-        // Audit I-2: any owner but the pinned wallet, zero included, is refused.
+        // Threat model section 3d: any owner but the pinned wallet, zero included, is refused.
         address[2] memory wrongOwners = [address(0), makeAddr("moi v3 base deploy someone else's wallet")];
         for (uint256 i = 0; i < wrongOwners.length; ++i) {
             c = _config();
@@ -172,7 +172,8 @@ contract DeployB20GiftVaultForkTest is Test {
         vm.expectRevert(abi.encodeWithSelector(DeployB20GiftVault.ServiceEndTooFar.selector, c.serviceEnd));
         script.checkConfig(c);
 
-        // Audit I-2: the service end must be at least 180 days after the deploy block; a past time is refused too.
+        // Threat model section 3d: the service end must be at least 180 days after the deploy block; a past time
+        // is refused too.
         uint256 earliest = block.timestamp + 180 days;
         assertEq(script.MIN_SERVICE_HORIZON(), 180 days);
         uint64[3] memory tooSoon = [uint64(earliest - 1), uint64(block.timestamp), uint64(block.timestamp - 1)];

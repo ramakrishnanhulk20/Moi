@@ -32,10 +32,10 @@ import { isLaunchStock, stockByToken, type Stock } from './stocks.ts'
 
 /** The largest gift C24 allows is a $1,000 drop, so no purchase needs more USDC than this (6 decimals). */
 export const MAX_USDC_IN = 1_000_000_000n
-/** Ruling C3: the minimum out is the quote less 1 percent, and the deadline is 5 minutes after the block. */
+/** The minimum out is the quote less 1 percent, and the deadline is 5 minutes after the block (C31). */
 export const MIN_OUT_PERCENT = 99n
 export const QUOTE_DEADLINE_SECONDS = 300n
-/** Ruling C3: a purchase priced more than 2 percent worse than the pool before the trade is refused. */
+/** A purchase priced more than 2 percent worse than the pool before the trade is refused. */
 export const MAX_PRICE_IMPACT_BPS = 200n
 /**
  * TickMath.MIN_SQRT_RATIO + 1. Given no price limit, the Metaquoter lets a USDC-in swap run down to this

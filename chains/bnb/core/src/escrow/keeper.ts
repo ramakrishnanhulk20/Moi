@@ -50,7 +50,7 @@ async function refundThrough(relayer: EscrowRelayer, giftId: bigint, sender: Add
 /**
  * One run of the daily refund keeper for the registry's version 3 vault on BNB Chain (V3-C54), through the shared
  * runEscrowKeeper: every expired Open gift worth at least $0.50 a slot at creation is refunded to its sender through
- * `relayer`; a gift below that, or made without a purchase (Q5), is left to its sender and never valued again. The
+ * `relayer`; a gift below that, or made without a purchase (V3-C47), is left to its sender and never valued again. The
  * vault always comes from the registry, never from the caller. The tip and every gift are read through `client` at
  * one block, after the node is confirmed to be on chain 56; values come from `history`. Answers
  * { ran: false, reason: 'busy' } while another run holds the keeper lock.

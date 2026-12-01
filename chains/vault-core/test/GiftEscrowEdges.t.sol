@@ -243,8 +243,9 @@ contract GiftEscrowEdgesTest is EscrowSetup {
         escrow.checkServerOk(sender, terms, 1, 1, bytes32(0), deadline, newOk);
     }
 
-    /// @dev The reviewer's repro: a change scheduled before the stop used to take effect a second after it and lift
-    ///      it. The stop now withdraws that change, so it holds, and the withdrawn key never becomes the approver.
+    /// @dev V3-C80, found in review: a change scheduled before the stop used to take effect a second after it
+    ///      and lift it. The stop now withdraws that change, so it holds, and the withdrawn key never becomes the
+    ///      approver.
     function test_aChangeScheduledBeforeTheStopCannotLiftIt() public {
         (uint256 drop, uint256 keyPk) = _drop(3);
         vm.prank(owner);
@@ -325,7 +326,7 @@ contract GiftEscrowEdgesTest is EscrowSetup {
         escrow.claim(drop, friend, keySig, byOld, deadline);
     }
 
-    /// @dev The audit's second F4 case. Lifting a stop by scheduling the same key again, as scheduleApprover's
+    /// @dev V3-C80. Lifting a stop by scheduling the same key again, as scheduleApprover's
     ///      NatSpec describes, used to revive every approval signed before the stop. The stop moved the epoch, so
     ///      they stay dead, while an approval signed after the lift pays.
     function test_aPreStopApprovalStaysDeadWhenTheSameKeyLiftsTheStop() public {
@@ -348,7 +349,7 @@ contract GiftEscrowEdgesTest is EscrowSetup {
         assertEq(stock.balanceOf(friend), AMOUNT);
     }
 
-    /// @dev The audit's first F4 case. The chain sees an approval's deadline, never the moment it was signed, so
+    /// @dev V3-C13 and N17. The chain sees an approval's deadline, never the moment it was signed, so
     ///      one signed days ahead still pays inside its last MAX_APPROVAL_WINDOW when nothing has been stopped.
     ///      That half is a named non-goal here: the server never signs a deadline more than MAX_APPROVAL_WINDOW past
     ///      its own clock (V3-C25). Abuse of the signing service is handled as key theft, and the stop that calls
@@ -376,7 +377,7 @@ contract GiftEscrowEdgesTest is EscrowSetup {
         assertEq(stock.balanceOf(friend), 0);
     }
 
-    /// @dev The review's ruling 3: an approval is good only in the approver term it was signed in. Key A signs one
+    /// @dev V3-C13 and V3-C80: an approval is good only in the approver term it was signed in. Key A signs one
     ///      with a far deadline, the owner rotates to B and back to A, and the old approval stays dead although A is
     ///      the approver again and the deadline is near. When only a stop moved the epoch, it paid.
     function test_anApprovalFromAnEarlierTermOfTheSameKeyStaysDead_AtoBtoA() public {
@@ -402,7 +403,7 @@ contract GiftEscrowEdgesTest is EscrowSetup {
         assertEq(stock.balanceOf(friend), AMOUNT);
     }
 
-    /// @dev The review's ruling 3. A stopped key can still sign; what it signs during the stop is for the stop's own
+    /// @dev V3-C80. A stopped key can still sign; what it signs during the stop is for the stop's own
     ///      epoch, and it dies when the same key is rescheduled and lifts the stop.
     function test_anApprovalSignedDuringAStopByTheStoppedKey_isDeadOnceThatKeyLiftsTheStop() public {
         (uint256 drop, uint256 keyPk) = _drop(3);
@@ -555,7 +556,7 @@ contract GiftEscrowEdgesTest is EscrowSetup {
 
     // ---------------------------------------------------------------- pay out only what was owed (V3-C1)
 
-    /// @dev The audit's F1: the token takes one extra unit from the vault on every payout. Before the fix the claim
+    /// @dev V3-C3 (b): the token takes one extra unit from the vault on every payout. Before the fix the claim
     ///      paid and left the vault one unit short of the other gift, which then had no exit that could pay.
     function test_aTokenThatTakesMoreThanItSends_failsTheClaimClosed() public {
         SurchargeToken sur = new SurchargeToken();
@@ -633,7 +634,7 @@ contract GiftEscrowEdgesTest is EscrowSetup {
         assertEq(reb.balanceOf(address(escrow)), escrow.liabilities(address(reb)));
     }
 
-    /// @dev The review's ruling 2. A payout reads the vault's balance the way the rescue check does, under
+    /// @dev V3-C3 (b). A payout reads the vault's balance the way the rescue check does, under
     ///      BALANCE_READ_GAS, so a token that check leaves out as unreadable cannot pay out either. This token is
     ///      honest but needs more than BALANCE_READ_GAS to answer, so an uncapped read would have paid with enough gas.
     function test_aTokenWhoseBalanceOfNeedsMoreThanTheReadCap_cannotPayOut() public {
@@ -801,7 +802,7 @@ contract GiftEscrowEdgesTest is EscrowSetup {
         assertEq(stock.balanceOf(friend), AMOUNT);
     }
 
-    /// @dev The audit's F5. The gate answers with the gas it was handed and the minimum sits just under GATE_GAS,
+    /// @dev V3-C23 (a). The gate answers with the gas it was handed and the minimum sits just under GATE_GAS,
     ///      so the gate holds only when it really got its full GATE_GAS (V3-C23). Sweeping the claim's gas limit
     ///      through the floor one step at a time, a claim that gets past the floor must never read as "does not
     ///      hold", and one that does not must be refused with GateGasTooLow.
@@ -1116,7 +1117,7 @@ contract GiftEscrowEdgesTest is EscrowSetup {
 
     /// @dev The documented residual N16, asserted as it stands so a change to it is seen. The check skips an owed
     ///      token it cannot read, so while a token's real address is unreadable, a rescue through its alias sees the
-    ///      whole balance as surplus and pays it out, owed stock included. Since ruling 1 the same holds when the
+    ///      whole balance as surplus and pays it out, owed stock included. Under V3-C8 (a) the same holds when the
     ///      token breaks its own read during the rescue's transfer. It needs the owner key and a token with a second
     ///      address that can break its own reads, which could as well lie in them. While the token stays readable
     ///      the same rescue reverts Insolvent.

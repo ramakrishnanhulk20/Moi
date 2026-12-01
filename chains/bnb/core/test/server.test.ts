@@ -193,7 +193,7 @@ describe("createServerDeps", () => {
   });
 
   it("the first vault's relayer gets the private RPC", async () => {
-    // S10 carry: a purchase waiting at the private RPC can then be offered again there before a claim takes a later nonce.
+    // A purchase waiting at the private RPC can then be offered again there before a claim takes a later nonce.
     const built = () => vi.mocked(createRelayer).mock.calls.at(-1)?.[0];
     await boot({ ...BASE, ...UPSTASH, BNB_PRIVATE_RPC: "https://rpc.48.club" });
     expect(built()?.privateRpc?.host).toBe("rpc.48.club");

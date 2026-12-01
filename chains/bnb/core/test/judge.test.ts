@@ -482,7 +482,7 @@ describe("handleJudgeClaim", () => {
       responses.push(await handleJudgeClaim({ ...t.deps, ...deps }, await judgeBody(judge), { country: "IN", clientIp: "203.0.113.7" }));
     await run({ verifyAccessToken: (async (token: string) => Promise.reject(leaky(`bad token ${token}`))) as typeof verifyPrivyAccessToken });
     await run({ verifyAccessToken: (async () => Promise.reject(new PrivyTokenError("expired"))) as typeof verifyPrivyAccessToken });
-    // A relayer failure that may follow a broadcast keeps the judge's marks (F1), so it runs on its own store.
+    // A relayer failure that may follow a broadcast keeps the judge's marks (C26), so it runs on its own store.
     await run({ relayer: fakeRelayer(() => leaky(`relayer saw ${t.derived[0]} and ${SEED}`)).relayer, store: createMemoryStore(() => Number(NOW) * 1000) });
     await run({ relayer: fakeRelayer(() => ({ txHash: "0xnot-a-hash" as Hex, reused: false })).relayer });
     await run({ store: { ...t.store, setNx: async () => Promise.reject(new StoreError(`store saw ${SEED}`)) } });

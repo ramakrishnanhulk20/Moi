@@ -11,7 +11,7 @@ import bnbEscrowJson from '../../../bnb/deployments/bnb-mainnet-vault-v3.json' w
 // name, so a half-written record never becomes a vault anyone can be sent to.
 //
 // The v3 records are held to their exact shape: a field from the old shape (vault, deployBlock, deployed,
-// relayer) in a v3 record means the wrong loader is reading it (brief F5). The old records also carry deploy
+// relayer) in a v3 record means the wrong loader is reading it. The old records also carry deploy
 // steps and rehearsal logs nothing here reads, and they are never written again, so only the fields used are held.
 
 /** Each record's path from the repository root, as error messages name it. */

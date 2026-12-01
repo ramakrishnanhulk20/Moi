@@ -283,7 +283,7 @@ contract B20GiftVaultEdgesTest is B20GiftVaultSetup {
         return abi.encodeCall(B20GiftVault.listToken, (otherStock, OTHER_TICK_SPACING));
     }
 
-    // Audit Q9-a. Every rule read kind, gated in turn, at its gas boundary in each entry point that makes it: a
+    // V3-C23 (b). Every rule read kind, gated in turn, at its gas boundary in each entry point that makes it: a
     // claim 50 gas at a time, a relayed purchase 100 at a time, a listing 50 at a time.
 
     function test_ruleReads_claim_starvedFactoryLivenessReadIsNeverARefusal() public {

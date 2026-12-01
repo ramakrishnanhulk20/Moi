@@ -6,7 +6,7 @@ import { CHAIN_ID } from '../chain.ts'
 import { atBlock, compliantUnder, pausedUnder, ruleContract } from './rules.ts'
 import { escrowVault } from './vault.ts'
 
-// The bStock watch for one version 3 vault (V3-C68, ruled Q4 on 28 November 2026): @moi/base checkToken's rules for
+// The bStock watch for one version 3 vault (V3-C68, decided 28 November 2026): @moi/base checkToken's rules for
 // BNB Chain's tokens, with keys that carry the vault, so a hold set for one vault never stops another and a review
 // recorded against one never passes for another. A bStock's policy is the compliance and pause contracts it names
 // and whether the vault passes them; its code is its own proxy code and, because every bStock is a beacon proxy,

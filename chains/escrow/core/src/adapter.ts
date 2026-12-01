@@ -2,7 +2,7 @@ import type { Address, Hash, Hex, LocalAccount } from 'viem'
 import type { GiftState } from './state.ts'
 
 // What a chain hands the version 3 gate, approver, decline and wallet challenge. Nothing here imports a chain
-// package: Base and BNB Chain each build these from their own code (S4, S5), and the shared services from
+// package: Base and BNB Chain each build these from their own code, and the shared services from
 // @moi/base's sign-in, rate limits, store and wallet proof, so the rules in gate.ts and approver.ts hold for both
 // chains by construction. Each contract below is the one today's @moi/base function keeps, so Base's real code can
 // be passed straight in; where v3 needs more (the epoch, the history check, the vault in the token watch keys),
@@ -71,13 +71,13 @@ export type ChainReads = Readonly<{
 export type TokenCheck = 'ok' | 'under_review' | 'pricing_hold' | 'store_unavailable' | 'upstream_error'
 
 /**
- * The per-vault token watch (V3-C68, Q4): @moi/base checkToken with keys that carry the vault, so a hold set
+ * The per-vault token watch (V3-C68): @moi/base checkToken with keys that carry the vault, so a hold set
  * for one vault never stops another. 'under_review' sets the hold; only a recorded human review lifts it.
  */
 export type TokenWatch = Readonly<{ checkToken: (token: Address, block: ChainBlock) => Promise<TokenCheck> }>
 
 /**
- * A gift's value at its creation block, in dollars with 8 decimals and integers rounding down (V3-C47, Q5): a
+ * A gift's value at its creation block, in dollars with 8 decimals and integers rounding down (V3-C47): a
  * purchase is the stablecoin it spent (GiftBought.amountIn); a Base createGift gift is priced by Chainlink; a BNB
  * createGift gift is 'refuse' until a price source exists. The shape of @moi/base cachedGiftValue. A refusal is
  * `permanent` when no later reading of the same gift can answer differently, so the keeper may stop asking.
@@ -92,7 +92,7 @@ export type GiftRef = Readonly<{ chainId: number; vault: Address; giftId: bigint
 /**
  * Places a chain refuses, by the platform's ISO 3166-1 country code, and inside a country by the region part
  * of ISO 3166-2 (Crimea, UA-43, is "43"). Base supplies its list; BNB Chain supplies the union of V3-C26's list
- * and Binance's own (Q8).
+ * and Binance's own.
  */
 export type RegionRules = Readonly<{
   blockedCountries: ReadonlySet<string>
@@ -165,12 +165,12 @@ export type LockResult<T> =
  * throws on a malformed field before any request.
  * The one change from today: an approval counts against its person as a lapse only when it was on the 'wallet'
  * path and was signed for `epochNow`, the vault's epoch now. One signed for an earlier epoch was killed by a stop
- * or an approver change before the person could use it, so it never counts (brief 5.4).
+ * or an approver change before the person could use it, so it never counts (V3-C46).
  */
 export type SlotStore = Readonly<{
   /**
    * Whether the store can prove its history is intact, so a flushed or restored store cannot reset this memory
-   * (V3-C82). 'lost' and 'store_unavailable' both stop every approval. The mechanism is the store's (S12a).
+   * (V3-C82). 'lost' and 'store_unavailable' both stop every approval. The mechanism is the store's.
    */
   historyIntact: () => Promise<HistoryCheck>
   /**
@@ -279,7 +279,7 @@ export type WalletProof = Readonly<{
   checkWalletProof: (p: WalletProofRequest, chainNow: bigint) => Promise<WalletProofResult>
 }>
 
-/** What the relayer needs to send one v3 claim; it builds the vault's own argument order (F2). */
+/** What the relayer needs to send one v3 claim; it builds the vault's own argument order. */
 export type ClaimToRelay = Readonly<{ giftId: bigint; recipient: Address; keySignature: Hex; deadline: bigint; approval: Hex }>
 export type DeclineToRelay = Readonly<{ giftId: bigint; keySignature: Hex; sender: Address }>
 
@@ -305,7 +305,7 @@ export type DeclineRelayResult = Sent | RelayRefused
 export type RelayerLock = Readonly<{ stillHeld: () => Promise<boolean>; release: () => Promise<boolean> }>
 
 /**
- * The relayer for this vault (S9, S10), shaped like @moi/base relayer.ts: one lock per relayer wallet, waited on
+ * The relayer for this vault, shaped like @moi/base relayer.ts: one lock per relayer wallet, waited on
  * for at most `waitMs`; a send only after a simulation at the latest block, under the nonce rule, the gas ceiling
  * and the daily caps; success only from the vault's own event in a mined receipt (V3-C27, V3-C52).
  * `refusedBeforeSend` is true only for a code answered before anything reached the node.

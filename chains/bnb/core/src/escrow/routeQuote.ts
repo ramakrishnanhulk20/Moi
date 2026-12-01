@@ -22,7 +22,7 @@ import { Web3ApiError, type Web3Api } from '../web3api.ts'
 import { checkRoute, MAX_ROUTE_BYTES, type CheckedRoute } from './routeCheck.ts'
 import { bStockByToken, BSC_USD_DECIMALS, FEED_CHAIN_ID, priceSourceFor } from './value.ts'
 
-// The BNB purchase quote for a version 3 vault (requirement R3): router call data from Binance's Web3 API that the
+// The BNB purchase quote for a version 3 vault: router call data from Binance's Web3 API that the
 // vault runs itself, checked from its own bytes (routeCheck.ts), and priced against Chainlink's feed for the same
 // stock on Base, never against Binance (V3-C22, V3-C84). The vault's address is asked for first, because then the
 // bytes are what Binance built for the caller that will run them; the bytes name no caller, so the payer's address

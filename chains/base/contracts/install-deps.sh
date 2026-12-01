@@ -5,7 +5,7 @@ set -eu
 
 OZ_TAG="v5.7.0"
 FORGE_STD_TAG="v1.17.0"
-# base-std has no release tags. This commit (26 Oct 2026) is the one the R&D brief read.
+# base-std has no release tags. This commit (26 Oct 2026) is the one read when the vault was designed.
 BASE_STD_COMMIT="b97145b22f7152505c2bdc448fff69d710528d9a"
 
 cd "$(dirname "$0")"

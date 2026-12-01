@@ -103,7 +103,7 @@ export const CLAIM_AND_DECLINE_CAP_PERCENT = 80n
 
 /**
  * The share of the day's cap all relayed purchases together may spend, in percent, counted on their own counter
- * (V3-C27, Q9). A purchase costs five to seven times a claim, so without its own share a busy day of purchases
+ * (V3-C27). A purchase costs five to seven times a claim, so without its own share a busy day of purchases
  * would leave claims nothing. Purchases also count on the day's shared counter under the 80 percent claims and
  * declines use, so the keeper's 20 percent stays out of their reach.
  */
@@ -312,7 +312,7 @@ export type Buy = Readonly<{ payer: Address; amountIn: bigint; minStockOut: bigi
 
 /**
  * One call to a version 3 vault (B20GiftVault) and the event that proves it worked. Its claim takes the approver's
- * signature before the deadline (brief F2). A purchase has no gift id until it is mined, so it is proved by the
+ * signature before the deadline. A purchase has no gift id until it is mined, so it is proved by the
  * GiftBought for its payer and the GiftCreated of that gift for its claim key and token.
  */
 export type EscrowVaultCall =
@@ -1174,7 +1174,7 @@ function checkCall(deps: RelayerDeps, call: VaultCall, counters: EscrowCounters 
   }
   // V3-C27: one predicate, the registry's own lookup, rather than a list kept here. A version 3 call goes only to
   // a vault the registry lists on this chain as version 3, and an old call never to a vault it lists under another
-  // generation, so neither vault is ever sent the other's argument order (F2). An address the registry does not
+  // generation, so neither vault is ever sent the other's argument order. An address the registry does not
   // list on this chain is no Moi vault, and the relayer key signs nothing for it.
   const record = vaultByAddress(deps.chainId, deps.vault)
   if (call.generation === 'v3' ? record?.generation !== 'v3' : record?.generation !== 'v2-base') {
@@ -1372,7 +1372,7 @@ function escrowEvent(call: EscrowVaultCall, ours: Log[]): { giftId: bigint; part
       return found && { giftId: found.args.giftId, party: found.args.sender, amount: found.args.amount }
     }
     case 'buyAndGift': {
-      // R4: a purchase landed only when the vault bought for this payer and recorded that very gift for this
+      // A purchase landed only when the vault bought for this payer and recorded that very gift for this
       // payer's claim key and token; a GiftBought alone could belong to anyone's purchase in the same block.
       const { payer, claimKey, token } = call.expect
       const created = parseEventLogs({ abi: b20GiftVaultAbi, eventName: 'GiftCreated', logs: ours })

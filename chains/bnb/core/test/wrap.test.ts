@@ -221,7 +221,7 @@ function transferLog(token: Address, to: Address, value: bigint) {
 }
 
 const receiptWith = (logs: unknown[], status = "success", transactionHash = TX) => ({ status, transactionHash, logs });
-// What the chain shows for a real U settlement: the exact price moved to Ram's wallet.
+// What the chain shows for a real U settlement: the exact price moved to the payee wallet.
 const PAID_IN_U = receiptWith([transferLog(asset("U"), PAY_TO, PRICE_UNITS)]);
 
 // null is a receipt the node does not have yet; a function is asked on every read, with the hash.

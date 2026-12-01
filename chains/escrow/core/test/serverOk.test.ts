@@ -2,7 +2,8 @@
 // and a real signature log. Fakes answer every read by the contracts serverOk.ts states, while the real serverOk.ts,
 // payerProof.ts, gate.ts's region rule, registry.ts and typedData.ts run over them. So this file proves the order of
 // the checks, every refusal, the bounds and the freshness rule, what is signed and logged, and the alarm reader's
-// matching; S7, S8 and S12a prove the real quote, price and venue readers keep the same contracts.
+// matching; chains/base/core/test/escrowBuyQuote.test.ts, chains/bnb/core/test/escrowRouteQuote.test.ts and the
+// website's escrow tests in apps/web/test prove the real quote, price and venue readers keep the same contracts.
 import { getAddress, keccak256, zeroAddress, type Address, type Hash, type Hex } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { describe, expect, it } from 'vitest'

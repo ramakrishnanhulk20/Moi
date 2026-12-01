@@ -1,7 +1,7 @@
 // Not covered here: a real node, the real store and the real relayer. The fake adapter in fakeAdapter.ts answers
 // the chain, the value and the relayer by the contracts adapter.ts states, while the real decline.ts, gate.ts,
 // registry.ts and typedData.ts run over them. So this file proves the order of the checks, every refusal code, the
-// $0.50 floor (Q7) and that nothing is sent on a refusal; not how a node or the relayer really answer.
+// $0.50 floor (V3-C27) and that nothing is sent on a refusal; not how a node or the relayer really answer.
 import { getAddress, type Address, type Hex } from 'viem'
 import { describe, expect, it } from 'vitest'
 import type { ChainAdapter, EscrowGift } from '../src/adapter.ts'

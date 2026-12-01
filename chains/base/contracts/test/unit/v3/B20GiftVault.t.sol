@@ -358,7 +358,7 @@ contract B20GiftVaultTest is B20GiftVaultSetup {
         assertEq(vault.poolRoute(otherStock), keccak256(abi.encode(int24(0))));
     }
 
-    /// @dev The audit's L-1 turned around. An order is signed while the stock trades at one spacing, then the owner
+    /// @dev V3-C21 turned around. An order is signed while the stock trades at one spacing, then the owner
     ///      delists it and lists it again at a spacing whose pool the factory also names. On both pay paths the
     ///      already-signed order now fails at the serverOk; on the relayed path a serverOk signed again for the new
     ///      pool still meets the payer's USDC signature, which names the old one. Put back at the old spacing, the

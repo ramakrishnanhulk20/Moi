@@ -1,7 +1,7 @@
 import { keccak256, stringToBytes, type Hex } from 'viem'
 import type { ChainRules, RegionRules } from '@moi/escrow/adapter'
 
-// Where BNB Chain's version 3 claims are refused (V3-C26, V3-C49, ruled Q8 on 28 November 2026): the union of
+// Where BNB Chain's version 3 claims are refused (V3-C26, V3-C49, decided 28 November 2026): the union of
 // V3-C26's list, as chains/base/core/src/country.ts holds it, and the places chains/bnb/core/src/eligibility.ts
 // refuses today, which follow the Binance Web3 API prohibited regions page. Neither source exports its list, so the
 // codes are written out here, each tagged with its source, and escrowAdapter.test.ts holds this set equal to what

@@ -45,7 +45,7 @@ const HOLDER_REFUSALS: ReadonlySet<HolderGate> = new Set(['gate_token_not_listed
 /**
  * Decides whether this vault's approver signs a claim of one slot of `giftId` for `recipient` on a version 3
  * vault (V3-C25), with one refusal code per check, in today's order with the vault's pause replaced by the
- * approver stop (F3): a paused vault still pays claims, a stopped approver pays none.
+ * approver stop (V3-C7, V3-C80): a paused vault still pays claims, a stopped approver pays none.
  * In order: the vault is one of Moi's version 3 vaults ('unknown_vault'); the RPC reports the adapter's chain
  * ('wrong_chain'); the recipient and gift id parse; then, every read at one latest block: the approver is not
  * stopped ('approver_stopped'); the gift is open, past `opensAt` and more than 60 s before expiry; the recipient
