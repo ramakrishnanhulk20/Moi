@@ -373,7 +373,7 @@ The site is then at http://localhost:3000. Never commit `.env`. The tests do not
 
 `.env.example` holds the same names with the comments that explain each.
 
-The sender agent installs separately. Put `MOI_SERVER_ORIGIN`, `MOI_PUBLIC_ORIGIN` and, if you like, `BSC_RPC_URL` in `.env`, install the Binance Agentic Wallet command line with `npm install -g @binance/agentic-wallet@1.10.0`, and run `npm run moi -- status`. The agent has no vault setting: it always uses the new BNB Chain vault named in its deploy record.
+The sender agent installs separately. Put `MOI_SERVER_ORIGIN`, `MOI_PUBLIC_ORIGIN` and, if you like, `BSC_RPC_URL` in `.env`, install the Binance Agentic Wallet command line with `npm install -g @binance/agentic-wallet@1.10.0`, and run `npm run moi -- status`. The agent has no vault setting: it always uses the new BNB Chain vault named in its deploy record. Its first real gift, BNB Chain gift 4 on 1 December 2026, was bought for 1 USDT through Moi's private sender ([transaction](https://bscscan.com/tx/0xb9a64f5ef3e9add5110636340bf27fa92050afb370d69bde48206f845e213153)) and opened with an email sign-in ([transaction](https://bscscan.com/tx/0xbd8977e19f011d4f5b9c487a6d27f128052950b4c1bff0690abb6553a770cc08)), both by team wallets.
 
 ## API
 
