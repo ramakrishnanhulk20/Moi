@@ -1,5 +1,5 @@
 // Real BSC mainnet transactions behind the page. Each hash was checked with eth_getTransactionReceipt
-// (status 1) before it went in; scratchpad/wo7e/check-receipts.mjs does that check again on demand.
+// (status 1) before it went in.
 export const PROOF = {
   firstBuy: "0x6a1623c52a0403c6aba600d8cf35fbc77a8830f614138152066c7a7d906aa9f3",
   gift1Locked: "0xc01b783813eb3cde47888012996e09031b98cc8d49408e7521a694b218e2c087",
