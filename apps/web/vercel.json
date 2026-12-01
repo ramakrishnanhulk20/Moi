@@ -1,4 +1,6 @@
 {
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "regions": ["sin1"],
   "crons": [
     {
       "path": "/api/base/keeper",
@@ -7,6 +9,14 @@
     {
       "path": "/api/bnb/keeper",
       "schedule": "10 3 * * *"
+    }
+  ],
+  "redirects": [
+    {
+      "source": "/:path*",
+      "has": [{ "type": "host", "value": "moi-gift\\.vercel\\.app" }],
+      "destination": "https://moigift.site/:path*",
+      "permanent": false
     }
   ]
 }
