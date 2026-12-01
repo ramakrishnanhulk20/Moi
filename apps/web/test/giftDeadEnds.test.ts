@@ -10,7 +10,7 @@ import { getAddress } from 'viem'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Questions, chainsAnswer } from '../src/components/landing/Questions.tsx'
 import { Safeguards } from '../src/components/landing/Safeguards.tsx'
-import { LinkCard } from '../src/components/send/LinkCard.tsx'
+import { insecureLinkWords, LinkCard } from '../src/components/send/LinkCard.tsx'
 import { NOT_FROM_THIS_WALLET, OLD_SITE_ENDED, SentRow } from '../src/components/sent/SentRow.tsx'
 import { BNB_VAULT } from '../src/lib/bnbChain.ts'
 import { bnbKeyFor, bnbKeyIsCutShort, forgetBnbKey, readBnbFragment, takeBnbKeyIn } from '../src/lib/bnbLinkKey.ts'
@@ -455,6 +455,16 @@ describe('the card of a gift in the new BNB Chain vault that is ready', () => {
     expect(card(true, hold)).toContain(`It holds 0.0346 shares of NVIDIA (NVDAB). If nobody opens it by ${until}, you can bring what is left back from Your gifts.`)
     expect(card(true, hold)).not.toContain('by itself')
     expect(card(true, hold, 3)).toContain('It holds 0.0346 shares of NVIDIA (NVDAB) for each person.')
+  })
+
+  it('on a page that cannot write the link, says the gift comes back only while the keeper works, and how to bring it back otherwise', () => {
+    // A static render has no address to judge, so the card's own words are checked here; the card shows exactly these.
+    expect(insecureLinkWords(true)).toBe(
+      'This page is not on a secure address, so the link cannot be written out here. The gift is safe in the vault, and it comes back to the wallet that sent it if nobody opens it.',
+    )
+    expect(insecureLinkWords(false)).toBe(
+      'This page is not on a secure address, so the link cannot be written out here. The gift is safe in the vault, and if nobody opens it, you can bring it back from Your gifts.',
+    )
   })
 
   it('says the rest comes back by itself only while the keeper on its own chain works', () => {

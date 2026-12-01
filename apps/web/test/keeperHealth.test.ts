@@ -2,8 +2,8 @@
 // health route, or a browser. The health route, both keeper routes, the escrow frame, the BNB keeper handler and the
 // server helper are the real ones; the store is a stand-in held in memory, each chain's deps are stand-ins, and each
 // keeper part answers as a test sets it. This file proves what /api/keeper-health answers for no value, a fresh value,
-// a value 48 hours and one second old and a store that fails; that each keeper route records its chain's clean run and
-// only a clean one, without a store failure changing its own answer; and that the browser helper reads the route once
+// a value 48 hours and one second old and a store that fails; that each keeper route records its chain's run only when
+// every part ran and finished, without a store failure changing its own answer; and that the browser helper reads the route once
 // per page load, believes only an answer in its shape, and never promises anything in a server render. What each page
 // line says is in landing.test.ts, giftDeadEnds.test.ts, vaultGiftPage.test.ts, vaultSent.test.ts and vaultSentRow.test.ts.
 import { currentVault } from '@moi/escrow/registry'
@@ -14,13 +14,30 @@ import type { Address } from 'viem'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { KEEPER_CHAINS, KEEPER_FRESH_SECONDS, keeperOkKey, readKeeperHealth } from '../src/server/keeperHealth.ts'
 
-const state = vi.hoisted(() => ({
-  baseDeps: null as unknown,
-  bnbDeps: null as unknown,
-  baseAlarm: { kind: 'up_to_date', nextBlock: 5n } as unknown,
-  bnbAlarm: { kind: 'up_to_date', nextBlock: 5n } as unknown,
-  healthStore: null as unknown,
-}))
+const state = vi.hoisted(() => {
+  // A whole keeper run as the cores answer it: one gift refunded, one left to its sender below the floor by design.
+  const report = (skipped: ReadonlyArray<{ giftId: bigint; reason: string }> = [{ giftId: 1n, reason: 'below_floor' }]) => ({
+    ran: true,
+    scanned: 3,
+    valuations: 2,
+    refunded: [{ giftId: 2n, hash: `0x${'ab'.repeat(32)}` }],
+    skipped,
+    cursorBefore: 1n,
+    cursorAfter: 4n,
+  })
+  return {
+    report,
+    baseDeps: null as unknown,
+    bnbDeps: null as unknown,
+    baseAlarm: { kind: 'up_to_date', nextBlock: 5n } as unknown,
+    bnbAlarm: { kind: 'up_to_date', nextBlock: 5n } as unknown,
+    healthStore: null as unknown,
+    chains: [84532, 8453] as number[],
+    firstRun: (_chainId: number): unknown => ({ ...report(), nonce: 'settled' }),
+    escrowRun: report() as unknown,
+    bnbRun: report() as unknown,
+  }
+})
 
 vi.mock('server-only', () => ({}))
 vi.mock('@/server/escrow/frame.ts', () => import('../src/server/escrow/frame.ts'))
@@ -29,10 +46,13 @@ vi.mock('@/server/http.ts', () => import('../src/server/http.ts'))
 vi.mock('@/server/keeperHealth.ts', () => import('../src/server/keeperHealth.ts'))
 vi.mock('@/server/escrow/baseDeps.ts', () => ({ baseEscrowDeps: async () => state.baseDeps }))
 vi.mock('@/server/escrow/bnbDeps.ts', () => ({ bnbDeps: async () => state.bnbDeps }))
-vi.mock('@/server/deps.ts', () => ({ serverDeps: async () => ({ keeper: 'first vault keeper', chains: [8453] }) }))
-vi.mock('@moi/base/keeper', async (importOriginal) => ({ ...(await importOriginal<object>()), runKeeper: async () => ({ ran: true }) }))
-vi.mock('@moi/base/escrow/keeper', async (importOriginal) => ({ ...(await importOriginal<object>()), runBaseEscrowKeeper: async () => ({ ran: true }) }))
-vi.mock('@moi/bnb/escrow/keeper', async (importOriginal) => ({ ...(await importOriginal<object>()), runBnbEscrowKeeper: async () => ({ ran: true }) }))
+vi.mock('@/server/deps.ts', () => ({ serverDeps: async () => ({ keeper: 'first vault keeper', chains: state.chains }) }))
+vi.mock('@moi/base/keeper', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  runKeeper: async (_deps: unknown, options: { chainId: number }) => state.firstRun(options.chainId),
+}))
+vi.mock('@moi/base/escrow/keeper', async (importOriginal) => ({ ...(await importOriginal<object>()), runBaseEscrowKeeper: async () => state.escrowRun }))
+vi.mock('@moi/bnb/escrow/keeper', async (importOriginal) => ({ ...(await importOriginal<object>()), runBnbEscrowKeeper: async () => state.bnbRun }))
 vi.mock('@/server/escrow/baseAlarm.ts', () => ({ runBaseAlarm: async () => state.baseAlarm }))
 vi.mock('../src/server/escrow/purchaseAlarm.ts', async (importOriginal) => ({ ...(await importOriginal<object>()), runPurchaseAlarm: async () => state.bnbAlarm }))
 // The health route builds its own store from the settings; here that store is the stand-in a test sets.
@@ -97,6 +117,10 @@ beforeEach(() => {
   state.baseAlarm = { kind: 'up_to_date', nextBlock: 5n }
   state.bnbAlarm = { kind: 'up_to_date', nextBlock: 5n }
   state.healthStore = null
+  state.chains = [84532, 8453]
+  state.firstRun = () => ({ ...state.report(), nonce: 'settled' })
+  state.escrowRun = state.report()
+  state.bnbRun = state.report()
   vi.stubEnv('CRON_SECRET', SECRET)
   vi.stubEnv('UPSTASH_REDIS_REST_URL', 'https://store.example')
   vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', 'store-token')
@@ -313,6 +337,130 @@ describe('the keeper routes record a clean run', () => {
     expect((await baseKeeper.GET(new Request('https://moigift.site/api/base/keeper'))).status).toBe(401)
     expect((await bnbKeeper.GET(new Request('https://moigift.site/api/bnb/keeper'))).status).toBe(401)
     expect(redis.strings.size).toBe(0)
+  })
+})
+
+describe('a keeper run that did not run, or did not finish, never counts', () => {
+  // Every way a keeper core answers short of a whole run (keeper.ts KeeperRun, escrow keeper.ts EscrowKeeperRun): it
+  // never got the lock or the store, it stopped early, it left a gift waiting for any reason but one it leaves by
+  // design, or it answered something out of shape.
+  const UNFINISHED: ReadonlyArray<readonly [string, unknown]> = [
+    ['answered busy', { ran: false, reason: 'busy' }],
+    ['answered store_unavailable', { ran: false, reason: 'store_unavailable' }],
+    ['stopped at an RPC failure', { ...state.report(), stopped: 'rpc_unavailable' }],
+    ['stopped at a store failure', { ...state.report(), stopped: 'store_unavailable' }],
+    ['lost its lock', { ...state.report(), stopped: 'keeper_lock_lost' }],
+    ...['price_unavailable', 'valuation_failed', 'valuation_cap', 'max_refunds', 'store_unavailable', 'relayer_busy', 'keeper_lock_lost', 'relay_failed:relay_error', 'a_reason_never_taught'].map(
+      (reason) => [`left a gift waiting for ${reason}`, state.report([{ giftId: 1n, reason: 'below_floor' }, { giftId: 9n, reason }])] as const,
+    ),
+    ['answered with no list of skipped gifts', { ran: true, scanned: 0, valuations: 0, refunded: [], cursorBefore: 1n, cursorAfter: 1n }],
+    ['answered nothing at all', undefined],
+  ]
+  const ALARM_SHORT = { kind: 'scanned', fromBlock: 10n, toBlock: 20n, purchases: 0, unlogged: [], caughtUp: false }
+
+  async function baseRun(): Promise<{ status: number; written: boolean }> {
+    const { redis, store } = fakeStore()
+    state.baseDeps = baseDeps(store)
+    const response = await baseKeeper.GET(cron('base'))
+    return { status: response.status, written: redis.strings.has(keeperOkKey(store, 8453)) }
+  }
+
+  async function bnbRun(): Promise<{ status: number; written: boolean }> {
+    const { redis, store } = fakeStore()
+    state.bnbDeps = bnbDeps(store)
+    const response = await bnbKeeper.GET(cron('bnb'))
+    return { status: response.status, written: redis.strings.has(keeperOkKey(store, 56)) }
+  }
+
+  it.each(UNFINISHED)('the first Base mainnet vault keeper that %s writes nothing, and the route still answers as before', async (_, run) => {
+    state.firstRun = (chainId) => (chainId === 8453 ? run : { ...state.report(), nonce: 'settled' })
+    expect(await baseRun()).toEqual({ status: 200, written: false })
+  })
+
+  // Base health is about the mainnet promise, so the first vault's Base Sepolia run never decides it, either way.
+  it.each(UNFINISHED)('the first vault keeper on Base Sepolia that %s still lets a whole Base mainnet run count', async (_, run) => {
+    state.firstRun = (chainId) => (chainId === 84532 ? run : { ...state.report(), nonce: 'settled' })
+    expect(await baseRun()).toEqual({ status: 200, written: true })
+  })
+
+  it('a whole first vault run on Base Sepolia does not stand in for a Base mainnet run that was cut short', async () => {
+    state.firstRun = (chainId) => (chainId === 8453 ? { ran: false, reason: 'busy' } : { ...state.report(), nonce: 'settled' })
+    expect(await baseRun()).toEqual({ status: 200, written: false })
+  })
+
+  it('a first vault run on Base Sepolia that throws is still reported, still runs Base mainnet, and still lets it count', async () => {
+    state.firstRun = (chainId) => {
+      if (chainId === 84532) throw new TypeError('https://sepolia.example/key down')
+      return { ...state.report(), nonce: 'settled' }
+    }
+    const { redis, store } = fakeStore()
+    state.baseDeps = baseDeps(store)
+    const response = await baseKeeper.GET(cron('base'))
+    expect(response.status).toBe(500)
+    const body = (await response.json()) as { runs: Array<{ chainId: number }>; failed: string[] }
+    expect(body.failed).toEqual(['keeper'])
+    expect(body.runs.map((entry) => entry.chainId)).toEqual([8453])
+    expect(redis.strings.has(keeperOkKey(store, 8453))).toBe(true)
+  })
+
+  it('a first vault run on Base mainnet that throws writes nothing, and is named once however many networks threw', async () => {
+    state.firstRun = (chainId) => {
+      if (chainId === 8453) throw new TypeError('https://mainnet.example/key down')
+      return { ...state.report(), nonce: 'settled' }
+    }
+    expect(await baseRun()).toEqual({ status: 500, written: false })
+    state.firstRun = () => {
+      throw new TypeError('both down')
+    }
+    const { redis, store } = fakeStore()
+    state.baseDeps = baseDeps(store)
+    const response = await baseKeeper.GET(cron('base'))
+    expect(((await response.json()) as { failed: string[] }).failed).toEqual(['keeper'])
+    expect(redis.strings.size).toBe(0)
+  })
+
+  it.each(UNFINISHED)('the version 3 Base keeper that %s writes nothing', async (_, run) => {
+    state.escrowRun = run
+    expect(await baseRun()).toEqual({ status: 200, written: false })
+  })
+
+  it.each(UNFINISHED)('the BNB Chain keeper that %s writes nothing', async (_, run) => {
+    state.bnbRun = run
+    expect(await bnbRun()).toEqual({ status: 200, written: false })
+  })
+
+  it('a Base run with no first-vault run on Base mainnet at all writes nothing', async () => {
+    state.chains = [84532]
+    expect(await baseRun()).toEqual({ status: 200, written: false })
+  })
+
+  it('a purchase alarm that stopped short of the latest block writes nothing on either chain', async () => {
+    state.baseAlarm = ALARM_SHORT
+    expect(await baseRun()).toEqual({ status: 200, written: false })
+    state.bnbAlarm = ALARM_SHORT
+    expect(await bnbRun()).toEqual({ status: 200, written: false })
+  })
+
+  it('logs that the run was held back, naming the chain and nothing else', async () => {
+    state.escrowRun = { ran: false, reason: 'busy' }
+    await baseRun()
+    const lines = vi.mocked(console.log).mock.calls.map((call) => JSON.parse(String(call[0])) as Record<string, unknown>)
+    expect(lines).toContainEqual({ event: 'keeper_ok_withheld', chainId: 8453 })
+  })
+
+  it('still counts a whole run whose only skips are gifts left to their senders by design, and an alarm that caught up', async () => {
+    const byDesign = [
+      { giftId: 1n, reason: 'below_floor' },
+      { giftId: 2n, reason: 'price_refused' },
+      { giftId: 3n, reason: 'not_a_launch_stock' },
+    ]
+    state.firstRun = () => ({ ...state.report(byDesign), nonce: 'settled' })
+    state.escrowRun = state.report(byDesign.slice(0, 2))
+    state.baseAlarm = { ...ALARM_SHORT, caughtUp: true }
+    expect(await baseRun()).toEqual({ status: 200, written: true })
+    state.bnbRun = state.report([])
+    state.bnbAlarm = { ...ALARM_SHORT, caughtUp: true }
+    expect(await bnbRun()).toEqual({ status: 200, written: true })
   })
 })
 

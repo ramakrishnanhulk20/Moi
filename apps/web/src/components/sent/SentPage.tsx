@@ -8,11 +8,15 @@ import { CHAIN_CARDS, type StockChain } from '@/lib/chainChoice.ts'
 import { oldBnbGifts } from '@/lib/oldBnbGifts.ts'
 import { listMaking, listSent, sealEnded, sentGiftKey, sentGiftsVersion, watchSentGifts, type MakingGift } from '@/lib/sentGifts.ts'
 import { mergeSentSources, readingFor, readSentVaults, sentFinals, type ChainReading } from '@/lib/sentRead.ts'
+// By path, not "@/": the older tests that draw this page stub only the "@/" modules they know.
+import { useKeeperWorking } from '../../lib/keeperHealth.ts'
 import { SentRow } from './SentRow.tsx'
 import './sent.css'
 
 // Each gift costs the chain three small reads, so a long history shows its newest gifts.
 const MOST_ROWS = 50
+// Base and BNB Chain, the two chains whose keepers the foot line speaks for.
+const KEEPER_CHAINS = [8453, 56] as const
 
 /**
  * The chains that hold a started gift this notice should point at, Base first. A record with a stoppedAt is a run
@@ -79,6 +83,8 @@ export function SentPage() {
   }, [wanted, looks])
 
   const silent = [...readings.values()].some((read) => read === 'silent')
+  // With the list gone a gift could be on either chain, so the foot says it goes back by itself only while both keepers work.
+  const keeperWorking = useKeeperWorking(KEEPER_CHAINS)
 
   return (
     <section className="sent" aria-labelledby="sent-title">
@@ -134,7 +140,10 @@ export function SentPage() {
 
       <p className="sent-foot">
         This list lives in this browser and nowhere else, because a gift&rsquo;s link is its key and Moi never sees it. A gift sent from another browser or device is just as safe on the
-        chain, and its link is where it was made. If this browser&rsquo;s data is cleared, an unopened gift can still go back to the wallet that sent it once its time runs out.
+        chain, and its link is where it was made.{' '}
+        {keeperWorking
+          ? 'If this browser’s data is cleared, an unopened gift can still go back to the wallet that sent it once its time runs out.'
+          : 'If this browser’s data is cleared, an unopened gift stays in the vault, and once its time runs out any wallet can bring it back to the wallet that sent it.'}
       </p>
     </section>
   )

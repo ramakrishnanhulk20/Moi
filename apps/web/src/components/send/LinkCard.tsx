@@ -30,6 +30,12 @@ export type LinkTarget =
       hold: Readonly<{ shares: string; label: string; expiry: number }> | null
     }>
 
+/** Said where the page cannot write the link. It promises the gift comes back only while `keeperWorking`. */
+export function insecureLinkWords(keeperWorking: boolean): string {
+  const lead = 'This page is not on a secure address, so the link cannot be written out here. The gift is safe in the vault, and'
+  return keeperWorking ? `${lead} it comes back to the wallet that sent it if nobody opens it.` : `${lead} if nobody opens it, you can bring it back from Your gifts.`
+}
+
 /**
  * A gift that is on the chain, and its link. The link is the gift: whoever holds it can open it. So it is
  * hidden until the sender asks to see it, and it goes nowhere but the clipboard or the share sheet, on the
@@ -137,7 +143,7 @@ export function LinkCard({ target, kept, people, chain, onAgain }: { target: Lin
         ) : null}
       </div>
       {origin !== '' && link === null ? (
-        <p className="send-alert">This page is not on a secure address, so the link cannot be written out here. The gift is safe in the vault, and it comes back to the wallet that sent it if nobody opens it.</p>
+        <p className="send-alert">{insecureLinkWords(keeperWorking)}</p>
       ) : null}
       <div role="status">
         {holds !== null && until !== null ? (

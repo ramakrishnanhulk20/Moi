@@ -86,6 +86,22 @@ describe('refusal words', () => {
     expect(codes.filter((code) => !knowsDeclineCode(code))).toEqual([])
   })
 
+  it('never says a gift goes back by itself, only who can bring it back, since that is true whether or not a keeper runs', () => {
+    expect(claimRefusal('blocked_place').text).toBe(
+      'These stock tokens cannot be received in the country you are in, so this gift cannot be opened here. It stays safe, and the sender can bring it back.',
+    )
+    expect(claimRefusal('over_cap').text).toBe('This gift is worth more than Moi is allowed to hand over. It stays safe, and the sender can bring it back.')
+    expect(claimRefusal('chain_refused:too_close_to_expiry').text).toBe('This gift is about to run out, too soon to open it safely. Once it does, the sender can bring it back.')
+    expect(declineRefusal('chain_refused:too_close_to_expiry').text).toBe(claimRefusal('chain_refused:too_close_to_expiry').text)
+    expect(declineRefusal('not_a_personal_gift').text).toBe(
+      'A drop cannot be handed back by one person. Leave it: your share stays for someone else to open, and the sender can bring back what nobody opens.',
+    )
+    expect(declineRefusal('gas_not_sponsored').text).toBe('This gift is too small for Moi to pay the network fee on it. Leave it, and once it runs out the sender can bring it back.')
+    for (const words of [claimRefusal('blocked_place'), claimRefusal('over_cap'), claimRefusal('chain_refused:too_close_to_expiry'), declineRefusal('not_a_personal_gift'), declineRefusal('gas_not_sponsored')]) {
+      expect(words.text).not.toMatch(/returns? to the sender|comes? back|goes back|by itself|by themselves/i)
+    }
+  })
+
   it('falls back to a plain try-again for a code it was never taught', () => {
     expect(knowsClaimCode('brand_new_code')).toBe(false)
     expect(claimRefusal('brand_new_code').again).toBe(true)

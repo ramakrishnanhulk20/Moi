@@ -1,13 +1,13 @@
 // Not covered here: a click, the chain's own answers, or how either note looks. These tests draw the notice on the
 // sent page and the panel on the send page with a static render, and prove that a gift you started is never left
 // without a page that shows it: each chain gets its own link, a Base gift whose run just stopped says it is still
-// being checked, and a key that was let go is not counted.
+// being checked, and a key that was let go is not counted. It also draws the sent page's foot line both ways.
 import { createElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { getAddress } from 'viem'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Unfinished, foundKey, type UnfinishedLine } from '../src/components/send/Unfinished.tsx'
-import { UnfinishedNotice, unfinishedChains } from '../src/components/sent/SentPage.tsx'
+import { SentPage, UnfinishedNotice, unfinishedChains } from '../src/components/sent/SentPage.tsx'
 import { BNB_RECOVERY_WORDS } from '../src/lib/bnbSendWords.ts'
 import type { MakingGift } from '../src/lib/sentGifts.ts'
 import { currentVaultOn } from '../src/lib/vaults.ts'
@@ -35,6 +35,18 @@ vi.mock('@/lib/sentRead.ts', () => import('../src/lib/sentRead.ts'))
 vi.mock('@/lib/sentWords.ts', () => import('../src/lib/sentWords.ts'))
 vi.mock('@/lib/takeBack.ts', () => import('../src/lib/takeBack.ts'))
 vi.mock('@/lib/vaults.ts', () => import('../src/lib/vaults.ts'))
+// The keepers' health is read from the network, so the answer the sent page reads is held here: none, as on the
+// server, unless a test sets one. Which chains count is still worked out by the helper's own rule.
+const keepers = vi.hoisted(() => ({ answer: null as unknown }))
+vi.mock('../src/lib/keeperHealth.ts', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/lib/keeperHealth.ts')>()
+  return { ...real, useKeeperWorking: (chainIds: readonly number[]) => real.keeperWorkingOn(real.parseKeeperHealth(keepers.answer), chainIds) }
+})
+
+const keepersWorkingOn = (...working: number[]) => ({
+  kind: 'keeper_health',
+  chains: [8453, 56].map((chainId) => ({ chainId, lastOkAt: working.includes(chainId) ? 1_800_000_000 : null, healthy: working.includes(chainId) })),
+})
 
 const EM_DASH = String.fromCodePoint(8212)
 const SENDER = getAddress('0x96e854abddc5c618ca843956d1303017b586ab75')
@@ -116,6 +128,37 @@ describe('the notice on the sent page', () => {
     for (const chains of [['base'], ['bnb'], ['base', 'bnb']] as const) {
       expect(renderToStaticMarkup(createElement(UnfinishedNotice, { chains }))).not.toContain(EM_DASH)
     }
+  })
+})
+
+describe('the foot of the sent page', () => {
+  const PROMISE = 'If this browser’s data is cleared, an unopened gift can still go back to the wallet that sent it once its time runs out.'
+  const BY_HAND = 'If this browser’s data is cleared, an unopened gift stays in the vault, and once its time runs out any wallet can bring it back to the wallet that sent it.'
+  const foot = () => {
+    const html = renderToStaticMarkup(createElement(SentPage))
+    return html.slice(html.indexOf('<p class="sent-foot">'))
+  }
+
+  afterEach(() => {
+    keepers.answer = null
+  })
+
+  it('says a gift can still go back by itself only while the keepers on both chains work', () => {
+    expect(foot()).toContain(BY_HAND)
+    expect(foot()).not.toContain(PROMISE)
+    keepers.answer = keepersWorkingOn(8453, 56)
+    expect(foot()).toContain(PROMISE)
+    expect(foot()).not.toContain(BY_HAND)
+    for (const one of [8453, 56]) {
+      keepers.answer = keepersWorkingOn(one)
+      expect(foot()).toContain(BY_HAND)
+    }
+  })
+
+  it('has no em-dash either way', () => {
+    expect(foot()).not.toContain(EM_DASH)
+    keepers.answer = keepersWorkingOn(8453, 56)
+    expect(foot()).not.toContain(EM_DASH)
   })
 })
 

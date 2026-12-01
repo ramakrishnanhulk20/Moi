@@ -122,7 +122,9 @@ describe('the vault card', () => {
   it('until the keepers are known, says the sender can bring an unopened gift back from the date', () => {
     const page = html()
     expect(page).toContain('Unopened, you can bring it back from</span>')
+    expect(page).toContain('<h3 class="guard-title">Never opened? Bring it back.</h3>')
     expect(page).not.toContain('by itself')
+    expect(page).not.toContain('It comes back.')
     expect(page).not.toContain('could only go back to you')
   })
 
@@ -130,12 +132,19 @@ describe('the vault card', () => {
     state.keepers = keepersWorkingOn(8453, 56)
     const page = html()
     expect(page).toContain('Unopened, it comes back to you by itself from</span>')
+    expect(page).toContain('<h3 class="guard-title">Never opened? It comes back.</h3>')
     expect(page).not.toContain('you can bring it back from')
     for (const one of [8453, 56]) {
       state.keepers = keepersWorkingOn(one)
       expect(html()).toContain('Unopened, you can bring it back from</span>')
+      expect(html()).toContain('Never opened? Bring it back.')
       expect(html()).not.toContain('by itself')
+      expect(html()).not.toContain('It comes back.')
     }
+  })
+
+  it('keeps the card text, which is true whether or not a keeper runs', () => {
+    expect(html()).toContain('After that the shares can only go back to the wallet that sent them.')
   })
 
   it('finds the new Base vault, the one the note demo seals under, as the vault new Base gifts go to', () => {
@@ -156,10 +165,21 @@ describe('the questions', () => {
     expect(page).toContain('Moi charges no fee on either chain.')
   })
 
-  it('says an unopened gift goes back on both chains, and that the sender can bring it back too', () => {
-    const page = ask([base])
-    expect(page).toContain('After that, Moi sends the shares back to the wallet that sent them, on both chains, and you can also bring them back yourself.')
-    expect(page).not.toContain('you press one')
+  it('says Moi sends an unopened gift back only while the keepers on both chains work, and the sender can bring it back either way', () => {
+    const PROMISE = 'After that, Moi sends the shares back to the wallet that sent them, on both chains, and you can also bring them back yourself.'
+    const BY_HAND = 'After that, on both chains, you can bring the shares back to your wallet from Your gifts.'
+    const notKnown = ask([base])
+    expect(notKnown).toContain(BY_HAND)
+    expect(notKnown).not.toContain('Moi sends the shares back')
+    state.keepers = keepersWorkingOn(8453, 56)
+    expect(ask([base])).toContain(PROMISE)
+    expect(ask([base])).not.toContain(BY_HAND)
+    for (const one of [8453, 56]) {
+      state.keepers = keepersWorkingOn(one)
+      expect(ask([base])).toContain(BY_HAND)
+      expect(ask([base])).not.toContain('Moi sends the shares back')
+    }
+    expect(ask([base])).not.toContain('you press one')
   })
 
   it('answers whether a gift can be taken back before it is opened', () => {

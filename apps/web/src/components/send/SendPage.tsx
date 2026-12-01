@@ -19,6 +19,8 @@ import { BASE_LIMITS, WAITS, checkTerms, dollarsText, noteFits, usdcFromDollars,
 import { NOTE_TOO_LONG, TERMS_WORDS, noNewGiftsWords } from '@/lib/sendWords.ts'
 import { listMaking, listSent, watchSentGifts } from '@/lib/sentGifts.ts'
 import { currentVaultOn } from '@/lib/vaults.ts'
+// By path, not "@/", as every part that reads the keepers does, so one test stand-in by path covers them all.
+import { useKeeperWorking } from '../../lib/keeperHealth.ts'
 import type { SendPhase } from './SendWallet.tsx'
 import './send.css'
 
@@ -71,6 +73,9 @@ function Form() {
     () => listSent().length + listMaking().length,
     () => 0,
   )
+
+  // The gift goes to the picked chain's vault, so the line under the waits speaks for that chain's keeper alone.
+  const keeperWorking = useKeeperWorking([chain === 'bnb' ? 56 : 8453])
 
   const bnb = stock?.bnb === true
   const group = groupPicked
@@ -345,7 +350,13 @@ function Form() {
                   </label>
                 ))}
               </fieldset>
-              {!picked ? null : <p className="send-said">If nobody opens the gift in that time, the shares come back to the wallet that sent them.</p>}
+              {!picked ? null : (
+                <p className="send-said">
+                  {keeperWorking
+                    ? 'If nobody opens the gift in that time, the shares come back to the wallet that sent them.'
+                    : 'If nobody opens the gift in that time, you can bring the shares back from Your gifts.'}
+                </p>
+              )}
             </>
           )}
         </section>

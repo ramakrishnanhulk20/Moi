@@ -52,7 +52,7 @@ function ReturnCard() {
           <span className="guard-date">{back ?? ' '}</span>
         </p>
       </div>
-      <h3 className="guard-title">Never opened? It comes back.</h3>
+      <h3 className="guard-title">{keeperWorking ? 'Never opened? It comes back.' : 'Never opened? Bring it back.'}</h3>
       <p className="guard-text">
         You choose how long a gift waits, from one day to 90 days. Until then, you can take it back yourself. After
         that the shares can only go back to the wallet that sent them.

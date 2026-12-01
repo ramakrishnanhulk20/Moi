@@ -3,7 +3,12 @@
 import type { ReactNode } from 'react'
 import { BNB_NOT_SOLD_WORDS } from '@/lib/bnbSendWords.ts'
 import { VAULTS, type VaultRecord } from '@/lib/vaults.ts'
+// By path, not "@/": the older tests that draw these answers stub only the "@/" modules they know.
+import { useKeeperWorking } from '../../lib/keeperHealth.ts'
 import { useGiftChoice } from './GiftChoice.tsx'
+
+// Base and BNB Chain, the two chains whose keepers the answers below speak for.
+const KEEPER_CHAINS = [8453, 56] as const
 
 function Question({ ask, children }: { ask: string; children: ReactNode }) {
   return (
@@ -44,6 +49,8 @@ export function Questions() {
     for (const stock of feed.stocks) byChain.set(stock.chain, [...(byChain.get(stock.chain) ?? []), stock.ticker])
   }
   const bnbListed = feed.state === 'ready' && feed.stocks.some((stock) => stock.bnb === true)
+  // The answer speaks for a gift on either chain, so it says Moi sends it back only while both keepers work.
+  const keeperWorking = useKeeperWorking(KEEPER_CHAINS)
 
   return (
     <section className="questions" id="questions" aria-labelledby="questions-title">
@@ -68,8 +75,10 @@ export function Questions() {
         </Question>
         <Question ask="What if they never open it?">
           <p>
-            Nothing is lost. You choose how long the gift waits, from one day to 90 days. After that, Moi sends the
-            shares back to the wallet that sent them, on both chains, and you can also bring them back yourself.
+            Nothing is lost. You choose how long the gift waits, from one day to 90 days.{' '}
+            {keeperWorking
+              ? 'After that, Moi sends the shares back to the wallet that sent them, on both chains, and you can also bring them back yourself.'
+              : 'After that, on both chains, you can bring the shares back to your wallet from Your gifts.'}
           </p>
         </Question>
         <Question ask="Can I take a gift back before it is opened?">

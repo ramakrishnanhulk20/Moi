@@ -7,9 +7,11 @@ export type RefusalWords = Readonly<{ text: string; again: boolean }>
 
 const later = 'Nothing was lost. Wait a minute and try again.'
 
+// No refusal says a gift goes back by itself. That holds only while its chain's keeper works, which these words cannot
+// see, and never for a gift under the $0.50 floor (ruling L); so each says who can bring it back, true either way.
 const CLAIM_WORDS: Readonly<Record<string, RefusalWords>> = {
   bad_request: { text: 'Something in this link did not read correctly. Open the gift again from the link exactly as it was sent.', again: false },
-  blocked_place: { text: 'These stock tokens cannot be received in the country you are in, so this gift cannot be opened here. It stays safe, and returns to the sender if nobody opens it.', again: false },
+  blocked_place: { text: 'These stock tokens cannot be received in the country you are in, so this gift cannot be opened here. It stays safe, and the sender can bring it back.', again: false },
   declaration_required: { text: 'Tick the box above first.', again: true },
   rate_limited: { text: `Too many tries in a short time. ${later}`, again: true },
   store_unavailable: { text: `Moi could not reach its records just now. ${later}`, again: true },
@@ -17,7 +19,7 @@ const CLAIM_WORDS: Readonly<Record<string, RefusalWords>> = {
   linked_account_unsupported: { text: 'This account has more than one sign-in method attached, which Moi cannot accept for a gift. Sign in with an account that has only an email or only Google.', again: false },
   recipient_not_own: { text: 'The wallet for this gift is not the one your sign-in owns. Sign out, sign in again, and open the gift once more.', again: true },
   bad_key_signature: { text: 'The key in this link does not open this gift. Open the link exactly as it was sent, with nothing changed.', again: false },
-  over_cap: { text: 'This gift is worth more than Moi is allowed to hand over. It stays safe and returns to the sender when it runs out.', again: false },
+  over_cap: { text: 'This gift is worth more than Moi is allowed to hand over. It stays safe, and the sender can bring it back.', again: false },
   price_unavailable: { text: `Moi could not price this gift just now, and it will not open a gift it cannot price. ${later}`, again: true },
   gas_not_sponsored: { text: 'This gift is too small for Moi to pay the network fee on it, so it cannot be opened from this page yet.', again: false },
   slot_taken: { text: 'You have already opened this gift. One person can open it once.', again: false },
@@ -43,7 +45,7 @@ const CHAIN_WORDS: Readonly<Record<string, RefusalWords>> = {
   bad_recipient: CLAIM_WORDS.recipient_not_own as RefusalWords,
   gift_not_open: { text: 'This gift is no longer waiting. It has been opened or has gone back to its sender.', again: false },
   not_open_yet: { text: 'This gift is still sealed. It opens at the time the sender chose.', again: false },
-  too_close_to_expiry: { text: 'This gift is about to run out, too soon to open it safely. It returns to the sender.', again: false },
+  too_close_to_expiry: { text: 'This gift is about to run out, too soon to open it safely. Once it does, the sender can bring it back.', again: false },
   already_claimed: CLAIM_WORDS.slot_taken as RefusalWords,
   bad_key_signature: CLAIM_WORDS.bad_key_signature as RefusalWords,
   gate_token_not_listed: { text: 'This drop is set up in a way Moi no longer accepts, so it cannot be opened.', again: false },
@@ -74,9 +76,9 @@ const DECLINE_WORDS: Readonly<Record<string, RefusalWords>> = {
   rate_limited: CLAIM_WORDS.rate_limited as RefusalWords,
   store_unavailable: CLAIM_WORDS.store_unavailable as RefusalWords,
   gift_not_open: CHAIN_WORDS.gift_not_open as RefusalWords,
-  not_a_personal_gift: { text: 'A drop cannot be handed back by one person. Leave it, and your share stays for someone else or returns to the sender.', again: false },
+  not_a_personal_gift: { text: 'A drop cannot be handed back by one person. Leave it: your share stays for someone else to open, and the sender can bring back what nobody opens.', again: false },
   bad_key_signature: CLAIM_WORDS.bad_key_signature as RefusalWords,
-  gas_not_sponsored: { text: 'This gift is too small for Moi to pay the network fee on it. Leave it, and it returns to the sender when it runs out.', again: false },
+  gas_not_sponsored: { text: 'This gift is too small for Moi to pay the network fee on it. Leave it, and once it runs out the sender can bring it back.', again: false },
   chain_unavailable: { text: `The chain did not answer. ${later}`, again: true },
   relayer_busy: CLAIM_WORDS.relayer_busy as RefusalWords,
   server_error: CLAIM_WORDS.server_error as RefusalWords,
