@@ -2,15 +2,32 @@
 // the Base send through stand-ins for every port: the key is saved before any prompt, chain time is read again where
 // the order of steps needs it, each kind of wallet takes its own way, a quote that fails the page's check never
 // reaches the wallet, the key is let go at once only when nothing could land, a batch the wallet cannot send reuses
-// the same ServerOk on the signed path only with room left, and nothing secret is written to the browser's storage.
+// the same ServerOk on the signed path only with room left, nothing secret is written to the browser's storage, and a
+// batch whose logs name no transaction is found by its key through Moi's reader with eth_call alone.
 import { payerProofTypedData } from '@moi/escrow/payerProof'
 import { moiDomain, poolRoute, receiveWithAuthorizationTypedData, serverOkDigest, termsHash, type Purchase } from '@moi/escrow/typedData'
+import { b20GiftVaultAbi } from '@moi/base/escrow/abi'
 import { allowanceBatch } from '@moi/base/escrow/buyCalls'
 import { LAUNCH_STOCKS } from '@moi/base/stocks'
-import { hashTypedData, type Address, type Hex, type Log } from 'viem'
+import {
+  createPublicClient,
+  custom,
+  decodeFunctionData,
+  encodeAbiParameters,
+  encodeEventTopics,
+  encodeFunctionResult,
+  getAbiItem,
+  hashTypedData,
+  toHex,
+  zeroAddress,
+  type Address,
+  type Hex,
+  type Log,
+} from 'viem'
 import { privateKeyToAccount, privateKeyToAddress } from 'viem/accounts'
+import { base } from 'viem/chains'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { ReadBackExpect } from '../src/lib/buyChain.ts'
+import { baseBuyChain, type BuyChainClient, type ReadBackExpect } from '../src/lib/buyChain.ts'
 import type { BuyPorts } from '../src/lib/buyPorts.ts'
 import type { BaseOrder, QuoteAsk, RelayAsk } from '../src/lib/buyRequest.ts'
 import { baseCheck, chooseWay, runBaseBuy, type BaseBuyInput, type BuyRow } from '../src/lib/buyRun.ts'
@@ -53,6 +70,7 @@ type Setup = Partial<{
   challengeExpires: (firstNow: bigint) => bigint
   tamper: (order: BaseOrder) => BaseOrder
   store: BuyPorts['store']
+  landingLogs: readonly Log[]
 }>
 
 type Seen = {
@@ -65,6 +83,7 @@ type Seen = {
   batches: { calls: readonly unknown[]; paymasterUrl: string | undefined }[]
   sentOne: unknown[]
   readBacks: { hash: Hex; expect: ReadBackExpect }[]
+  byKey: { expect: ReadBackExpect; firstId: bigint }[]
   orders: BaseOrder[]
   rows: BuyRow[]
 }
@@ -84,7 +103,7 @@ async function orderFor(ask: QuoteAsk, now: bigint): Promise<BaseOrder> {
 }
 
 function setUp(setup: Setup = {}): { ports: BuyPorts; seen: Seen } {
-  const seen: Seen = { events: [], kept: [], dropped: [], quotes: [], relays: [], signed: [], batches: [], sentOne: [], readBacks: [], orders: [], rows: [] }
+  const seen: Seen = { events: [], kept: [], dropped: [], quotes: [], relays: [], signed: [], batches: [], sentOne: [], readBacks: [], byKey: [], orders: [], rows: [] }
   const times = [...(setup.times ?? [])]
   let last = T0 - 1n
   let firstNow: bigint | undefined
@@ -105,7 +124,7 @@ function setUp(setup: Setup = {}): { ports: BuyPorts; seen: Seen } {
         seen.batches.push({ calls, paymasterUrl })
         if (setup.batchFault !== undefined) throw fault(setup.batchFault)
         accepted()
-        return { kind: 'landed', logs: [{ address: VAULT, transactionHash: TX, topics: [], data: '0x' } as unknown as Log] }
+        return { kind: 'landed', logs: setup.landingLogs ?? [{ address: VAULT, transactionHash: TX, topics: [], data: '0x' } as unknown as Log] }
       },
       sendOne: async (call) => {
         seen.events.push('sendOne')
@@ -140,7 +159,11 @@ function setUp(setup: Setup = {}): { ports: BuyPorts; seen: Seen } {
         seen.events.push('waitMined')
         return hash === APPROVE_TX || hash === TX ? 'success' : 'unknown'
       },
-      giftTx: async () => TX,
+      giftByKey: async (expect, firstId) => {
+        seen.events.push('giftByKey')
+        seen.byKey.push({ expect, firstId })
+        return { giftId: 7n, received: 990_000n }
+      },
       readBack: async (hash, expect) => {
         seen.events.push('readBack')
         seen.readBacks.push({ hash, expect })
@@ -198,6 +221,67 @@ const run = (setup: Setup = {}, input: BaseBuyInput = INPUT) => {
 }
 
 const PROMPTS = new Set(['sign', 'batch', 'sendOne'])
+
+const KEY_ADDRESS = privateKeyToAddress(CLAIM_KEY)
+// Live Base gift 4's split: its GiftBought said 1,317,833 received, and the vault keeps 658,916 for each of 2 people.
+const PER_SLOT = 658_916n
+const QUICK = { tries: 5, gapMs: 1 }
+const NO_GIFT = { sender: zeroAddress, token: zeroAddress, claimKey: zeroAddress, gateToken: zeroAddress, amountPerSlot: 0n, gateMin: 0n, opensAt: 0n, expiry: 0n, slots: 0, claimed: 0, state: 0, note: '0x' } as const
+
+// The vault's GiftCreated for gift 7 as an EIP-7702 or EIP-5792 wallet hands it back: no transaction hash on it.
+function createdWithoutHash(): Log {
+  const event = getAbiItem({ abi: b20GiftVaultAbi, name: 'GiftCreated' })
+  const topics = encodeEventTopics({ abi: [event], eventName: 'GiftCreated', args: { giftId: 7n, token: TOKEN, sender: PAYER } })
+  const data = encodeAbiParameters(event.inputs.filter((input) => !input.indexed), [KEY_ADDRESS, PER_SLOT, 2, 0n, INPUT.expiry, zeroAddress, 0n])
+  return { address: VAULT, topics, data } as unknown as Log
+}
+
+// A Base node that answers the vault's eth_call reads and refuses eth_getLogs with "request limit reached", as Base's
+// public node does every time. The key reads as unused `lag` times before the purchase shows, as on a node behind.
+function laggingNode(lag: number) {
+  const asked: string[] = []
+  let keyReads = 0
+  const landed = () => keyReads > lag
+  const client = createPublicClient({
+    chain: base,
+    transport: custom(
+      {
+        request: async ({ method, params }: { method: string; params?: unknown }) => {
+          asked.push(method)
+          if (method === 'eth_blockNumber') return toHex(40_000_100n)
+          if (method === 'eth_getLogs') throw new Error('request limit reached')
+          if (method !== 'eth_call') throw new Error(`Unexpected method ${method}`)
+          const [request] = params as [{ data: Hex }]
+          const read = decodeFunctionData({ abi: b20GiftVaultAbi, data: request.data })
+          if (read.functionName === 'keyUsed') {
+            keyReads += 1
+            return encodeFunctionResult({ abi: b20GiftVaultAbi, functionName: 'keyUsed', result: read.args[0] === KEY_ADDRESS && landed() })
+          }
+          if (read.functionName === 'nextGiftId') return encodeFunctionResult({ abi: b20GiftVaultAbi, functionName: 'nextGiftId', result: landed() ? 8n : 7n })
+          if (read.functionName === 'getGift') {
+            const ours = read.args[0] === 7n && landed()
+            const gift = ours ? { ...NO_GIFT, sender: PAYER, token: TOKEN, claimKey: KEY_ADDRESS, amountPerSlot: PER_SLOT, expiry: INPUT.expiry, slots: 2, state: 1, note: INPUT.note } : NO_GIFT
+            return encodeFunctionResult({ abi: b20GiftVaultAbi, functionName: 'getGift', result: gift })
+          }
+          throw new Error(`Unexpected read ${read.functionName}`)
+        },
+      },
+      { retryCount: 0 },
+    ),
+  })
+  return { client: client as unknown as BuyChainClient, asked, keyReads: () => keyReads }
+}
+
+// A batch send whose landing carries `logs`, read back through Moi's own Base reads on `node`.
+async function runOnNode(node: ReturnType<typeof laggingNode>, logs: readonly Log[]) {
+  const { ports, seen } = setUp({ landingLogs: logs })
+  const reads = baseBuyChain(VAULT, node.client, QUICK, QUICK)
+  const chain = { ...reads, now: ports.chain.now, nextGiftId: ports.chain.nextGiftId, ethBalance: ports.chain.ethBalance, hasCode: ports.chain.hasCode }
+  const outcome = await runBaseBuy(INPUT, { ...ports, chain }, (row) => seen.rows.push(row))
+  return { outcome, seen }
+}
+
+const readStates = (seen: Seen) => seen.rows.filter((row) => row.row === 'read').map((row) => row.state)
 
 describe('chooseWay', () => {
   it('follows the path rules for every kind of wallet', () => {
@@ -376,5 +460,43 @@ describe('runBaseBuy', () => {
     const price = await baseCheck({ token: TOKEN, slots: 2, amountIn: 5_000_000n }, ports)
     expect(price).toMatchObject({ kind: 'price', minStockOut: 990_000n, sharesPerSlotAtLeast: 495_000n })
     expect(seen.events).toEqual(['price'])
+  })
+})
+
+describe('a batch whose logs name no transaction', () => {
+  it('ends sent with the gift found by its key, and no node is asked for logs', async () => {
+    const node = laggingNode(0)
+    const { outcome, seen } = await runOnNode(node, [createdWithoutHash()])
+    expect(outcome).toMatchObject({ kind: 'sent', giftId: 7n, received: PER_SLOT * 2n, way: 'batch', kept: true, link: expect.stringMatching(/^https:\/\/moi\.example\/g\//) })
+    expect(seen.events).toContain('finish')
+    expect(node.asked).not.toContain('eth_getLogs')
+    expect(new Set(node.asked)).toEqual(new Set(['eth_call']))
+  })
+
+  it('a purchase the node shows late keeps the read working until it is found, never failed', async () => {
+    const node = laggingNode(2)
+    const { outcome, seen } = await runOnNode(node, [createdWithoutHash()])
+    expect(outcome).toMatchObject({ kind: 'sent', giftId: 7n })
+    expect(node.keyReads()).toBe(3)
+    expect(readStates(seen)).toEqual(['working', 'done'])
+  })
+
+  it('a gift not found within the window stops at not_read_back with the key kept', async () => {
+    const node = laggingNode(Number.POSITIVE_INFINITY)
+    const { outcome, seen } = await runOnNode(node, [createdWithoutHash()])
+    expect(outcome).toEqual({ kind: 'stopped', reason: 'not_read_back', holding: 'in_flight', code: 'no_lead' })
+    expect(seen.dropped).toHaveLength(0)
+    expect(seen.events).not.toContain('finish')
+    expect(node.keyReads()).toBe(QUICK.tries)
+    expect(node.asked).not.toContain('eth_getLogs')
+    expect(readStates(seen)).toEqual(['working', 'failed'])
+  })
+
+  it('a batch whose logs name one transaction is still read back from its receipt', async () => {
+    const { outcome, seen } = await run()
+    expect(outcome).toMatchObject({ kind: 'sent', giftId: 7n, received: 990_500n, way: 'batch' })
+    expect(seen.readBacks.map((read) => read.hash)).toEqual([TX])
+    expect(seen.byKey).toHaveLength(0)
+    expect(readStates(seen)).toEqual(['working', 'done'])
   })
 })

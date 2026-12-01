@@ -1,9 +1,8 @@
-import { b20GiftVaultAbi } from '@moi/base/escrow/abi'
 import { parseAddress } from '@moi/escrow/registry'
 import { receiveWithAuthorizationTypedData, termsHash, type GiftTerms } from '@moi/escrow/typedData'
-import { parseEventLogs, zeroAddress, type Address, type Hex, type Log } from 'viem'
+import { zeroAddress, type Address, type Hex, type Log } from 'viem'
 import { privateKeyToAddress } from 'viem/accounts'
-import type { ReadBackExpect } from './buyChain.ts'
+import type { ReadBack, ReadBackExpect } from './buyChain.ts'
 import { checkBaseOrder, type CheckedOrder, type OrderMismatch, type ReceiveTypedData } from './buyCheck.ts'
 import { FALLBACK_ROOM_SECONDS, FLOOR_PERCENT, LANDS_BEFORE_START_SECONDS, hexBytes, payerProofLooksRight, signKeyProof } from './buyCommon.ts'
 import type { BuyCall, BuyPorts } from './buyPorts.ts'
@@ -16,7 +15,8 @@ import { walletFault } from './walletFault.ts'
 // The making of a Base gift in the version 3 vault, from "send" to its link. Three rules fix the order. The gift's
 // key is saved before a wallet is asked for anything, so a closed tab never loses it. Moi's order is checked here
 // before the wallet sees any of it. And the gift counts as made only once Moi's own reader has read the purchase back
-// from its mined receipt. The key is let go at once only when nothing could land; once a payment may have been sent,
+// from its mined receipt or, when the wallet names no transaction, found the gift by its key in the vault's own
+// record. The key is let go at once only when nothing could land; once a payment may have been sent,
 // it waits until its deadline has passed and the chain says it was never used (buyRecovery.ts).
 
 const CHAIN_ID = 8453
@@ -139,7 +139,8 @@ const nonEmpty = (signature: unknown): Hex => {
  * quote; the order checked against chain time read again (checkBaseOrder); the key saved again with landsBefore =
  * the order's deadline; the payment (prompt 2, and 3 for two transactions); a batch the wallet cannot send falls back
  * to the signed path on the same ServerOk while FALLBACK_ROOM_SECONDS remain; the purchase read back by Moi's own
- * reader; the gift put on the sent list; its link. Every refusal and failure comes back as 'stopped'; nothing is
+ * reader, from its receipt or, for a batch whose logs name no single transaction, by the gift's key for up to
+ * KEY_FIND_WAIT; the gift put on the sent list; its link. Every refusal and failure comes back as 'stopped'; nothing is
  * thrown. The key is handed to the store and the link only; the payment signature, the ServerOk and the session are
  * never stored.
  */
@@ -275,9 +276,7 @@ export async function runBaseBuy(input: BaseBuyInput, ports: BuyPorts, onRow: (r
     }
   }
 
-  const finish = async (hash: Hex): Promise<BaseBuyOutcome> => {
-    row('read', 'working')
-    const back = await chain.readBack(hash, expect)
+  const settle = (back: ReadBack): BaseBuyOutcome => {
     if (typeof back === 'string') {
       row('read', 'failed')
       return back === 'reverted' ? waitOut('purchase_reverted') : waitOut('not_read_back', back)
@@ -285,6 +284,22 @@ export async function runBaseBuy(input: BaseBuyInput, ports: BuyPorts, onRow: (r
     const kept = store.finish(record, back.giftId)
     row('read', 'done')
     return { kind: 'sent', giftId: back.giftId, received: back.received, way, link: linkOf(back.giftId), kept }
+  }
+
+  const finish = async (hash: Hex): Promise<BaseBuyOutcome> => {
+    row('read', 'working')
+    return settle(await chain.readBack(hash, expect))
+  }
+
+  // Some EIP-7702 and EIP-5792 wallets, OKX among them, answer a batch with no transaction hash. The gift is then
+  // found by its key with eth_call alone, because Base's public node refuses eth_getLogs, and the read stays working,
+  // never failed, while the chain catches up: a stop shown before the gift is found would be untrue.
+  const byKey = async (): Promise<BaseBuyOutcome> => {
+    row('read', 'working')
+    const back = await chain.giftByKey(expect, firstId)
+    if (back !== 'not_seen') return settle(back)
+    row('read', 'failed')
+    return waitOut('not_read_back', 'no_lead')
   }
 
   const relay = async (typedData: ReceiveTypedData): Promise<BaseBuyOutcome> => {
@@ -323,20 +338,11 @@ export async function runBaseBuy(input: BaseBuyInput, ports: BuyPorts, onRow: (r
     return finish(hash)
   }
 
-  // A wallet's logs are a lead only: the hash they point to is read back through Moi's own reader.
-  const leadOf = async (logs: readonly Log[]): Promise<Hex | null> => {
+  // A wallet's logs are a lead only: the one transaction they point to is read back through Moi's own reader.
+  const leadOf = (logs: readonly Log[]): Hex | null => {
     const fromVault = logs.filter((log) => same(log.address, vault))
     const hashes = new Set(fromVault.map((log) => log.transactionHash).filter((hash): hash is Hex => typeof hash === 'string' && HASH.test(hash)))
-    if (hashes.size === 1) return [...hashes][0] ?? null
-    let giftId: bigint | undefined
-    try {
-      giftId = parseEventLogs({ abi: b20GiftVaultAbi, eventName: 'GiftCreated', logs: fromVault as Log[] }).find(
-        (log) => same(log.args.sender, payer) && same(log.args.claimKey, terms.claimKey),
-      )?.args.giftId
-    } catch {
-      giftId = undefined
-    }
-    return giftId === undefined ? null : chain.giftTx(giftId, order.blockNumber)
+    return hashes.size === 1 ? ([...hashes][0] ?? null) : null
   }
 
   // Ruling 4: a batch the wallet could not send reuses this same ServerOk on the signed path while there is room.
@@ -364,12 +370,8 @@ export async function runBaseBuy(input: BaseBuyInput, ports: BuyPorts, onRow: (r
       return waitOut(landing.kind === 'failed' ? 'batch_failed' : 'unconfirmed')
     }
     row('batch', 'done')
-    const hash = await leadOf(landing.logs)
-    if (hash === null) {
-      row('read', 'failed')
-      return waitOut('not_read_back', 'no_lead')
-    }
-    return finish(hash)
+    const hash = leadOf(landing.logs)
+    return hash === null ? byKey() : finish(hash)
   }
 
   const twoSteps = async (calls: readonly [BuyCall, BuyCall], gasLimit: bigint): Promise<BaseBuyOutcome> => {

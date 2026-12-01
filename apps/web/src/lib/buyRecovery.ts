@@ -56,6 +56,35 @@ const ours = (gift: unknown, key: Address, sender: Address): boolean => {
   return isAddressEqual(claimKey as Address, key) && isAddressEqual(from as Address, sender)
 }
 
+/** The reads a walk over a vault's gifts takes: its next gift id, and one gift by id, null when no gift has it. */
+export type GiftWalk<G extends GiftSeen> = Readonly<{
+  nextGiftId: (vault: Address) => Promise<bigint>
+  giftAt: (vault: Address, id: bigint) => Promise<G | null>
+}>
+
+/**
+ * The gift `sender` made with the key whose address is `key`, and its id, looked for among the vault's gifts newest
+ * first, from nextGiftId - 1 down to `firstId` (never below 1), at most RECOVERY_WALK_MOST of them; null when none of
+ * them is. Read the key as used first: the gift it made then has an id below the nextGiftId read here. Throws when a
+ * read fails or answers something that is not a gift id or a gift.
+ */
+export async function findGiftByKey<G extends GiftSeen>(vault: Address, key: Address, sender: Address, firstId: bigint, reads: GiftWalk<G>): Promise<Readonly<{ giftId: bigint; gift: G }> | null> {
+  const next: unknown = await reads.nextGiftId(vault)
+  if (typeof next !== 'bigint') throw new TypeError('A gift id read is not a number.')
+  const lowest = firstId < 1n ? 1n : firstId
+  const floor = next - RECOVERY_WALK_MOST > lowest ? next - RECOVERY_WALK_MOST : lowest
+  for (let top = next - 1n; top >= floor; top -= WALK_PAGE) {
+    const ids: bigint[] = []
+    for (let id = top; id >= floor && id > top - WALK_PAGE; id -= 1n) ids.push(id)
+    const gifts = await Promise.all(ids.map((id) => reads.giftAt(vault, id)))
+    for (const [index, gift] of gifts.entries()) {
+      const id = ids[index]
+      if (id !== undefined && gift !== null && ours(gift, key, sender)) return { giftId: id, gift }
+    }
+  }
+  return null
+}
+
 /**
  * Settles one saved key of a version 3 purchase. `block` is the chain's latest block, read before this is called,
  * and the key's use is read at that same block number, so the time an unused key is judged against is the time of
@@ -79,22 +108,8 @@ export async function recoverBuy(making: MakingGift, reads: BuyRecoveryReads, bl
       return { kind: 'drop' }
     }
 
-    // Read after the key showed as used, so the gift it made has an id below this.
-    const next: unknown = await reads.nextGiftId(vault)
-    if (typeof next !== 'bigint') return UNKNOWN
-    const first = BigInt(making.firstId)
-    const lowest = first < 1n ? 1n : first
-    const floor = next - RECOVERY_WALK_MOST > lowest ? next - RECOVERY_WALK_MOST : lowest
-    for (let top = next - 1n; top >= floor; top -= WALK_PAGE) {
-      const ids: bigint[] = []
-      for (let id = top; id >= floor && id > top - WALK_PAGE; id -= 1n) ids.push(id)
-      const gifts = await Promise.all(ids.map((id) => reads.giftAt(vault, id)))
-      for (const [index, gift] of gifts.entries()) {
-        const id = ids[index]
-        if (id !== undefined && ours(gift, key, making.sender)) return { kind: 'found', giftId: id }
-      }
-    }
-    return UNKNOWN
+    const found = await findGiftByKey(vault, key, making.sender, BigInt(making.firstId), reads)
+    return found === null ? UNKNOWN : { kind: 'found', giftId: found.giftId }
   } catch {
     return UNKNOWN
   }

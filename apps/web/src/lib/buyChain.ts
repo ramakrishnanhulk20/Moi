@@ -2,15 +2,20 @@ import { b20GiftVaultAbi } from '@moi/base/escrow/abi'
 import { parseAddress } from '@moi/escrow/registry'
 import { giftState, type GiftState } from '@moi/escrow/state'
 import { BASE_USDC } from '@moi/escrow/typedData'
-import { erc20Abi, getAbiItem, parseEventLogs, type Address, type Hex, type Log, type PublicClient } from 'viem'
+import { erc20Abi, parseEventLogs, type Address, type Hex, type Log, type PublicClient } from 'viem'
+import { findGiftByKey } from './buyRecovery.ts'
 import { readerFor } from './giftRead.ts'
 
 // What the Base send page reads from Moi's version 3 vault, always through Moi's own reader for Base and never
 // through the wallet's node, which is the sender's to choose and so could answer anything. A purchase counts as made
-// only when its mined receipt, read here, shows the vault's own events for it and the vault's record agrees.
+// only when its mined receipt, read here, shows the vault's own events for it and the vault's record agrees, or, when
+// the wallet names no transaction, when the vault's own record holds a gift by this payer under this key.
 
-/** The reads this file makes. Narrow, so a test can stand in a client over a scripted node. */
-export type BuyChainClient = Pick<PublicClient, 'readContract' | 'getBalance' | 'getCode' | 'getTransactionReceipt' | 'getLogs' | 'getBlockNumber'>
+/**
+ * The reads this file makes. Narrow, so a test can stand in a client over a scripted node. It holds no getLogs on
+ * purpose: Base's public node, which the browser reads through, refuses eth_getLogs with HTTP 429 every time.
+ */
+export type BuyChainClient = Pick<PublicClient, 'readContract' | 'getBalance' | 'getCode' | 'getTransactionReceipt'>
 
 /** A version 3 gift as getGift answers it, with its state named for a version 3 vault. */
 export type VaultGift = Readonly<{
@@ -32,11 +37,11 @@ export type VaultGift = Readonly<{
 export type ReadBackExpect = Readonly<{ payer: Address; keyAddress: Address; token: Address; minStockOut: bigint; amountIn: bigint }>
 
 /**
- * Why a purchase was not read back. 'not_seen': its receipt, or the gift at its block, was not read in time.
- * 'reverted': it was mined and undone. 'no_gift': no single GiftCreated from this vault for this payer, key and stock.
- * 'no_purchase': no single GiftBought for that gift and payer spending at most the amount asked and receiving at
- * least the minimum. 'gift_disagrees': the vault's own record of the gift is not open, or names another sender, key
- * or stock, or holds more than was received.
+ * Why a purchase was not read back. 'not_seen': its receipt, or the gift at its block, was not read in time, or a
+ * gift looked for by its key was not found in time. 'reverted': it was mined and undone. 'no_gift': no single
+ * GiftCreated from this vault for this payer, key and stock. 'no_purchase': no single GiftBought for that gift and
+ * payer spending at most the amount asked and receiving at least the minimum. 'gift_disagrees': the vault's own
+ * record of the gift is not open, or names another sender, key or stock, or holds more than was received, or nothing.
  */
 export type ReadBackRefusal = 'not_seen' | 'reverted' | 'no_gift' | 'no_purchase' | 'gift_disagrees'
 
@@ -51,8 +56,11 @@ export type ReceiptWait = Readonly<{ tries: number; gapMs: number }>
 /** Two minutes: a Base purchase lands in seconds, and a node behind by more than this is not one to wait on. */
 export const RECEIPT_WAIT: ReceiptWait = Object.freeze({ tries: 80, gapMs: 1_500 })
 
-/** The most blocks one search for a gift's transaction reads. Base makes about five a second, so this is over half an hour. */
-export const GIFT_TX_MOST_BLOCKS = 10_000n
+/**
+ * About a minute, at the receipt wait's own pace: how long a gift is looked for by its key when the wallet named no
+ * transaction. Over this, the run stops and the gift is looked for again from the unfinished list.
+ */
+export const KEY_FIND_WAIT: ReceiptWait = Object.freeze({ tries: 40, gapMs: 1_500 })
 
 export type BaseBuyChain = Readonly<{
   /** The id the vault gives its next gift. Throws when the chain does not answer. */
@@ -71,10 +79,15 @@ export type BaseBuyChain = Readonly<{
   hasCode: (address: Address) => Promise<boolean>
   /** Waits for a transaction's receipt. Never throws. */
   waitMined: (hash: Hex) => Promise<Mined>
-  /** The transaction that made gift `giftId`, from the vault's GiftCreated at or after `fromBlock`, or null. Never throws. */
-  giftTx: (giftId: bigint, fromBlock: bigint) => Promise<Hex | null>
   /** Reads a purchase back from its mined receipt and the vault's record. Never throws. */
   readBack: (hash: Hex, expect: ReadBackExpect) => Promise<ReadBack>
+  /**
+   * Finds the gift `expect.payer` made under `expect.keyAddress`, with eth_call alone: the key's use, then the vault's
+   * gifts from nextGiftId - 1 down to `firstId` (findGiftByKey). Looked for again at the key wait's pace while the
+   * key reads as unused or a read fails; 'not_seen' once the wait is over. The gift must be open, of `expect.token`
+   * and hold something, or it is 'gift_disagrees'. Never throws.
+   */
+  giftByKey: (expect: ReadBackExpect, firstId: bigint) => Promise<ReadBack>
 }>
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
@@ -84,13 +97,12 @@ const same = (a: unknown, b: unknown): boolean => {
   return left !== null && left === parseAddress(b)
 }
 
-const giftCreated = getAbiItem({ abi: b20GiftVaultAbi, name: 'GiftCreated' })
-
 /**
  * The vault reads for Moi's version 3 vault on Base at `vault`, on `client`: Moi's own Base reader unless a test
- * hands another. Throws when no reader exists for Base.
+ * hands another. `wait` paces the receipt reads and `keyWait` the look for a gift by its key. Throws when no reader
+ * exists for Base.
  */
-export function baseBuyChain(vault: Address, client?: BuyChainClient, wait: ReceiptWait = RECEIPT_WAIT): BaseBuyChain {
+export function baseBuyChain(vault: Address, client?: BuyChainClient, wait: ReceiptWait = RECEIPT_WAIT, keyWait: ReceiptWait = KEY_FIND_WAIT): BaseBuyChain {
   const reader: BuyChainClient | undefined = client ?? readerFor(8453)
   if (reader === undefined) throw new Error('No reader for Base.')
   const about = { address: vault, abi: b20GiftVaultAbi } as const
@@ -100,12 +112,14 @@ export function baseBuyChain(vault: Address, client?: BuyChainClient, wait: Rece
   // giftState throws for a state number a version 3 vault does not have: never read as Open or as anything else.
   const named = (gift: Awaited<ReturnType<typeof rawGift>>): VaultGift => ({ ...gift, state: giftState('v3', gift.state) })
 
-  // Retries a read until it answers, for a node a block or two behind the one that mined the purchase.
-  const patiently = async <T>(read: () => Promise<T>): Promise<T | undefined> => {
-    for (let tries = 0; tries < wait.tries; tries += 1) {
-      if (tries > 0) await pause(wait.gapMs)
+  // Retries a read until it answers, for a node a block or two behind the one that mined the purchase. A read that
+  // answers undefined has not found what it looks for yet, and is read again too.
+  const patiently = async <T>(read: () => Promise<T | undefined>, pace: ReceiptWait = wait): Promise<T | undefined> => {
+    for (let tries = 0; tries < pace.tries; tries += 1) {
+      if (tries > 0) await pause(pace.gapMs)
       try {
-        return await read()
+        const answer = await read()
+        if (answer !== undefined) return answer
       } catch {
         // Read again after the gap.
       }
@@ -114,6 +128,27 @@ export function baseBuyChain(vault: Address, client?: BuyChainClient, wait: Rece
   }
 
   const receiptOf = (hash: Hex) => patiently(() => reader.getTransactionReceipt({ hash }))
+
+  // One look for the gift made under a key, undefined while the key reads as unused or the walk does not reach it.
+  const lookByKey = async (expect: ReadBackExpect, firstId: bigint): Promise<ReadBack | undefined> => {
+    if (!(await reader.readContract({ ...about, functionName: 'keyUsed', args: [expect.keyAddress] }))) return undefined
+    const found = await findGiftByKey(vault, expect.keyAddress, expect.payer, firstId, {
+      nextGiftId: () => reader.readContract({ ...about, functionName: 'nextGiftId' }),
+      giftAt: async (_vault, id) => {
+        const gift = named(await rawGift(id))
+        return gift.state === 'None' ? null : gift
+      },
+    })
+    if (found === null) return undefined
+    const { giftId, gift } = found
+    // The vault refuses on chain any purchase that brings less than minStockOut, so a gift its own record holds under
+    // this payer and key was bought at no less than the agreed minimum, and the record is proof enough without
+    // GiftBought. Its amount is in the same raw token units as GiftBought.received, and sits under it by less than one
+    // unit per person when the purchase did not split evenly (live Base gift 4: 1,317,833 received, kept as
+    // 2 x 658,916 = 1,317,832). That is harmless: the page shows the gift's own record.
+    if (gift.state !== 'Open' || !same(gift.token, expect.token) || gift.amountPerSlot <= 0n) return 'gift_disagrees'
+    return { giftId, received: gift.amountPerSlot * BigInt(gift.slots) }
+  }
 
   return {
     nextGiftId: () => reader.readContract({ ...about, functionName: 'nextGiftId' }),
@@ -130,17 +165,6 @@ export function baseBuyChain(vault: Address, client?: BuyChainClient, wait: Rece
       const receipt = await receiptOf(hash)
       if (receipt === undefined) return 'unknown'
       return receipt.status === 'success' ? 'success' : 'reverted'
-    },
-    async giftTx(giftId, fromBlock) {
-      try {
-        const latest = await reader.getBlockNumber({ cacheTime: 0 })
-        const from = latest - fromBlock > GIFT_TX_MOST_BLOCKS ? latest - GIFT_TX_MOST_BLOCKS : fromBlock
-        const logs = await reader.getLogs({ address: vault, event: giftCreated, args: { giftId }, fromBlock: from, toBlock: latest })
-        const ours = logs.filter((log) => same(log.address, vault) && log.args.giftId === giftId)
-        return ours.length === 1 ? (ours[0]?.transactionHash ?? null) : null
-      } catch {
-        return null
-      }
     },
     async readBack(hash, expect) {
       const receipt = await receiptOf(hash)
@@ -175,5 +199,6 @@ export function baseBuyChain(vault: Address, client?: BuyChainClient, wait: Rece
         gift.amountPerSlot * BigInt(gift.slots) <= purchase.received
       return agrees ? { giftId, received: purchase.received } : 'gift_disagrees'
     },
+    giftByKey: async (expect, firstId) => (await patiently(() => lookByKey(expect, firstId), keyWait)) ?? 'not_seen',
   }
 }

@@ -1,7 +1,8 @@
 // Not covered here: Base itself, a real node's lag, or the multicall batching of Moi's live reader. These tests run
 // the version 3 vault reads through viem's own client over a scripted node: each read decodes the vault's answer,
-// a gift's state comes back named, and a purchase is read back only when its mined receipt holds the vault's own
-// GiftCreated and GiftBought for this payer, key and stock and the vault's record of the gift agrees.
+// a gift's state comes back named, a purchase is read back only when its mined receipt holds the vault's own
+// GiftCreated and GiftBought for this payer, key and stock and the vault's record of the gift agrees, a gift is found
+// by its key with eth_call alone, and no read ever asks a node for logs.
 import { b20GiftVaultAbi } from '@moi/base/escrow/abi'
 import { LAUNCH_STOCKS } from '@moi/base/stocks'
 import { BASE_USDC } from '@moi/escrow/typedData'
@@ -20,8 +21,9 @@ import {
   type Hex,
 } from 'viem'
 import { base } from 'viem/chains'
-import { describe, expect, it } from 'vitest'
-import { baseBuyChain, type BuyChainClient, type ReadBackExpect } from '../src/lib/buyChain.ts'
+import { describe, expect, expectTypeOf, it } from 'vitest'
+import { baseBuyChain, type BaseBuyChain, type BuyChainClient, type ReadBackExpect } from '../src/lib/buyChain.ts'
+import type { BuyChainPort } from '../src/lib/buyPorts.ts'
 import { currentVaultOn } from '../src/lib/vaults.ts'
 
 const VAULT = currentVaultOn(8453)?.address as Address
@@ -72,11 +74,17 @@ function boughtLog(over: Partial<{ address: Address; amountIn: bigint; received:
   return { address: over.address ?? VAULT, topics, data }
 }
 
-type Node = Partial<{ logs: readonly RpcLog[]; status: Hex; gift: Gift; noReceipt: boolean; code: Hex }>
+const NO_GIFT: Gift = { sender: zeroAddress, token: zeroAddress, claimKey: zeroAddress, gateToken: zeroAddress, amountPerSlot: 0n, gateMin: 0n, opensAt: 0n, expiry: 0n, slots: 0, claimed: 0, state: 0, note: '0x' }
 
-// A Base node that knows one transaction, one gift and a few balances, answering the way a real node formats them.
+// `gifts`, when given, holds the vault's gifts by id, and any other id is no gift. `keyLag` is how many times KEY
+// reads as unused before it reads as used, as on a node behind.
+type Node = Partial<{ logs: readonly RpcLog[]; status: Hex; gift: Gift; gifts: ReadonlyMap<bigint, Gift>; keyLag: number; noReceipt: boolean; code: Hex }>
+
+// A Base node that knows one transaction, one gift and a few balances, answering the way a real node formats them. It
+// refuses eth_getLogs with "request limit reached", as Base's public node does every time.
 function clientOn(node: Node = {}): BuyChainClient & { asked: string[] } {
   const asked: string[] = []
+  let keyReads = 0
   const logs = node.logs ?? [createdLog(), boughtLog()]
   const rpcLog = (log: RpcLog, index: number) => ({
     ...log,
@@ -108,9 +116,15 @@ function clientOn(node: Node = {}): BuyChainClient & { asked: string[] } {
     const read = decodeFunctionData({ abi: b20GiftVaultAbi, data })
     asked.push(`${read.functionName}@${String(block)}`)
     if (read.functionName === 'nextGiftId') return encodeFunctionResult({ abi: b20GiftVaultAbi, functionName: 'nextGiftId', result: 12n })
-    if (read.functionName === 'keyUsed') return encodeFunctionResult({ abi: b20GiftVaultAbi, functionName: 'keyUsed', result: read.args[0] === KEY })
+    if (read.functionName === 'keyUsed') {
+      if (read.args[0] === KEY) keyReads += 1
+      return encodeFunctionResult({ abi: b20GiftVaultAbi, functionName: 'keyUsed', result: read.args[0] === KEY && keyReads > (node.keyLag ?? 0) })
+    }
     if (read.functionName === 'giftSharesPerSlot') return encodeFunctionResult({ abi: b20GiftVaultAbi, functionName: 'giftSharesPerSlot', result: 2_475_000n })
-    if (read.functionName === 'getGift') return encodeFunctionResult({ abi: b20GiftVaultAbi, functionName: 'getGift', result: node.gift ?? OPEN_GIFT })
+    if (read.functionName === 'getGift') {
+      const gift = node.gifts === undefined ? (node.gift ?? OPEN_GIFT) : (node.gifts.get(read.args[0]) ?? NO_GIFT)
+      return encodeFunctionResult({ abi: b20GiftVaultAbi, functionName: 'getGift', result: gift })
+    }
     throw new Error(`Unexpected read ${read.functionName}`)
   }
   const client = createPublicClient({
@@ -124,7 +138,10 @@ function clientOn(node: Node = {}): BuyChainClient & { asked: string[] } {
           if (method === 'eth_getBalance') return toHex(3n * 10n ** 14n)
           if (method === 'eth_getCode') return node.code ?? '0x'
           if (method === 'eth_getTransactionReceipt') return list[0] === TX && node.noReceipt !== true ? receipt : null
-          if (method === 'eth_getLogs') return logs.map(rpcLog).filter((log) => log.address === VAULT && log.topics[0] === createdLog().topics[0])
+          if (method === 'eth_getLogs') {
+            asked.push(method)
+            throw new Error('request limit reached')
+          }
           if (method === 'eth_call') {
             const [request, block] = list as [{ to: string; data: Hex }, unknown]
             return call(request.to, request.data, block)
@@ -156,10 +173,8 @@ describe('the vault reads', () => {
     await expect(baseBuyChain(VAULT, clientOn({ gift: { ...OPEN_GIFT, state: 7 } }), QUICK).getGift(GIFT_ID)).rejects.toThrow(RangeError)
   })
 
-  it('finds the transaction that made a gift, and waits for a receipt', async () => {
+  it('waits for a receipt', async () => {
     const chain = baseBuyChain(VAULT, clientOn(), QUICK)
-    expect(await chain.giftTx(GIFT_ID, BLOCK - 10n)).toBe(TX)
-    expect(await chain.giftTx(GIFT_ID + 1n, BLOCK - 10n)).toBeNull()
     expect(await chain.waitMined(TX)).toBe('success')
     expect(await baseBuyChain(VAULT, clientOn({ status: '0x0' }), QUICK).waitMined(TX)).toBe('reverted')
     expect(await baseBuyChain(VAULT, clientOn({ noReceipt: true }), QUICK).waitMined(TX)).toBe('unknown')
@@ -203,5 +218,67 @@ describe('readBack', () => {
   it('readBack answers reverted or not_seen and never throws', async () => {
     expect(await baseBuyChain(VAULT, clientOn({ status: '0x0' }), QUICK).readBack(TX, EXPECT)).toBe('reverted')
     expect(await baseBuyChain(VAULT, clientOn({ noReceipt: true }), QUICK).readBack(TX, EXPECT)).toBe('not_seen')
+  })
+})
+
+describe('giftByKey', () => {
+  const ONLY_OURS = new Map<bigint, Gift>([[GIFT_ID, OPEN_GIFT]])
+
+  it('finds a gift by its key with eth_call alone, its amount from the vault record in the same units as GiftBought', async () => {
+    // Live Base gift 4: GiftBought said 1,317,833 received, and the vault keeps 658,916 for each of 2 people.
+    const gifts = new Map<bigint, Gift>([
+      [GIFT_ID, { ...OPEN_GIFT, amountPerSlot: 658_916n }],
+      [9n, { ...OPEN_GIFT, sender: ELSEWHERE, claimKey: OTHER_KEY }],
+    ])
+    const client = clientOn({ gifts, logs: [createdLog(), boughtLog({ received: 1_317_833n })] })
+    const chain = baseBuyChain(VAULT, client, QUICK, QUICK)
+    expect(await chain.giftByKey(EXPECT, 5n)).toEqual({ giftId: GIFT_ID, received: 1_317_832n })
+    // The receipt path on the same purchase answers GiftBought's own figure: the same raw units, one over the record.
+    expect(await chain.readBack(TX, EXPECT)).toEqual({ giftId: GIFT_ID, received: 1_317_833n })
+    expect(client.asked.filter((read) => read.startsWith('giftSharesPerSlot'))).toEqual([])
+    expect(client.asked).not.toContain('eth_getLogs')
+  })
+
+  it('waits through a node behind, and answers not_seen once its window has passed', async () => {
+    const behind = clientOn({ keyLag: 2, gifts: ONLY_OURS })
+    expect(await baseBuyChain(VAULT, behind, QUICK, { tries: 3, gapMs: 1 }).giftByKey(EXPECT, 5n)).toEqual({ giftId: GIFT_ID, received: 990_000n })
+    expect(behind.asked.filter((read) => read.startsWith('keyUsed'))).toHaveLength(3)
+
+    const never = clientOn({ keyLag: Number.POSITIVE_INFINITY, gifts: ONLY_OURS })
+    expect(await baseBuyChain(VAULT, never, QUICK, { tries: 3, gapMs: 1 }).giftByKey(EXPECT, 5n)).toBe('not_seen')
+    expect(never.asked.filter((read) => read.startsWith('keyUsed'))).toHaveLength(3)
+    expect(never.asked.filter((read) => read.startsWith('getGift'))).toEqual([])
+
+    // A used key whose gift is older than the first id the run read is not this purchase's gift.
+    expect(await baseBuyChain(VAULT, clientOn({ gifts: ONLY_OURS }), QUICK, QUICK).giftByKey(EXPECT, GIFT_ID + 1n)).toBe('not_seen')
+  })
+
+  it('refuses a gift by this key whose record is not open, names another stock or holds nothing', async () => {
+    for (const gift of [{ ...OPEN_GIFT, state: 2 }, { ...OPEN_GIFT, token: ELSEWHERE }, { ...OPEN_GIFT, amountPerSlot: 0n }]) {
+      const client = clientOn({ gifts: new Map([[GIFT_ID, gift]]) })
+      expect(await baseBuyChain(VAULT, client, QUICK, QUICK).giftByKey(EXPECT, 5n)).toBe('gift_disagrees')
+    }
+  })
+
+  it('no read asks a node for logs, and none is offered that could', async () => {
+    expectTypeOf<BuyChainClient>().not.toHaveProperty('getLogs')
+    expectTypeOf<BaseBuyChain>().not.toHaveProperty('giftTx')
+    expectTypeOf<BuyChainPort>().not.toHaveProperty('giftTx')
+    const client = clientOn({ code: '0x6080', gifts: ONLY_OURS })
+    const chain = baseBuyChain(VAULT, client, QUICK, QUICK)
+    expect(Object.keys(chain).sort()).toEqual(['ethBalance', 'getGift', 'giftByKey', 'giftSharesPerSlot', 'hasCode', 'keyUsed', 'nextGiftId', 'readBack', 'usdcBalance', 'waitMined'])
+    await Promise.all([
+      chain.nextGiftId(),
+      chain.keyUsed(KEY),
+      chain.getGift(GIFT_ID),
+      chain.giftSharesPerSlot(GIFT_ID),
+      chain.usdcBalance(PAYER),
+      chain.ethBalance(PAYER),
+      chain.hasCode(PAYER),
+      chain.waitMined(TX),
+      chain.readBack(TX, EXPECT),
+      chain.giftByKey(EXPECT, 5n),
+    ])
+    expect(client.asked).not.toContain('eth_getLogs')
   })
 })

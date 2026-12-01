@@ -41,8 +41,8 @@ export type BuyChainPort = Readonly<{
   ethBalance: (owner: Address) => Promise<bigint>
   hasCode: (address: Address) => Promise<boolean>
   waitMined: (hash: Hex) => Promise<Mined>
-  giftTx: (giftId: bigint, fromBlock: bigint) => Promise<Hex | null>
   readBack: (hash: Hex, expect: ReadBackExpect) => Promise<ReadBack>
+  giftByKey: (expect: ReadBackExpect, firstId: bigint) => Promise<ReadBack>
 }>
 
 export type BuyServerPort = Readonly<{
@@ -121,8 +121,8 @@ export async function liveBuyPorts(connected: ConnectedWallet, facts: LiveFacts)
       ethBalance: (owner) => chain.ethBalance(owner),
       hasCode: (address) => chain.hasCode(address),
       waitMined: (hash) => chain.waitMined(hash),
-      giftTx: (giftId, fromBlock) => chain.giftTx(giftId, fromBlock),
       readBack: (hash, expect) => chain.readBack(hash, expect),
+      giftByKey: (expect, firstId) => chain.giftByKey(expect, firstId),
     },
     server: { price: basePrice, challenge: baseChallenge, quote: baseQuote, relay: baseRelay },
     store: { keep: keepMaking, drop: dropMaking, finish: finishMaking },
