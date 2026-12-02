@@ -307,33 +307,42 @@ JUDGE DROP LINK (placeholder): the real link goes only in the submission form, n
 
 ## Quick start for developers
 
-You need Node 22 or newer and npm, and [Foundry](https://getfoundry.sh) for the contracts. The counts below were run on Node 26.7.0, npm 11.19.0 and forge 1.8.6.
+You need Git, Node 22 or newer with npm, and Foundry for the contracts. The counts below were run on Node 26.7.0, npm 11.19.0 and forge 1.8.6. On Windows, run every command in this section in Git Bash, which comes with [Git for Windows](https://gitforwindows.org): the library installs are shell scripts, and Foundry's installer supports Git Bash.
+
+Install Foundry with its own installer, as [getfoundry.sh](https://getfoundry.sh/introduction/installation) describes, then pin forge to 1.8.6, the version these counts used:
+
+```sh
+curl -L https://foundry.paradigm.xyz | bash
+export PATH="$PATH:$HOME/.foundry/bin"
+foundryup --install 1.8.6
+forge --version
+```
+
+The installer copies `foundryup` into `~/.foundry/bin` and does not change your shell settings, so the second line puts that folder on your PATH for this terminal. Add the same line to `~/.bashrc`, or `~/.zshrc` on zsh, so new terminals find `forge` too. The last line should print `forge Version: 1.8.6` first. A plain `foundryup` installs the latest stable release instead.
+
+Then clone the repository, install the packages, build the contracts and run the TypeScript suites. On Windows, a very deep folder path can make `install-deps.sh` stop with "cannot write keep file": clone near the root of a drive, or run `git config --global core.longpaths true` first.
 
 ```sh
 git clone https://github.com/ramakrishnanhulk20/Moi.git
 cd Moi
 npm ci
-cd chains/base/contracts
-sh install-deps.sh
-forge build
-cd ../../..
+(cd chains/base/contracts && sh install-deps.sh && forge build)
+(cd chains/bnb/contracts && sh install-deps.sh && forge build)
+(cd chains/vault-core && sh install-deps.sh)
 npm test
 ```
 
-`npm test` runs every TypeScript suite: the site, both chains' server code, the new vaults' shared server code and the BNB Chain sender agent. It needs no `.env` and no network. The `forge build` comes first because one Base test compares the server's copy of the vault's ABI with the compiled contract, and fails, rather than skips, when the compiled file is missing. `install-deps.sh` installs the pinned Solidity libraries (OpenZeppelin Contracts v5.7.0 and forge-std v1.17.0, and for Base also `base-std`) into an ignored `lib` folder. These steps were run in a fresh clone with no `.env` on 27 November 2026, and every suite passed.
+Each line in brackets runs in its own folder and leaves you in the repository root. `install-deps.sh` installs the pinned Solidity libraries (OpenZeppelin Contracts v5.7.0 and forge-std v1.17.0, and for Base also `base-std`) into an ignored `lib` folder beside it. Both builds come before `npm test` because three test files, two for Base and one for BNB Chain, compare the server's copy of a vault's ABI with the compiled contract, and fail, rather than skip, when the compiled file is missing. Every forge command in `chains/base/contracts` warns ``Found unknown `base` config for profile `denim` defined in foundry.toml``, and that is expected: the `denim` profile belongs to Base's own build of forge, `base-forge`, which reads `base = true` as Base's Denim token rules, and standard forge skips the key and builds the same bytes. `npm test` runs every TypeScript suite: the site, both chains' server code, the new vaults' shared server code and the BNB Chain sender agent. It needs no `.env` and no network.
 
-The contract tests:
+The contract tests, from the repository root:
 
 ```sh
-cd chains/base/contracts
-FOUNDRY_PROFILE=unit forge test --match-path "test/unit/*"
-
-cd ../../bnb/contracts
-sh install-deps.sh
-forge test
+(cd chains/base/contracts && FOUNDRY_PROFILE=unit forge test --match-path "test/unit/*")
+(cd chains/bnb/contracts && forge test)
+(cd chains/vault-core && forge test)
 ```
 
-The BNB Chain run includes 21 fork tests and 19 attack tests that read BNB Chain mainnet, so it needs a network connection. It skips one suite, the new vault's fork tests in `test/fork/v3/BStockGiftVaultFork.t.sol`, because they buy through Binance's real trading contract with call data that is only good for about 30 seconds and so cannot be kept in the repository. Forge lists that suite as one skipped `setUp()`, with the command to run instead. From the repository root, after `npm ci`:
+The Base run is the unit profile and works offline, and so does the vault-core run, which tests `GiftEscrow.sol`, the contract both new vaults are built on. The BNB Chain run includes 21 fork tests and 19 attack tests that read BNB Chain mainnet, so it needs a network connection. It skips one suite, the new vault's fork tests in `test/fork/v3/BStockGiftVaultFork.t.sol`, because they buy through Binance's real trading contract with call data that is only good for about 30 seconds and so cannot be kept in the repository. Forge lists that suite as one skipped `setUp()`, with the command to run instead. From the repository root, after `npm ci`:
 
 ```sh
 node chains/bnb/contracts/script/run-fork.mjs
@@ -341,7 +350,7 @@ node chains/bnb/contracts/script/run-fork.mjs
 
 It needs no `.env` and no keys, and it sends nothing. It first asks a Moi site on `localhost:3010` for fresh call data. With no site running, it replays the real router call of BNB Chain gift 15 (1 USDT into NVDAB) with a new deadline and half the original minimum, since that minimum was set at 27 November's price. It then forks the latest block, runs both suites in `test/fork/v3`, and writes forge's output and a record of which routes ran to `chains/bnb/contracts/out/fork-run`.
 
-The Base run above is the unit profile and works offline. On Windows, a very deep folder path can make `install-deps.sh` stop with "cannot write keep file". Clone near the root of a drive, or run `git config --global core.longpaths true` first.
+Every step above, from installing Foundry to `run-fork.mjs`, was run in a fresh clone with no `.env` on 2 December 2026, and every suite passed the first time.
 
 To run the site, copy `.env.example` to `.env` at the repository root, fill in the settings below, and run:
 
@@ -361,11 +370,12 @@ The site is then at http://localhost:3000. Never commit `.env`. The tests do not
 | `BASE_MAINNET_APPROVER_KEY`, `BASE_MAINNET_RELAYER_KEY` | The server's two Base mainnet keys. The approver signs claims in the first Base vault and holds no money. The relayer sends relayed purchases, claims, hand-backs and refunds for both Base vaults and pays their fee. | New wallets you make for this, each with one job. The server refuses to start if a key does two jobs. Keep a small amount of ETH on Base in the relayer only. |
 | `BASE_MAINNET_DEPLOYER_KEY`, `BASE_MAINNET_DEPLOYER_ADDRESS`, `BASE_MAINNET_OWNER_ADDRESS`, `BASE_MAINNET_APPROVER_ADDRESS`, `BASE_MAINNET_RELAYER_ADDRESS` | Used only to deploy your own Base vault. The owner is an address, never a key. | New wallets you control, each a different one. |
 | `SEPOLIA_DEPLOYER_KEY`, `SEPOLIA_APPROVER_KEY`, `SEPOLIA_RELAYER_KEY`, `SECURITY_TESTNET_KEY` and their `_ADDRESS` settings | Base Sepolia keys for the live proofs and the attack run. Throwaway wallets. | New wallets funded with free Base Sepolia test ETH from a public faucet. |
-| `IDENTITY_HASH_KEY` | The key that turns a sign-in account into the hash the store keeps. 0x and 64 hex characters. Server only. | Any secure random generator. |
+| `SEPOLIA_APPROVER_NEXT_KEY`, `SEPOLIA_APPROVER_NEXT_ADDRESS` | Read only by the Base Sepolia attack run, `sh chains/base/security/run-sepolia-attacks.sh`, from its `delay-start` phase on: the approver a throwaway rotation vault switches to, which proves the 48-hour approver delay live. It signs approvals and needs no ETH. The site and the tests never read either, so most people leave both empty. | A new throwaway wallet of its own. The run refuses it if it is also the deployer, the approver or the security wallet. |
+| `IDENTITY_HASH_KEY` | The key that turns a sign-in account into the hash the store keeps. 0x and 64 hex characters. Server only. | Make one with `node -e "console.log('0x'+require('crypto').randomBytes(32).toString('hex'))"`. |
 | `RELAYER_MAX_FEE_PER_GAS_WEI`, `RELAYER_DAILY_CAP_WEI`, `BASE_MAINNET_RELAYER_MAX_FEE_PER_GAS_WEI`, `BASE_MAINNET_RELAYER_DAILY_CAP_WEI` | Optional limits on what each Base relayer pays. Whole wei. Defaults are 0.5 gwei, and a daily cap of 0.01 ETH on Sepolia and 0.005 ETH on mainnet. | You choose them. |
 | `CRON_SECRET` | The secret Vercel sends when it runs the two daily jobs, Base's and BNB Chain's. At least 16 characters. | Set it in the Vercel project, not in `.env`. |
 | `CDP_PAYMASTER_URL`, `PAYMASTER_DAILY_GIFTS_PER_SENDER`, `PAYMASTER_DAILY_GIFTS_TOTAL` | Optional. Lets a Base passkey wallet send a gift with no ETH. The URL holds Moi's key, so it is server only. Blank means no sponsorship. The limits default to 5 and 200. | The CDP Portal, under Onchain Tools, Paymaster, for the Base mainnet URL. |
-| `OC_API_KEY`, `OC_SECRET_KEY` | Moi signs every Binance Web3 API request with these: prices, quotes and the route bytes of every BNB Chain purchase. | The Binance Web3 API developer portal at web3.binance.com/en/dev-portal. |
+| `OC_API_KEY`, `OC_SECRET_KEY` | Moi signs every Binance Web3 API request with these: prices, quotes and the route bytes of every BNB Chain purchase. | The Binance Web3 API developer portal at [web3.binance.com/en/dev-portal](https://web3.binance.com/en/dev-portal). |
 | `DEPLOYER_PRIVATE_KEY`, `RELAYER_PRIVATE_KEY` | BNB Chain keys. The deployer deploys a vault and is the test sender in scripts. The relayer sends purchases, claims, hand-backs and refunds for both BNB Chain vaults and pays their fee. | Two new wallets. Fund the deployer with a little BNB and USDT, the relayer with a little BNB. |
 | `MOI_RELAYER_ADDRESS`, `MOI_OWNER_ADDRESS`, `MOI_VAULT_ADDRESS` | The relayer's public address, the address that will own the vault, and the first BNB Chain vault, `0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C`. | Your own addresses. The vault address is printed by `chains/bnb/contracts/deploy.sh`. |
 | `BSC_RPC_URL` | Optional. A BNB Smart Chain node, https. The relayer sends through it, and the purchase alarm reads each purchase's receipt from it. | Any BNB Chain node provider. Blank uses `https://bsc-dataseed.bnbchain.org`. |
@@ -417,7 +427,7 @@ curl https://moigift.site/api/proof
 
 ## Test results
 
-These ran on 1 December 2026 with Node v26.7.0, npm 11.19.0 and forge 1.8.6. Each block below is the command, then the summary lines of its run exactly as printed.
+These ran on 2 December 2026 in a fresh clone, following the quick start above, with Node v26.7.0, npm 11.19.0 and forge 1.8.6. Each block below is the command, then the summary lines of its run exactly as printed.
 
 ```text
 npm test
@@ -434,23 +444,23 @@ npm test
  Test Files  9 passed (9)
       Tests  123 passed (123)
 > @moi/web@0.1.0 test
- Test Files  66 passed (66)
-      Tests  1773 passed (1773)
+ Test Files  67 passed (67)
+      Tests  1782 passed (1782)
 
 cd chains/base/contracts && FOUNDRY_PROFILE=unit forge test --match-path "test/unit/*"
-Ran 6 test suites in 30.47s (41.61s CPU time): 166 tests passed, 0 failed, 0 skipped (166 total tests)
+Ran 6 test suites in 44.51s (61.66s CPU time): 166 tests passed, 0 failed, 0 skipped (166 total tests)
 
 cd chains/bnb/contracts && forge test
-Ran 14 test suites in 34.86s (110.81s CPU time): 210 tests passed, 0 failed, 1 skipped (211 total tests)
+Ran 14 test suites in 53.96s (210.18s CPU time): 210 tests passed, 0 failed, 1 skipped (211 total tests)
 
 cd chains/vault-core && forge test
-Ran 3 test suites in 37.63s (45.88s CPU time): 152 tests passed, 0 failed, 0 skipped (152 total tests)
+Ran 3 test suites in 47.91s (62.17s CPU time): 152 tests passed, 0 failed, 0 skipped (152 total tests)
 
 node chains/bnb/contracts/script/run-fork.mjs
-Ran 2 test suites in 22.99s (29.36s CPU time): 39 tests passed, 0 failed, 0 skipped (39 total tests)
+Ran 2 test suites in 24.19s (30.71s CPU time): 39 tests passed, 0 failed, 0 skipped (39 total tests)
 ```
 
-That is 4,357 TypeScript tests and 528 contract tests passing in the plain runs, and 28 more in the BNB Chain fork run. The 2 skipped BNB core tests are fork tests: they run with `MOI_FORK_TESTS=1` and need `anvil` and a network connection. The 1 skipped BNB Chain contract entry is the new vault's fork suite, skipped whole in its `setUp()` until `run-fork.mjs` passes it real call data.
+That is 4,366 TypeScript tests and 528 contract tests passing in the plain runs, and 28 more in the BNB Chain fork run. The 2 skipped BNB core tests are fork tests: they run with `MOI_FORK_TESTS=1` and need `anvil` and a network connection. The 1 skipped BNB Chain contract entry is the new vault's fork suite, skipped whole in its `setUp()` until `run-fork.mjs` passes it real call data.
 
 The 210 BNB Chain contract tests that pass in the plain run are 149 unit tests (79 for the first vault, 39 for the new vault and 31 edge cases for the new vault), 8 fuzz tests at 10,000 runs each, 8 reentrancy tests, 10 fork tests against the real NVDAB token, 11 fork tests of the new vault's deploy script, 19 attack tests on a fork of the live first vault, 3 test-vector checks and 2 invariant tests. The fork run adds the new vault's 28 fork tests against real BSC-USD, Binance's trading contract, Permit2 and the nine bStocks, and runs the 11 deploy tests again.
 
