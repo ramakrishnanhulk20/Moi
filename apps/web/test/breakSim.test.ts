@@ -258,7 +258,8 @@ describe('runBreak on recorded replies', () => {
     async (name) => {
       const { f, outcome, node } = await rerun(name)
       const want = expected[f.scenario]
-      expect(plain(outcome)).toEqual(f.outcome)
+      // The recorded outcomes pre-date the clock flag. These replays all run on a gift that is still open, so the clock moves in the two expiry scenarios and nowhere else.
+      expect(plain(outcome)).toEqual({ ...f.outcome, clockMoved: f.scenario === 'claim_expired' || f.scenario === 'refund_after_expiry' })
       expect(outcome.result).toBe(want.result)
       expect(outcome.reason).toBe(want.reason[f.target.chain])
       if (outcome.result === 'refused') expect(outcome.moved).toEqual([])
@@ -279,17 +280,19 @@ describe('runBreak on recorded replies', () => {
   it('runs the configured BNB gift (2 in this test config) through runBreak the same way', async () => {
     const f = fixture('bnb-claim_ok')
     const outcome = await runBreak('bnb', 'claim_ok', { fetchFn: replay(f.exchanges).fetchFn })
-    expect(plain(outcome)).toEqual(f.outcome)
+    expect(plain(outcome)).toEqual({ ...f.outcome, clockMoved: false })
   })
 
   it('moves the clock to one second past expiry only in the expiry scenarios', async () => {
     for (const [name, expiry] of [['base-claim_expired', 1803821043n], ['bnb-refund_after_expiry', 1803821549n]] as const) {
-      const { node } = await rerun(name)
+      const { node, outcome } = await rerun(name)
       expect(simulatedBlock(node.sent).blockOverrides).toEqual({ time: toHex(expiry + 1n) })
+      expect(outcome.clockMoved).toBe(true)
     }
     for (const name of ['bnb-claim_ok', 'base-take_back_stranger', 'bnb-decline_wrong_key']) {
-      const { node } = await rerun(name)
+      const { node, outcome } = await rerun(name)
       expect(simulatedBlock(node.sent).blockOverrides).toBeUndefined()
+      expect(outcome.clockMoved).toBe(false)
     }
   })
 
@@ -297,6 +300,7 @@ describe('runBreak on recorded replies', () => {
     const { outcome, node } = await rerun('bnb-refund_after_expiry', (e) => [withAnswer(at(e, 0), 1, 1803821549n + 10n), at(e, 1)])
     expect(simulatedBlock(node.sent).blockOverrides).toBeUndefined()
     expect(outcome.result).toBe('returned')
+    expect(outcome.clockMoved).toBe(false)
     expect(outcome.note).toContain('did not need to move')
   })
 })
@@ -464,7 +468,7 @@ describe('unavailable, with a plain note, never a guess', () => {
     const fetchFn = vi.fn<typeof fetch>()
     const noGift: BreakTarget = { ...BREAK_GIFTS.base, chain: 'base', giftId: null }
     const outcome = await runBreakOn(noGift, 'claim_ok', { fetchFn })
-    expect(outcome).toMatchObject({ result: 'unavailable', reason: 'no_gift', block: null })
+    expect(outcome).toMatchObject({ result: 'unavailable', reason: 'no_gift', block: null, clockMoved: false })
     expect(fetchFn).not.toHaveBeenCalled()
   })
 

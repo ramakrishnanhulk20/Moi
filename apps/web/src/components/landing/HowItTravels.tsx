@@ -267,7 +267,7 @@ function OpenCard() {
           ))}
         </ol>
         <p className="open-source">
-          Timed by hand on a phone, {TIMED_CLAIM.when}, on {TIMED_CLAIM.where}.{' '}
+          Timed by hand with a stopwatch on a phone, {TIMED_CLAIM.when}, on {TIMED_CLAIM.where}. The chain shows the claim, not the timing.{' '}
           <a href={TIMED_CLAIM.proof} target="_blank" rel="noreferrer">
             See that claim
           </a>

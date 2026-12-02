@@ -49,6 +49,7 @@ const outcome = (patch: Partial<BreakOutcome>): BreakOutcome => ({
   moved: [],
   block: 12_345_678n,
   blockTime: BLOCK_TIME,
+  clockMoved: false,
   recipient: ORDINARY_RECIPIENT,
   note: null,
   ...patch,
@@ -72,6 +73,7 @@ const shown = (patch: Partial<BreakOutcome>, checked: CheckedAddress | null = nu
   renderToStaticMarkup(createElement(BreakResult, { outcome: outcome(patch), gift, checked }))
 
 const FOOTER = 'Simulated at block 12,345,678 (06:47 UTC) on the public BNB Chain node. Nothing was sent.'
+const MOVED_FOOTER = "Simulated at block 12,345,678 on the public BNB Chain node, with the vault's clock moved forward to 06:47 UTC so the gift has run out. Nothing was sent."
 
 describe('the result of one run', () => {
   it('says a normal claim would be paid, to the address, with the amount and symbol', () => {
@@ -79,7 +81,7 @@ describe('the result of one run', () => {
     expect(html).toContain('data-tone="ok"')
     // The live region is the row's own, so the answer carries none: two nested regions would be read twice.
     expect(html).not.toContain('role=')
-    expect(textOf(html)).toBe(`Paid The vault would send 0.0106 NVDAB to ${ORDINARY_RECIPIENT}, the way a friend’s gift opens. ${FOOTER}`)
+    expect(textOf(html)).toBe(`Paid The vault would send 0.0106 NVDAB to ${ORDINARY_RECIPIENT}, a test address standing in for a friend, the way a friend’s gift opens. ${FOOTER}`)
   })
 
   it('says the stock token refused a sanctioned address, and what the list said', () => {
@@ -105,8 +107,18 @@ describe('the result of one run', () => {
   })
 
   it('says the vault refused a claim after the gift ran out', () => {
-    const html = shown({ scenario: 'claim_expired', result: 'refused', reason: 'GiftExpired' })
+    const html = shown({ scenario: 'claim_expired', result: 'refused', reason: 'GiftExpired', clockMoved: true })
+    expect(textOf(html)).toBe(`Refused, as it should be Refused by the vault: GiftExpired. Once a gift’s time is up, nobody can open it. ${MOVED_FOOTER}`)
+  })
+
+  it('keeps the plain block line for a claim after the gift ran out when the clock was not moved', () => {
+    const html = shown({ scenario: 'claim_expired', result: 'refused', reason: 'GiftExpired', clockMoved: false })
     expect(textOf(html)).toBe(`Refused, as it should be Refused by the vault: GiftExpired. Once a gift’s time is up, nobody can open it. ${FOOTER}`)
+  })
+
+  it('names no moved clock when the answer carries no clock', () => {
+    const html = shown({ scenario: 'claim_expired', result: 'unavailable', reason: 'timeout', clockMoved: true, blockTime: null })
+    expect(textOf(html)).toContain('Simulated at block 12,345,678 on the public BNB Chain node. Nothing was sent.')
   })
 
   it('says the vault refused a take-back from a wallet that did not send the gift', () => {
@@ -128,10 +140,10 @@ describe('the result of one run', () => {
   })
 
   it('says a take-back returns the shares to the sender', () => {
-    const html = shown({ scenario: 'refund_after_expiry', result: 'returned', moved: [paidMove(SENDER)], recipient: SENDER })
+    const html = shown({ scenario: 'refund_after_expiry', result: 'returned', moved: [paidMove(SENDER)], recipient: SENDER, clockMoved: true })
     expect(html).toContain('data-tone="ok"')
     expect(textOf(html)).toBe(
-      `Returned The vault sends 0.0106 NVDAB back to the sender ${SENDER}. Anyone can send this once the time is up, and the shares can only go to the sender. ${FOOTER}`,
+      `Returned The vault sends 0.0106 NVDAB back to the sender ${SENDER}. Anyone can send this once the time is up, and the shares can only go to the sender. ${MOVED_FOOTER}`,
     )
   })
 
@@ -156,6 +168,9 @@ describe('the result of one run', () => {
 
   it('names the chain it ran on', () => {
     expect(textOf(shown({ chain: 'base', result: 'refused', reason: 'GiftExpired', scenario: 'claim_expired' }))).toContain('on the public Base node.')
+    expect(textOf(shown({ chain: 'base', result: 'refused', reason: 'GiftExpired', scenario: 'claim_expired', clockMoved: true }))).toContain(
+      "on the public Base node, with the vault's clock moved forward to 06:47 UTC",
+    )
   })
 
   it('writes no em-dash in any answer', () => {

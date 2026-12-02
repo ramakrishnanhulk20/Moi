@@ -18,7 +18,7 @@ The vault is the contract that holds the shares. Each of these is enforced by th
 - The vault asks the stock's own rules whether the original sender is still allowed, and refuses to pay out if the token says no.
 - Taking a gift back never needs Moi. It works from the chain alone, even while the vault is paused or the approver is stopped, and the shares only ever go to the sender.
 
-You can watch the new vaults refuse attacks yourself on [Try to break it](/break). It runs four attacks on each chain against a real open gift in the new vault, simulated with the vault's own code and storage: a claim to a sanctioned recipient, a claim after the gift ran out, a take-back from a stranger's wallet and a hand-back signed with the wrong key. The vault refuses each one. The page also shows the real hand-backs of 30 November 2026.
+You can watch the new vaults refuse attacks yourself on [Try to break it](/break). It runs six checks on each chain against a real open gift in the new vault, simulated with the vault's own code and storage. Four are attacks the vault refuses: a claim to a sanctioned recipient, a claim after the gift ran out, a take-back from a stranger's wallet and a hand-back signed with the wrong key. Two show what the vault allows: a normal claim, which pays, and a return after the gift ran out, which anyone may send and which pays only the sender. The page also shows the real hand-backs of 30 November 2026.
 
 ## What Moi's server adds
 

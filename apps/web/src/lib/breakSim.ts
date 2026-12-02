@@ -58,6 +58,8 @@ export type BreakMove = Readonly<{ token: Address; from: Address; to: Address; a
  *   method_refused, disagreement, ...); null for 'paid' and 'returned'.
  * - `block`: the real block whose state the run used (B3); null only when no block was read.
  * - `blockTime`: the clock the vault saw inside the simulation, in Unix seconds.
+ * - `clockMoved`: true only when the simulation moved the vault's clock forward to one second past the gift's
+ *   expiry. False for every other run, a gift that had already run out and every 'unavailable' answer included.
  * - `recipient`: where the payout was aimed: the claim's recipient, the stored sender for a refund or a hand-back,
  *   or the stranger's own wallet for a take-back, which is where takeBack pays.
  * - `note`: plain words for the page, never text taken from a node.
@@ -70,6 +72,7 @@ export type BreakOutcome = Readonly<{
   moved: readonly BreakMove[]
   block: bigint | null
   blockTime: bigint | null
+  clockMoved: boolean
   recipient: Address | null
   note: string | null
 }>
@@ -729,6 +732,7 @@ function unavailableOutcome(scenario: BreakScenario, chain: BreakChain, why: Bre
     moved: Object.freeze([]),
     block,
     blockTime: null,
+    clockMoved: false,
     recipient,
     note: why.message,
   })
@@ -793,6 +797,7 @@ export async function runBreakOn(target: BreakTarget, scenario: BreakScenario, o
       ...judged,
       block: snap.block,
       blockTime: sim.time,
+      clockMoved: clock.moved,
       recipient: payee,
       note: noteFor(scenario, judged, clock.moved, listBlocked, refusalDetail(target, sim, judged.reason)),
     })

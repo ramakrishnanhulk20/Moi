@@ -255,6 +255,9 @@ function Form() {
                 value={typed}
                 aria-describedby="send-amount-said"
                 onChange={(event) => setTyped(event.target.value)}
+                // React skips its change event when a script sets the box's value and then sends an input event, so the
+                // box and `typed` would disagree and a chip would stay lit for an amount no longer in the box.
+                onInput={(event) => setTyped(event.currentTarget.value)}
               />
             </label>
             <div className="send-quick" role="group" aria-label="Quick amounts">

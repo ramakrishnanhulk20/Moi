@@ -608,6 +608,30 @@
   }
 }
 
+/* Phone: what the sender pays comes before the tick and the wallet buttons, so the cost is seen first. The form's
+   parts are lifted into the page's own column so the panel can be ordered between step 5 and step 6. */
+@media (max-width: 639px) {
+  .send {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+  }
+
+  .send-form {
+    display: contents;
+  }
+
+  .send-preview {
+    order: 1;
+    margin-top: 44px;
+  }
+
+  .send-part[aria-labelledby='send-go'] {
+    order: 2;
+  }
+}
+
 @media (max-width: 599px) {
   .send-stocks {
     grid-template-columns: minmax(0, 1fr);

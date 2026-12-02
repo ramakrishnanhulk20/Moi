@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { formatUnits, isAddressEqual, type Address } from 'viem'
 import type { BreakChain } from '@/lib/breakGifts.ts'
-import type { BreakGiftRead, BreakOutcome } from '@/lib/breakSim.ts'
+import { ORDINARY_RECIPIENT, type BreakGiftRead, type BreakOutcome } from '@/lib/breakSim.ts'
 
 export const CHAIN_NAMES: Readonly<Record<BreakChain, string>> = { base: 'Base', bnb: 'BNB Chain' }
 
@@ -99,11 +99,16 @@ export function BreakResult({ outcome, gift, checked }: Props) {
   if (outcome.result === 'paid') {
     tone = 'ok'
     chip = 'Paid'
-    sentence = (
-      <>
-        The vault would send {amount} to {whoText}, the way a friend&rsquo;s gift opens.
-      </>
-    )
+    sentence =
+      who !== null && isAddressEqual(who, ORDINARY_RECIPIENT) ? (
+        <>
+          The vault would send {amount} to {whoText}, a test address standing in for a friend, the way a friend&rsquo;s gift opens.
+        </>
+      ) : (
+        <>
+          The vault would send {amount} to {whoText}, the way a friend&rsquo;s gift opens.
+        </>
+      )
   } else if (outcome.result === 'returned') {
     tone = 'ok'
     chip = 'Returned'
@@ -151,10 +156,14 @@ export function BreakResult({ outcome, gift, checked }: Props) {
     sentence = <>Refused: {reason}. Nothing moved.</>
   }
 
+  // When the run moved the vault's clock forward, the clock a reader sees is not the real time of the block, and the
+  // line says so. A gift that had already run out needed no move, so it keeps the plain line.
   const blockText =
     outcome.block === null
       ? null
-      : `Simulated at block ${outcome.block.toLocaleString('en-US')}${outcome.blockTime === null ? '' : ` (${utcClock(outcome.blockTime)})`} on the public ${name} node. Nothing was sent.`
+      : outcome.clockMoved && outcome.blockTime !== null
+        ? `Simulated at block ${outcome.block.toLocaleString('en-US')} on the public ${name} node, with the vault's clock moved forward to ${utcClock(outcome.blockTime)} so the gift has run out. Nothing was sent.`
+        : `Simulated at block ${outcome.block.toLocaleString('en-US')}${outcome.blockTime === null ? '' : ` (${utcClock(outcome.blockTime)})`} on the public ${name} node. Nothing was sent.`
 
   return (
     <div className="break-result">

@@ -1,6 +1,7 @@
 'use client'
 
 import { useLayoutEffect, useRef } from 'react'
+import { stillCounting } from '@/lib/proofBehind.ts'
 import { type ProofCount, vaultName } from '@/lib/proofDetailsFeed.ts'
 import { useRise } from './useRise.ts'
 
@@ -37,7 +38,7 @@ export function ProofStage({ count }: { count: ProofCount }) {
   const { people, peopleFromTeamGifts, chains } = count
   // The two parts come from the total, not from adding the vault lines: one person reached in two vaults is one.
   const fromOthers = people - peopleFromTeamGifts
-  const behind = chains.filter((line) => !line.complete)
+  const behind = chains.filter(stillCounting)
   const sentence = people === 0 ? 'Nobody yet.' : `${people === 1 ? 'person got' : 'people got'} a stock because someone sent them one through Moi.`
 
   // The figure's text is written here and never by React, so the frames of the count never go through a render.
