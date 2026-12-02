@@ -1,4 +1,4 @@
-<p align="center"><img src="packages/web/public/v-mark.svg" alt="Moi" width="56"></p>
+<p align="center"><img src="../../apps/web/public/v-mark.svg" alt="Moi" width="56"></p>
 
 # Moi
 
@@ -6,11 +6,11 @@ Send someone their first stock as a link. They sign in with Google and own a rea
 
 Moi is the gift of money that Tamil families give at weddings, written in the family's notebook so it can be returned one day; here the gift is a real share of a company and the notebook is BNB Chain.
 
-[Live app](https://moi-gift.vercel.app) · [Documentation](https://moi-gift.vercel.app/docs) · [Demo video](https://youtu.be/bxU5j6-v_Fw)
+[Live app](https://moigift.site) · [Documentation](https://moigift.site/docs) · [Demo video](https://youtu.be/bxU5j6-v_Fw)
 
 Built for BNB Hack: Tokenized Stocks Edition. Everything below runs on BNB Smart Chain mainnet (chain id 56) with real tokenized stocks.
 
-This page is the record of that entry as it was judged in October 2026, so its dated reads, its judge path and its links describe the site of that time. Moi today runs on Base and BNB Chain from one site with no wrap fee; the [main README](../../README.md) describes it as it is now.
+This page is the record of that entry as it was judged in October 2026, and its dated reads describe the site of that time. That site's address is retired. The site links here go to Moi as it is now, one site for Base and BNB Chain with no wrap fee, which the [main README](../../README.md) describes.
 
 ## Live on BNB Smart Chain mainnet
 
@@ -48,7 +48,7 @@ The live transactions behind the claims in this README, all successful on chain:
 | Gift 3, a judge gift, claimed from the home page's judges section on 9 October 2026 | [0x2964...0eb6](https://bscscan.com/tx/0x2964c2a78897a96976e4237bd103c6e7c163eabbf2a8a956e5e0873fba000eb6) |
 | Gift 11 claimed on a phone with Google on 9 October 2026, about 25 seconds after opening the link | [0x9342...c73d](https://bscscan.com/tx/0x9342094463ac3c5b725b061e6f6a8e9a40da25041e2f43931c28c37ef4b7c73d) |
 
-On 9 October 2026, at block 126,600,254, the vault had made 11 gifts: 4 opened (gifts 1, 2, 3 and 11) and 7 waiting to be opened (gifts 4 to 10), and the waiting ones are the judge gifts. Each judge gift is about one US dollar of NVDAB. For the count right now, read the LIVE ON BNB CHAIN band on the [home page](https://moi-gift.vercel.app), or read `nextGiftId()` on the vault and subtract one.
+On 9 October 2026, at block 126,600,254, the vault had made 11 gifts: 4 opened (gifts 1, 2, 3 and 11) and 7 waiting to be opened (gifts 4 to 10), and the waiting ones are the judge gifts. Each judge gift is about one US dollar of NVDAB. For the count right now, read `nextGiftId()` on the vault and subtract one, as [Read the chain yourself](#b-read-the-chain-yourself) shows.
 
 ## What Moi is
 
@@ -86,7 +86,7 @@ A bStock records dividends by raising an on-chain multiplier, `uiMultiplier()`, 
 
 ### For judges
 
-- A "For judges" section on the home page hands each judge one real gift of about one US dollar of NVDAB, made from Moi's own wallet before judging. One per judge.
+- In October 2026, a "For judges" section on the home page handed each judge one real gift of about one US dollar of NVDAB, made from Moi's own wallet before judging. One per judge.
 - The vault source is verified on Sourcify, and the threat model has 61 numbered rules, C1 to C61.
 - The attack record: 51 attacks, all refused, with the commands to run them yourself.
 - Test counts from 8 October 2026 are below, with the commands to repeat them.
@@ -175,13 +175,7 @@ flowchart TB
 
 ### a. Claim a real share
 
-1. Open https://moi-gift.vercel.app and scroll to the section marked FOR JUDGES. The top bar also has a "For judges" link.
-2. Press "Sign in with Google or email" (step 1) and sign in. If you use email, Privy sends a code to your inbox and you type it in. Moi makes a wallet for you, and step 1 then shows "Signed in as" with your email.
-3. Type the judge code from the submission form into the box.
-4. Tick the declaration that you are not a US person and not in the US or a restricted region.
-5. Press "Claim my share". Your wallet signs a short message that proves the wallet is yours, then Moi sends the share and pays the fee. The page shows "It's yours." and a link to the transaction on BscScan.
-
-Each judge gets one gift. Moi allows one gift per sign-in, one gift per network a day, and at most four judge gifts an hour across all judges, so in a busy hour the page asks you to try again in an hour. If every judge gift is gone, the page says so.
+The judges section of the October 2026 home page is gone. To send and open a real gift on BNB Chain today, follow [the two-minute judge path](../../README.md#the-two-minute-judge-path) in the main README and press **BNB Chain** at its step 2.
 
 ### b. Read the chain yourself
 
@@ -275,11 +269,11 @@ Copy `.env.example` to `.env` at the repo root and fill it in. Never commit it. 
 | `BSC_RPC_URL` | Optional. A BNB Smart Chain node, https only. Default `https://bsc-dataseed.bnbchain.org`. | Any BNB Chain node provider |
 | `MOI_ALLOW_MEMORY_STORE`, `MOI_DEV_COUNTRY`, `MOI_DEV_ALLOW_UNKNOWN_COUNTRY`, `PORT` | Local development only: run without Upstash in one process, the country a local request claims, and the port for `npm run serve`. | You choose them |
 
-To run the sender agent, install the Binance Agentic Wallet command line with `npm install -g @binance/agentic-wallet@1.10.0`, put the three agent settings in `.env` (`MOI_SERVER_ORIGIN`, `MOI_PUBLIC_ORIGIN` and the optional `BSC_RPC_URL`), and run `npm run moi -- signin`. The agent has no vault setting: it buys every gift through Moi's BNB Chain buy routes into the new vault named in its deploy record. The commands are `status`, `signin`, `gift <TICKER> <USD>` and `take-back <GIFT_ID>`, with the flags `--note`, `--days` and `--yes`. [The agent page](https://moi-gift.vercel.app/docs/agent) has the rest.
+To run the sender agent, install the Binance Agentic Wallet command line with `npm install -g @binance/agentic-wallet@1.10.0`, put the three agent settings in `.env` (`MOI_SERVER_ORIGIN`, `MOI_PUBLIC_ORIGIN` and the optional `BSC_RPC_URL`), and run `npm run moi -- signin`. The agent has no vault setting: it buys every gift through Moi's BNB Chain buy routes into the new vault named in its deploy record. The commands are `status`, `signin`, `gift <TICKER> <USD>` and `take-back <GIFT_ID>`, with the flags `--note`, `--days` and `--yes`. [The sender agent page](https://moigift.site/docs/sender-agent) has the rest.
 
 ## Contracts and API
 
-GiftVault is Moi's only contract. These are its functions; [the contracts page](https://moi-gift.vercel.app/docs/contracts) has what makes each one revert.
+GiftVault is Moi's only contract. These are its functions. [The contracts page](https://moigift.site/docs/contracts#first-bnb-chain-vault) has its signatures, events and limits, and the comment above each function in [GiftVault.sol](contracts/src/GiftVault.sol) names what makes it revert.
 
 | Function | Who can call it | What it does |
 |---|---|---|
@@ -293,7 +287,7 @@ GiftVault is Moi's only contract. These are its functions; [the contracts page](
 | `transferOwnership(address newOwner)` and `acceptOwnership()` | Owner, then the new owner | Two-step ownership change. |
 | `renounceOwnership()` | Nobody | Always reverts. |
 
-Moi's server answers six endpoints under `/api`, all JSON, with a fixed error code on every refusal. [The API page](https://moi-gift.vercel.app/docs/api) has example requests, every error code and the limits.
+Moi's server answers six endpoints under `/api`, all JSON, with a fixed error code on every refusal. [The API page](https://moigift.site/docs/api#the-first-bnb-chain-vaults-routes) has what each route below takes and answers, with every error code, for all but `POST /api/judge`, and the limits.
 
 | Endpoint | What it does |
 |---|---|
@@ -384,7 +378,7 @@ Moi is not investment advice. Gifts are not available to US persons or in restri
 
 ## Licence
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](../../LICENSE).
 
 ## Acknowledgments
 
