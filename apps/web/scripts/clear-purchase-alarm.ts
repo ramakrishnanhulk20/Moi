@@ -1,4 +1,4 @@
-// Shows, and with --clear removes, the purchase alarm on one version 3 vault (S12f).
+// Shows, and with --clear removes, the purchase alarm on one version 3 vault.
 //   npx tsx scripts/clear-purchase-alarm.ts <chainId> <vault>            (from apps/web: shows it, writes nothing)
 //   npx tsx scripts/clear-purchase-alarm.ts <chainId> <vault> --clear    (deletes it)
 // Run it with --clear only after a person has opened every purchase it lists on the chain's explorer and checked each
