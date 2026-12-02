@@ -52,7 +52,7 @@ On 30 November 2026 the founder's own wallet made the first real gifts in both n
 | BNB Chain | Gift 1 opened, sent and paid for by Moi's relayer | [`0x16cbc9f8...f53648a93404`](https://bscscan.com/tx/0x16cbc9f845065762a65f99351a44be402416f89ad781b23b86d1f53648a93404) | 151,270 |
 | BNB Chain | A gift handed back to its sender by Moi's relayer | [`0x8f28ab16...0240a39b33db`](https://bscscan.com/tx/0x8f28ab167b9c5acee72e0e72e45b0240a39b33db6204ff3ce59f61997011d5f7) | 111,728 |
 
-Base's own Builder Code checker credited the Base purchase, the opening and the hand-back to Moi. Still not run with real money: a brand-new passkey wallet paying through Coinbase's paymaster, and a take-back or close sent by the sender's own wallet. Both are built and tested in code.
+Base's own Builder Code checker credited the Base purchase, the opening and the hand-back to Moi. On 1 December 2026 the founder's wallet also closed a $2 drop for two people on Base with its own transaction, [`0xafcf4c76...51669ef8f`](https://basescan.org/tx/0xafcf4c768a0d03b0e526e07672b98ed11ffe134a0df01de9c231bcf51669ef8f). Still not run with real money: a brand-new passkey wallet paying through Coinbase's paymaster. It is built and tested in code.
 
 The first vaults each had a gift made and opened on their main network before the new vaults went up:
 
@@ -420,33 +420,37 @@ curl https://moigift.site/api/proof
 These ran on 1 December 2026 with Node v26.7.0, npm 11.19.0 and forge 1.8.6. Each block below is the command, then the summary lines of its run exactly as printed.
 
 ```text
-cd apps/web && npx vitest run
- Test Files  64 passed (64)
-      Tests  1643 passed (1643)
-
-cd chains/base/core && npm test
+npm test
+> @moi/base@0.1.0 test
  Test Files  47 passed (47)
-      Tests  1313 passed (1313)
-
-cd chains/bnb/core && npm test
+      Tests  1316 passed (1316)
+> @moi/bnb@0.0.0 test
  Test Files  45 passed | 2 skipped (47)
       Tests  721 passed | 2 skipped (723)
-
-cd chains/bnb/agent && npm test
+> @moi/escrow@0.1.0 test
+ Test Files  12 passed (12)
+      Tests  424 passed (424)
+> @moi/agent@0.0.0 test
  Test Files  9 passed (9)
-      Tests  100 passed (100)
+      Tests  123 passed (123)
+> @moi/web@0.1.0 test
+ Test Files  66 passed (66)
+      Tests  1773 passed (1773)
 
 cd chains/base/contracts && FOUNDRY_PROFILE=unit forge test --match-path "test/unit/*"
-Ran 6 test suites in 27.06s (36.86s CPU time): 166 tests passed, 0 failed, 0 skipped (166 total tests)
+Ran 6 test suites in 30.47s (41.61s CPU time): 166 tests passed, 0 failed, 0 skipped (166 total tests)
 
 cd chains/bnb/contracts && forge test
-Ran 14 test suites in 33.03s (101.18s CPU time): 210 tests passed, 0 failed, 1 skipped (211 total tests)
+Ran 14 test suites in 34.86s (110.81s CPU time): 210 tests passed, 0 failed, 1 skipped (211 total tests)
+
+cd chains/vault-core && forge test
+Ran 3 test suites in 37.63s (45.88s CPU time): 152 tests passed, 0 failed, 0 skipped (152 total tests)
 
 node chains/bnb/contracts/script/run-fork.mjs
-Ran 2 test suites in 24.67s (31.54s CPU time): 39 tests passed, 0 failed, 0 skipped (39 total tests)
+Ran 2 test suites in 22.99s (29.36s CPU time): 39 tests passed, 0 failed, 0 skipped (39 total tests)
 ```
 
-That is 3,777 TypeScript tests and 376 contract tests passing in the plain runs, and 28 more in the BNB Chain fork run. The 2 skipped BNB core tests are fork tests: they run with `MOI_FORK_TESTS=1` and need `anvil` and a network connection. The 1 skipped BNB Chain contract entry is the new vault's fork suite, skipped whole in its `setUp()` until `run-fork.mjs` passes it real call data.
+That is 4,357 TypeScript tests and 528 contract tests passing in the plain runs, and 28 more in the BNB Chain fork run. The 2 skipped BNB core tests are fork tests: they run with `MOI_FORK_TESTS=1` and need `anvil` and a network connection. The 1 skipped BNB Chain contract entry is the new vault's fork suite, skipped whole in its `setUp()` until `run-fork.mjs` passes it real call data.
 
 The 210 BNB Chain contract tests that pass in the plain run are 149 unit tests (79 for the first vault, 39 for the new vault and 31 edge cases for the new vault), 8 fuzz tests at 10,000 runs each, 8 reentrancy tests, 10 fork tests against the real NVDAB token, 11 fork tests of the new vault's deploy script, 19 attack tests on a fork of the live first vault, 3 test-vector checks and 2 invariant tests. The fork run adds the new vault's 28 fork tests against real BSC-USD, Binance's trading contract, Permit2 and the nine bStocks, and runs the 11 deploy tests again.
 
