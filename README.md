@@ -549,6 +549,26 @@ The [record of each BNB Chain attack, rule by rule,](chains/bnb/docs/security/at
 
 What is not covered. No attack scripts have been run against any vault on a main network. These are dated runs, not a claim that the code is audited. Moi does not defend against these: a stock issuer pausing a token or blocking an address (the vault included), Binance's trading contract beyond what the BNB Chain vault checks of its outcome, a VPN with a false declaration, one person with many email accounts on a drop, a link that reaches the wrong hands, a break-in at Moi's hosting, store or node provider, look-alike sites, the public record of who gave what to whom, and a fall in the stock's price. The [security page](https://moigift.site/docs/security) lists them all.
 
+## Roadmap
+
+Nothing here is built yet. The [roadmap page](https://moigift.site/docs/roadmap) has the full list, grouped with no dates.
+
+Now:
+
+- A Moi MCP server. MCP, the Model Context Protocol, is an open standard that lets an AI app use an outside tool. With it, an AI app will send gifts and drops on Base and BNB Chain, check them, read the proof count, take back gifts nobody has opened, and open gifts sent to you. It will work in ChatGPT, Claude, Codex, Cursor and any other app that supports MCP.
+- The first wallets for AI agents: Coinbase Wallet MCP on Base, where you approve each gift in your Coinbase wallet, and the Binance Agentic Wallet on BNB Chain, which already makes gifts through the [sender agent](https://moigift.site/docs/sender-agent).
+- Paying by debit or credit card, shown as "coming soon" on the send page today.
+
+Next:
+
+- More wallets for AI agents: MetaMask's agent wallet and Privy's agent wallets.
+- More stocks on both chains.
+
+Later:
+
+- More chains where tokenized stocks live, with Moi still one product and no default chain.
+- A vault for gifts that run past 30 June 2027, the new vaults' end date.
+
 ## Licence
 
 MIT. See [LICENSE](LICENSE).
