@@ -4,7 +4,7 @@ Moi is the gift of money Tamil families give at weddings, written in the family 
 
 Send someone their first stock as a link. They open it with an email address or a Google account: no wallet app, no seed phrase, and no network fee, because Moi pays it.
 
-[Live app](https://moigift.site) · [Docs](https://moigift.site/docs) · [X](https://x.com/moi_gift)
+[Live app](https://moigift.site) · [Demo video](https://youtu.be/rR9GEqPLtw8) · [Docs](https://moigift.site/docs) · [X](https://x.com/moi_gift)
 
 In thirty seconds:
 
