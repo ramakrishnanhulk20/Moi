@@ -1,0 +1,70 @@
+---
+title: Privacy
+description: What Moi collects when you send or open a gift, why, where it goes and how long it stays.
+---
+
+Last updated 9 December 2026.
+
+Moi is run by its founder, Ramakrishnan R. Questions about your data go to [hello@moigift.site](mailto:hello@moigift.site).
+
+In short: Moi's servers do not store your email address or your gift's key. They keep scrambled fingerprints that stop one person opening a drop twice, wallet addresses, and the country a request came from. Everything a gift does on a blockchain is public for good. Moi runs no ads, no analytics and no tracking scripts, and does not sell data.
+
+## When you open a gift
+
+- Privy handles your email or Google sign-in. Moi's server reads Privy's sign-in token to check who you are, and does not store or log your email address.
+- The server keeps a keyed hash, a one-way scramble that cannot be turned back into the original, of your Privy account id and of your email address. This is how a drop allows one opening per person. They are kept with the gift's record and are not deleted.
+- The address of the wallet made for you is kept with the gift's record, and it is public on the blockchain.
+- The two-letter country of your request is kept with the opening's approval record, to apply the rules on who may use Moi. Of the declaration you tick, only a fingerprint of its wording is kept.
+- The gift's key travels in the link after the # sign, which browsers never send to a server. While you open the gift it sits in this browser tab's session storage, and it is erased once the gift is opened.
+
+## When you send a gift
+
+- Your wallet address, the gift's terms (stock, amount, number of people, how long it waits), the gift's public claim address (not its key) and a fingerprint of the note are kept for 400 days for each signed purchase in the new vaults, to check purchases.
+- A note to one friend is sealed in your browser before it leaves. A note on a drop is plain text. Either way it is stored on the blockchain, not on Moi's servers.
+- So that Your gifts can show them, your browser keeps the gifts you sent, their keys included, in its local storage until each gift ends. Clearing this site's data in your browser removes it.
+- If Moi pays the network fee for a new passkey wallet, your wallet address and a count for the day are kept for 2 days, and Coinbase's paymaster receives the wallet's request.
+- `moi_buy_session` holds a random id for 30 minutes, only on the purchase routes, to tie your wallet's proof to this browser. It is the only cookie Moi's own code sets.
+
+## For every visitor
+
+- Your IP address is used to limit how often a request can be made and to check where it comes from. On Base routes it is kept in a counter for about one to two minutes. Some server log lines carry a keyed hash of it.
+- Moi's hosting, Vercel, keeps function logs for about one hour. They hold the page or route, the time and short event lines, and never your email or a gift's key. A request for the paymaster's status carries your wallet address in its address.
+- If your browser reports a script the site would block, one log line records the page group, the rule, the origins and the first 40 characters of the script. Nothing more is kept.
+- The proof page keeps copies of opening events read from the blockchain.
+
+## Who else receives data
+
+- Privy: sign-in and the wallet made for you, under Privy's own privacy policy. Privy shows a Cloudflare Turnstile check on email codes.
+- Vercel: hosting and logs. Moi's server functions run in Singapore.
+- Upstash: the database that holds the records above.
+- WalletConnect and Coinbase Wallet: only if you connect a wallet through them to send.
+- Coinbase Developer Platform: the paymaster for new passkey wallets, and a Base network node.
+- Binance Web3 API: your wallet address and the amount, to price a BNB Chain gift. 48 Club receives signed BNB Chain purchases to send them privately.
+- Public blockchain nodes that your browser reads from see your IP address and what is read.
+
+Prices, pools and the Coinbase country stamp are read from the blockchain, and nothing is sent to them. Links to block explorers, GitHub and X load only when you click them.
+
+## The blockchain is public
+
+The sender's address, the recipient's address, the amount, the time, the gift's claim address and the note, sealed or plain, are on a public blockchain for good. Nobody, Moi included, can delete them.
+
+## How long we keep things, and your choices
+
+| What | How long |
+|---|---|
+| Fingerprints of your account and email, your wallet address, your country | With the gift's record, no end date |
+| Purchase records | 400 days |
+| IP counters | About one to two minutes |
+| Paymaster day counts | 2 days |
+| Server logs | About one hour |
+| Proof page copies | No end date |
+
+Moi has no automatic way to delete a person's records today. You can email [hello@moigift.site](mailto:hello@moigift.site) to ask what we hold about you, or to ask us to remove it. Because we keep fingerprints rather than your email, we may need your sign-in or wallet address to find them, and we cannot remove anything from the blockchain or any record needed to stop a drop being opened twice. Your Privy account is kept by Privy, under its own policy.
+
+## Children
+
+Moi is not for anyone under 18.
+
+## Changes
+
+We may change this page. The date at the top shows the latest version. See also the [Terms of use](/docs/terms).

@@ -45,6 +45,12 @@ export function SiteFooter() {
               <li>
                 <a href="/break">Try to break it</a>
               </li>
+              <li>
+                <a href="/docs/terms">Terms</a>
+              </li>
+              <li>
+                <a href="/docs/privacy">Privacy</a>
+              </li>
             </ul>
           </div>
           <div>
