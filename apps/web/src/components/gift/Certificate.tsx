@@ -209,7 +209,7 @@ export function Certificate({ figure, holding, worth, heldOn }: CertificateProps
         </g>
 
         <text x={440} y={278} textAnchor="middle" className="cert-mono cert-mono-12">
-          OWNS
+          HOLDS
         </text>
 
         {figure.state === 'ready' ? (

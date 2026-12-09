@@ -244,7 +244,7 @@ function LinkCard() {
   )
 }
 
-const OPEN_STEPS = ['Opens the link', 'Signs in with an email or Google', 'Owns the shares'] as const
+const OPEN_STEPS = ['Opens the link', 'Signs in with an email or Google', 'Holds the stock token'] as const
 
 function OpenCard() {
   return (
