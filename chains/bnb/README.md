@@ -2,9 +2,9 @@
 
 # Moi
 
-Send someone their first stock as a link. They sign in with Google and own a real share, with no wallet app and no seed phrase.
+Send someone their first stock as a link. They sign in with Google and get a bStock token, with no wallet app and no seed phrase.
 
-Moi is the gift of money that Tamil families give at weddings, written in the family's notebook so it can be returned one day; here the gift is a real share of a company and the notebook is BNB Chain.
+Moi is the gift of money that Tamil families give at weddings, written in the family's notebook so it can be returned one day; here the gift is a stock token and the notebook is BNB Chain.
 
 [Live app](https://moigift.site) · [Documentation](https://moigift.site/docs) · [Demo video](https://youtu.be/bxU5j6-v_Fw)
 
@@ -54,7 +54,7 @@ On 9 October 2026, at block 126,600,254, the vault had made 11 gifts: 4 opened (
 
 Moi lets you give a friend their first stock as a link. You pick a company and an amount from 1 to 100 US dollars. Moi gets the trade from the Binance Web3 API and checks it, your wallet buys the real tokenized share, and the share goes into a small vault on BNB Chain. Your friend opens the link, signs in with Google or email, and owns the share. They need no wallet app and no seed phrase, and they pay no network fee, because Moi's relayer pays it.
 
-It is built for two people. The first wants to give a friend a real share, not a gift card. The second has never owned crypto and should not have to learn it to receive a gift.
+It is built for two people. The first wants to give a friend a stock token, not a gift card. The second has never owned crypto and should not have to learn it to receive a gift.
 
 A bStock records dividends by raising an on-chain multiplier, `uiMultiplier()`, so one token can stand for slightly more than one share. Moi shows the friend shares, not raw tokens.
 
@@ -173,7 +173,7 @@ flowchart TB
 
 ## The two-minute judge path
 
-### a. Claim a real share
+### a. Claim a stock token
 
 The judges section of the October 2026 home page is gone. To send and open a real gift on BNB Chain today, follow [the two-minute judge path](../../README.md#the-two-minute-judge-path) in the main README and press **BNB Chain** at its step 2.
 

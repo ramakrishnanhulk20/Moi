@@ -41,7 +41,7 @@ export function Hero() {
           </span>
         </h1>
         <p className="hero-sub rise" style={turn(3)}>
-          Pick a stock, set an amount, send the link. Your friend opens it with just an email and the shares are
+          Pick a stock, set an amount, send the link. Your friend opens it with just an email and the stock tokens are
           theirs. No wallet to set up, and Moi pays the network fee.
         </p>
         <div className="hero-actions rise" style={turn(4)}>

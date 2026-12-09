@@ -9,8 +9,8 @@ Send someone their first stock as a link. They open it with an email address or 
 In thirty seconds:
 
 - A sender picks a company and an amount: $1 to $100 for one friend, or up to $1,000 for a drop of 2 to 500 people. They pay from their own wallet.
-- The vault, a public program on a blockchain, buys tokens that stand for shares of the company with that payment and locks them as the gift, all in one call. The sender gets a link.
-- The friend opens the link, signs in with an email or Google, and the shares go to a wallet made for them on the spot.
+- The vault, a public program on a blockchain, buys tokens that give economic exposure to shares of the company with that payment and locks them as the gift, all in one call. The sender gets a link.
+- The friend opens the link, signs in with an email or Google, and the stock tokens go to a wallet made for them on the spot.
 - Moi runs on two chains, Base and BNB Chain. Since 30 November 2026 each chain's new gifts go into a new vault, live on its main network with real tokenized stocks. The first vaults keep serving the gifts made before then.
 
 ## Live deployments
@@ -87,7 +87,7 @@ cast call 0x808EB6B3dC1ad50Ca114F5eA9d053BEAd958975C "relayer()(address)" --rpc-
 
 ## Overview
 
-Moi lets you give someone their first stock. You pick a company and an amount in dollars, and your own wallet pays. The vault buys tokens that stand for shares of that company and locks them as the gift in the same call. You get a link to send however you like. Your friend opens it with an email address or a Google account, and the shares go into a wallet made for them on the spot. Your friend never has to know what a wallet is.
+Moi lets you give someone their first stock. You pick a company and an amount in dollars, and your own wallet pays. The vault buys tokens that give economic exposure to shares of that company and locks them as the gift in the same call. You get a link to send however you like. Your friend opens it with an email address or a Google account, and the tokens go into a wallet made for them on the spot. Your friend never has to know what a wallet is.
 
 The tokens come from other companies, not from Moi. Each issuer says it holds the real shares behind its tokens, and what rights a token carries is set by its issuer. Moi is not investment advice, and gifts are not available to people in the places each chain's rules exclude, which the [Base](https://moigift.site/docs/base) and [BNB Chain](https://moigift.site/docs/bnb-chain) pages list.
 
@@ -146,7 +146,7 @@ What Moi never does:
 
 ### For anyone checking
 
-- The [proof page](https://moigift.site/proof) counts the people who own a stock because of Moi, read from every vault's own events with the team's wallets left out. It also shows each vault's holdings next to what its open gifts owe, and links every opening's transaction.
+- The [proof page](https://moigift.site/proof) counts the people who got a stock token through Moi, read from every vault's own events with the team's wallets left out. It also shows each vault's holdings next to what its open gifts owe, and links every opening's transaction.
 - The [docs](https://moigift.site/docs) live inside the site: fifteen pages, from a first send to the contract functions.
 - BNB Chain has a sender agent, `moi`, a command line tool that drives the Binance Agentic Wallet to buy a stock as a gift under limits set in the Binance app. It buys every gift through Moi's BNB Chain buy routes into the new vault, with two free signatures and an approval of exactly the gift's USDT only when Permit2 may not yet spend it, and it can take an unopened gift back. [The agent page](https://moigift.site/docs/sender-agent) has the commands.
 - The source of all five vaults is verified on Sourcify as an exact match.

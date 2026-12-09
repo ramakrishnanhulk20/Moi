@@ -1,6 +1,6 @@
 # Moi
 
-Moi is the Tamil word for the wedding gift that is written into the family notebook so it is never forgotten. This Moi writes the gift into Base: you send a real share of a stock as a link, and your friend opens it with nothing but an email.
+Moi is the Tamil word for the wedding gift that is written into the family notebook so it is never forgotten. This Moi writes the gift into Base: you send a tokenized stock as a link, and your friend opens it with nothing but an email.
 
 Built for Base's Stocks Maxxing Season, on Coinbase tokenized stocks.
 

@@ -154,7 +154,7 @@ export function Certificate({ figure, holding, worth, heldOn }: CertificateProps
 
   return (
     <div className="cert" ref={root}>
-      <svg className="cert-svg" viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-label={`A Moi certificate: a friend owns ${holding.toLowerCase()}`}>
+      <svg className="cert-svg" viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-label={`A Moi certificate: a friend holds ${holding.toLowerCase()}`}>
         <defs>
           <clipPath id="cert-band-clip">
             <path d={BAND_CLIP} clipRule="evenodd" />

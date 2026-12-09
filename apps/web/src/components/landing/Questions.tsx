@@ -61,7 +61,7 @@ export function Questions() {
         <Question ask="Does my friend need a wallet or an app?">
           <p>
             No. They open the link and sign in with an email or Google. A wallet is made for them behind that
-            sign-in, and the shares go straight into it.
+            sign-in, and the stock tokens go straight into it.
           </p>
         </Question>
         <Question ask="What does it cost?">
@@ -89,7 +89,7 @@ export function Questions() {
         </Question>
         <Question ask="Is it a real share?">
           <p>
-            It is a token that stands for a share. The tokens are made by third parties, not by Moi, and each
+            No. It is a token that gives economic exposure to a share, not the share itself. The tokens are made by third parties, not by Moi, and each
             issuer says it holds the real shares behind its tokens. What rights a token carries is set by its
             issuer, so read their terms before you rely on it.
           </p>
